@@ -285,13 +285,13 @@ class MultiShotStrategyTest {
             layout = openNineBallLayout(),
             horizonShots = 2,
             customFirstShotTip = tip,
-            customFirstShotSpeedScale = 4,
+            customFirstShotSpeedScale = 7,
         )
 
         assertTrue(plans.isNotEmpty())
         for (plan in plans) {
             val first = plan.steps.first()
-            assertEquals(4, first.recommendedSpeedScale)
+            assertEquals(7, first.recommendedSpeedScale)
             assertEquals(tip, first.recommendedTip)
         }
     }
@@ -497,8 +497,8 @@ class MultiShotStrategyTest {
             ball(9, 2.35, 0.68),
         )
         // The easy leave is a stun hit over the short 0.45 m to the object ball: the tip that gives no spin at contact
-        // at this stroke speed (a centre-ball hit would already be rolling by then).
-        val easySpeedUnits = 5.0
+        // at this stroke speed (~2.05 m/s, unit 7.5; a centre-ball hit would already be rolling by then).
+        val easySpeedUnits = 7.5
         val easyGhostDistance = GhostBallAiming.computeAimGeometry(
             cueBall = easyLayout.cueBall()!!,
             objectBall = easyLayout.ballByNumber(1)!!,

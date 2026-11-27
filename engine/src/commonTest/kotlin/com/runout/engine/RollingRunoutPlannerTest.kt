@@ -1281,7 +1281,9 @@ class RollingRunoutPlannerTest {
                 if (8 in droppedBalls(step) && step.targetBall.number != 8) {
                     eightDrops++
                     assertFalse(forced.canAdvance, "The 8 drops with ball #${step.targetBall.number}: ${droppedBalls(step)}")
-                    if (firstEightDrop == null) firstEightDrop = forced
+                    val cueScratched = step.uncertainty.nominalTrajectory.hitsScratchPocket != null ||
+                        step.uncertainty.postShotSimulation?.cueBallTrajectory?.hitsScratchPocket != null
+                    if (firstEightDrop == null && !cueScratched) firstEightDrop = forced
                 }
                 val landedIn = step.uncertainty.postShotSimulation?.targetBallTrajectory?.pocketedIn
                 if (landedIn != null && landedIn != step.pocketId) {
@@ -1360,7 +1362,7 @@ class RollingRunoutPlannerTest {
         val speeds = if (expectScratch) {
             listOf(10.0, 9.5, 9.0, 8.5, 8.0, 7.5, 7.0)
         } else {
-            listOf(5.0, 5.5, 6.0, 4.5, 6.5, 4.0, 7.0)
+            listOf(7.5, 8.0, 8.5, 7.0, 9.0, 6.5, 6.0, 5.5, 5.0)
         }
         val verticals = if (expectScratch) {
             listOf(-0.50, -0.45, -0.40)

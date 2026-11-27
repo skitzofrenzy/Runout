@@ -211,13 +211,13 @@ class FallbackShotAdvisorTest {
         val (_, first, second) = ballsOf(comboLayout)
         val pocket = table.pocketById(PocketId.FOOT_RIGHT)
         val at = { speed: Double -> FallbackShotAdvisor.combinationProbabilityAt(comboLayout, profile, first, second, pocket, speed) }
-        println("combination P by speed: 3.0 ${f2(at(3.0))}, 4.5 ${f2(at(4.5))}, 6.0 ${f2(at(6.0))}")
+        println("combination P by speed: 6.0 ${f2(at(6.0))}, 7.5 ${f2(at(7.5))}, 8.5 ${f2(at(8.5))}")
 
         // The error is measured around the line the player is told to play, so the window is centred on the intended
-        // second-ball line at every speed and the mass is about 0.447 at the medium speed.
-        assertEquals(0.447, at(4.5), 0.01)
-        assertTrue(at(3.0) > 0.05, "Soft speed keeps its chance: ${at(3.0)}")
-        assertTrue(at(6.0) > 0.05, "Firm speed keeps its chance: ${at(6.0)}")
+        // second-ball line at every speed and the mass is about 0.447 at a medium-firm (~2.05 m/s, unit 7.5) speed.
+        assertEquals(0.447, at(7.5), 0.01)
+        assertTrue(at(6.0) > 0.05, "Soft combination speed keeps its chance: ${at(6.0)}")
+        assertTrue(at(8.5) > 0.05, "Firm combination speed keeps its chance: ${at(8.5)}")
     }
 
     @Test
@@ -249,7 +249,7 @@ class FallbackShotAdvisorTest {
         val steady = PlayerProfile(aimErrorStdRad = 1e-5)
         val (_, first, second) = ballsOf(comboLayout)
         val pocket = table.pocketById(PocketId.FOOT_RIGHT)
-        val p = FallbackShotAdvisor.combinationProbabilityAt(comboLayout, steady, first, second, pocket, 4.5)
+        val p = FallbackShotAdvisor.combinationProbabilityAt(comboLayout, steady, first, second, pocket, 7.5)
         println("combination P with a 0.00001 rad aim error: ${f2(p)}")
         assertTrue(p > 0.95, "A steady aim along the centred line pots: $p")
     }

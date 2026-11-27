@@ -31,23 +31,26 @@ class PlayerAndPositionPlayTest {
     @Test
     fun playerProfileSpeedScaleMappingAndInverseAreExact() {
         val profile = PlayerProfile()
-        assertEquals(profile.speedScaleMinMps, profile.speedForScale(1), 1e-12)
-        assertEquals(profile.speedScaleMaxMps, profile.speedForScale(10), 1e-12)
         assertEquals(profile.speedScaleMinMps, profile.speedForScale(0), 1e-12)
+        assertEquals(profile.speedScaleMaxMps, profile.speedForScale(10), 1e-12)
+        assertEquals(profile.speedScaleMinMps, profile.speedForScale(-3), 1e-12)
         assertEquals(profile.speedScaleMaxMps, profile.speedForScale(15), 1e-12)
 
-        for (scale in 1..10) {
+        for (scale in 0..10) {
             val speed = profile.speedForScale(scale)
             assertEquals(scale, profile.scaleForSpeed(speed))
         }
-        assertEquals(1, profile.scaleForSpeed(0.1))
+        assertEquals(0, profile.scaleForSpeed(0.1))
         assertEquals(10, profile.scaleForSpeed(9.5))
 
         assertFailsWith<IllegalArgumentException> {
-            PlayerProfile(speedScaleMinMps = 0.0)
+            PlayerProfile(maxSuggestedSpeedUnits = -0.5)
         }
         assertFailsWith<IllegalArgumentException> {
-            PlayerProfile(speedScaleMinMps = 2.0, speedScaleMaxMps = 1.5)
+            PlayerProfile(maxSuggestedSpeedUnits = 10.5)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            PlayerProfile(maxSuggestedSpeedUnits = Double.NaN)
         }
         assertFailsWith<IllegalArgumentException> {
             PlayerProfile(maxEffectiveDrawRatio = -0.1)
@@ -82,8 +85,12 @@ class PlayerAndPositionPlayTest {
         assertTrue(advancedLowDeflection.maxEffectiveDrawRatio > 1.5)
         assertTrue(beginner.aimErrorStdRad > advancedStandard.aimErrorStdRad)
         assertTrue(advancedLowDeflection.aimErrorStdRad < advancedStandard.aimErrorStdRad)
-        assertTrue(advancedLowDeflection.speedScaleMinMps < beginner.speedScaleMinMps)
-        assertTrue(advancedLowDeflection.speedScaleMaxMps > beginner.speedScaleMaxMps)
+        // The rolling-distance speed scale is shared identically by every player; skill sets maxSuggestedSpeedUnits.
+        assertEquals(beginner.speedScaleMinMps, advancedLowDeflection.speedScaleMinMps, 1e-12)
+        assertEquals(beginner.speedScaleMaxMps, advancedLowDeflection.speedScaleMaxMps, 1e-12)
+        assertEquals(beginner.speedForUnits(5.0), advancedLowDeflection.speedForUnits(5.0), 1e-12)
+        assertTrue(advancedLowDeflection.maxSuggestedSpeedUnits > beginner.maxSuggestedSpeedUnits)
+        assertTrue(advancedLowDeflection.maxControlledSpeedMps > beginner.maxControlledSpeedMps)
     }
 
     @Test
@@ -239,7 +246,7 @@ class PlayerAndPositionPlayTest {
             layout = straightLayout,
             rulesState = GameRulesState(gameType = GameType.NINE_BALL),
             playerProfile = lowDrawProfile,
-            cueSpeedScaleOverride = 5,
+            cueSpeedScaleOverride = 8,
         ).first { it.pocket.id == PocketId.FOOT_RIGHT }
 
         assertEquals(CueBallSpinPreset.STUN, footRightShot.recommendedSpin)

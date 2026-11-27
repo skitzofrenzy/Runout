@@ -60,7 +60,7 @@ class PlannerScenarioTest {
         assertEquals(1, first.targetBall.number, why)
         assertEquals(PocketId.FOOT_LEFT, first.pocketId, why)
         assertTrue(abs(first.recommendedTip.clampedSideRatio) < 0.06, "No side on a straight stop shot: $why")
-        assertTrue(first.recommendedSpeedUnits <= 5.0, "Soft-to-medium speed: $why")
+        assertTrue(first.recommendedSpeedUnits <= 7.5, "Controlled stop-shot speed (<= 2.05 m/s): $why")
         assertTrue(roll <= 0.20, "The cue ball stays near the contact point (rolled ${PlannerScenarios.f2(roll)} m): $why")
     }
 
@@ -144,8 +144,8 @@ class PlannerScenarioTest {
             println("down the rail at $speed: ${describe(plan)}")
             return assertNotNull(plan).steps.first().uncertainty.makeProbability
         }
-        val soft = pot(3.0)
-        val hard = pot(8.5)
+        val soft = pot(5.0)
+        val hard = pot(9.5)
         assertTrue(hard <= soft - 0.05, "Down the rail rates lower at high speed ($hard) than at pocket speed ($soft)")
     }
 

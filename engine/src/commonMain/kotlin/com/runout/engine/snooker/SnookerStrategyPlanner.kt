@@ -212,7 +212,7 @@ object SnookerStrategyPlanner {
     private const val BEAM_WIDTH: Int = 8
     private const val RESPOT_CLEARANCE_MARGIN_METERS: Double = 0.001
 
-    private val POT_SPEED_SCALES: List<Int> = listOf(3, 5, 7)
+    private val POT_SPEED_SCALES: List<Int> = listOf(5, 7, 9)
     private val POT_SPIN_PRESETS: List<CueBallSpinPreset> = listOf(
         CueBallSpinPreset.STUN,
         CueBallSpinPreset.FOLLOW,
@@ -222,7 +222,7 @@ object SnookerStrategyPlanner {
     private val SAFETY_CUT_ANGLES_RAD: List<Double> = listOf(
         -72.0, -56.0, -40.0, -24.0, -12.0, 0.0, 12.0, 24.0, 40.0, 56.0, 72.0,
     ).map { it * PI / 180.0 }
-    private val SAFETY_SPEED_SCALES: List<Int> = listOf(2, 3, 4, 5, 7)
+    private val SAFETY_SPEED_SCALES: List<Int> = listOf(5, 6, 7, 8, 9)
     private val SAFETY_TIPS: List<TipOffset> = listOf(
         TipOffset.fromPreset(CueBallSpinPreset.STUN),
         TipOffset.fromPreset(CueBallSpinPreset.FOLLOW),

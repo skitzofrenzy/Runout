@@ -138,18 +138,24 @@ object FallbackShotAdvisor {
 
     private const val MAX_FIRST_CUT_RAD: Double = 75.0 * PI / 180.0
     private const val MAX_SECOND_CUT_RAD: Double = 60.0 * PI / 180.0
-    private val COMBINATION_SPEED_UNITS: List<Double> = listOf(3.0, 4.5, 6.0)
-    private const val MEDIUM_SPEED_UNITS: Double = 4.5
+    private val COMBINATION_SPEED_UNITS: List<Double> = listOf(4.5, 5.5, 7.0, 8.0)
+    private const val MEDIUM_SPEED_UNITS: Double = 6.0
     private const val NEAR_TIE_FRACTION: Double = 0.002
 
-    private val KICK_SPEED_UNITS: List<Double> = listOf(4.0, 5.5)
+    private val KICK_SPEED_UNITS: List<Double> = listOf(6.5, 8.0)
     private const val KICK_SCAN_HALF_WIDTH_RAD: Double = 12.0 * PI / 180.0
     private const val KICK_SCAN_STEP_RAD: Double = 0.25 * PI / 180.0
 
     private val SAFETY_LINE_OFFSETS_DEG: List<Double> = listOf(0.0, 20.0, -20.0, 40.0, -40.0, 60.0, -60.0)
-    private val SAFETY_SPEED_UNITS: List<Double> = listOf(2.0, 3.5, 5.0)
+    private val SAFETY_SPEED_UNITS: List<Double> = listOf(3.5, 5.0, 6.0, 7.5)
+    private const val PREFERRED_SAFETY_SPEED_UNITS: Double = 5.0
     private val SAFETY_TIPS: List<TipOffset> = listOf(TipOffset(), TipOffset(sideRatio = 0.0, verticalRatio = -0.30))
     private const val SAFETY_ROBUSTNESS_CHECKS: Int = 3
+
+    private fun suggestedSpeeds(grid: List<Double>, profile: PlayerProfile): List<Double> {
+        val maxUnits = PlayerProfile.snapSpeedUnits(profile.maxSuggestedSpeedUnits)
+        return grid.filter { it <= maxUnits + 1e-9 }.ifEmpty { listOf(maxUnits) }
+    }
 
     /** Three-point Gauss-Hermite rule over the player's speed error, as in [ExecutionErrorModel.makeProbability]. */
     private val SPEED_NODES: DoubleArray = doubleArrayOf(0.0, sqrt(3.0), -sqrt(3.0))
@@ -297,10 +303,11 @@ object FallbackShotAdvisor {
         if (!clear) return null
 
         val sigma = profile.aimErrorStdRad.coerceAtLeast(1e-4)
+        val speeds = suggestedSpeeds(COMBINATION_SPEED_UNITS, profile)
         var bestP = 0.0
-        var bestSpeed = COMBINATION_SPEED_UNITS.first()
+        var bestSpeed = speeds.first()
         var bestAim = geometry
-        for (speedUnits in COMBINATION_SPEED_UNITS) {
+        for (speedUnits in speeds) {
             val speed = profile.speedForUnits(speedUnits)
             val compensated = compensateThrow(table, cue, first, second, geometry, speed) ?: continue
             val p = combinationProbability(table, profile, cue, first, second, pocket, geometry, compensated, speed, sigma)
@@ -635,7 +642,7 @@ object FallbackShotAdvisor {
             for (cushion in Cushion.entries) {
                 val mirrored = mirror(target.position, cushion, layout, cue.radiusMeters)
                 val centre = (mirrored - cue.position).normalized()
-                for (speedUnits in KICK_SPEED_UNITS) {
+                for (speedUnits in suggestedSpeeds(KICK_SPEED_UNITS, profile)) {
                     val speed = profile.speedForUnits(speedUnits)
                     // Which scan directions make a legal hit, at the nominal speed and at the two speed-error nodes.
                     val hits = Array(SPEED_NODES.size) { node ->
@@ -791,9 +798,10 @@ object FallbackShotAdvisor {
             val hidden: Double,
         )
         val candidates = ArrayList<Candidate>()
+        val safetySpeeds = suggestedSpeeds(SAFETY_SPEED_UNITS, profile)
         for (target in legal) {
             for ((offset, aim) in safetyAims(layout, cue, target)) {
-                for (speedUnits in SAFETY_SPEED_UNITS) {
+                for (speedUnits in safetySpeeds) {
                     for (tip in SAFETY_TIPS) {
                         val after = safetyResult(layout, target, aim, profile.speedForUnits(speedUnits), tip) ?: continue
                         candidates += Candidate(target, offset, aim, speedUnits, tip, after, hiddenShare(after, rules))
@@ -804,7 +812,7 @@ object FallbackShotAdvisor {
         if (candidates.isEmpty()) return null
         candidates.sortWith(
             compareByDescending<Candidate> { it.hidden }
-                .thenBy { abs(it.speedUnits - 3.5) }
+                .thenBy { abs(it.speedUnits - PREFERRED_SAFETY_SPEED_UNITS) }
                 .thenBy { abs(it.offset) }
                 .thenBy { it.tip.magnitudeRatio },
         )

@@ -47,7 +47,7 @@ object OneShotPlanner {
         CueBallSpinPreset.DRAW,
     )
 
-    private val CANDIDATE_SPEED_UNITS: List<Double> = listOf(2.5, 3.5, 4.5, 5.5, 7.0)
+    private val CANDIDATE_SPEED_UNITS: List<Double> = listOf(2.0, 3.5, 5.0, 6.0, 7.5, 8.5)
 
     private const val DEFAULT_CUE_SPEED_MPS: Double = 2.0
     private const val ALL_SCRATCH_PENALTY_FACTOR: Double = 0.15
@@ -56,7 +56,7 @@ object OneShotPlanner {
     private const val LOW_DRAW_RATIO_THRESHOLD: Double = 0.8
     private const val LOW_DRAW_SCORE_PENALTY: Double = 0.15
     private const val STOPPED_SHORT_PENALTY: Double = 0.35
-    private const val PREFERRED_DEFAULT_SPEED_UNITS: Double = 4.5
+    private const val PREFERRED_DEFAULT_SPEED_UNITS: Double = 5.0
     private const val MIN_MAKE_PROBABILITY: Double = 1e-6
 
     fun rankShots(
@@ -162,10 +162,12 @@ object OneShotPlanner {
             listOf(clampedScale.toDouble() to playerProfile.speedForScale(clampedScale))
         }
         defaultCueSpeedMps != DEFAULT_CUE_SPEED_MPS -> {
-            listOf(playerProfile.scaleForSpeed(defaultCueSpeedMps).toDouble() to defaultCueSpeedMps)
+            listOf(playerProfile.unitsForSpeed(defaultCueSpeedMps) to defaultCueSpeedMps)
         }
-        else -> CANDIDATE_SPEED_UNITS.map { units ->
-            units to playerProfile.speedForUnits(units)
+        else -> {
+            val maxUnits = PlayerProfile.snapSpeedUnits(playerProfile.maxSuggestedSpeedUnits)
+            val unitsList = CANDIDATE_SPEED_UNITS.filter { it <= maxUnits + 1e-9 }.ifEmpty { listOf(maxUnits) }
+            unitsList.map { units -> units to playerProfile.speedForUnits(units) }
         }
     }
 
@@ -316,7 +318,7 @@ object OneShotPlanner {
                         val ease = (
                             1.0 -
                                 0.05 * (chosenPath.cushionContacts - 1).coerceAtLeast(0) -
-                                0.02 * abs(speedUnits - 4.0) -
+                                0.02 * abs(speedUnits - PREFERRED_DEFAULT_SPEED_UNITS) -
                                 (if (spin == CueBallSpinPreset.DRAW) 0.04 else 0.0)
                             ).coerceIn(0.70, 1.0)
                         bestNext.score * comfort * ease
@@ -335,7 +337,7 @@ object OneShotPlanner {
                     // The game ball: no position to play for, only an easy pace and no draw.
                     (
                         1.0 -
-                            0.015 * abs(speedUnits - 4.0) -
+                            0.015 * abs(speedUnits - PREFERRED_DEFAULT_SPEED_UNITS) -
                             (if (spin == CueBallSpinPreset.DRAW) 0.02 else 0.0)
                         ).coerceIn(0.85, 1.0)
                 } else {

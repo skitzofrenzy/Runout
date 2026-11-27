@@ -176,7 +176,7 @@ object MultiShotPlanner {
     private const val MAX_RETURNED_PLANS: Int = 5
     private const val SELF_PLAY_MAX_SHOTS: Int = 4
     private const val SELF_PLAY_HORIZON: Int = 3
-    private const val GREEDY_SPEED_SCALE: Int = 6
+    private const val GREEDY_SPEED_SCALE: Int = 8
     private const val LANDING_CLEARANCE_FACTOR: Double = 2.0
     private const val DISTINCT_LANDING_METERS: Double = 0.25
 
@@ -188,15 +188,19 @@ object MultiShotPlanner {
     /** Plans within this fraction of each other count as equally good when choosing a stroke. */
     private const val NEAR_TIE_FRACTION: Double = 0.002
 
-    /** A medium pace: among equally good strokes the one closest to it is preferred. */
-    private const val COMFORTABLE_SPEED_UNITS: Double = 4.0
+    /** Lag speed: among equally good strokes the one closest to it is preferred. */
+    private const val COMFORTABLE_SPEED_UNITS: Double = 5.0
 
     /** Cells of the lazily filled next-shot and leaf caches (about 5 cm on a 9 ft table). */
     private const val CACHE_COLS: Int = 48
     private const val CACHE_ROWS: Int = 24
 
-    private val PLY1_SPEED_UNITS: List<Double> = listOf(2.0, 2.5, 3.5, 4.5, 5.5, 6.5, 8.0)
-    private val DEEP_PLY_SPEED_UNITS: List<Double> = listOf(2.5, 4.5, 6.5)
+    /**
+     * Coarse speed grids on the shared rolling-distance scale (`0..10`), denser across the position-play band
+     * (`1..6`) and capped at each player's [PlayerProfile.maxSuggestedSpeedUnits].
+     */
+    private val PLY1_SPEED_UNITS: List<Double> = listOf(2.0, 3.0, 4.0, 5.0, 6.0, 7.5, 8.5, 9.5)
+    private val DEEP_PLY_SPEED_UNITS: List<Double> = listOf(3.5, 5.5, 7.0, 8.5)
 
     /** First-ply tips: the graded planner set. Deeper plies use its centre-line tips and its two mild follow-side tips. */
     private val PLY1_TIPS: List<TipOffset> = TipOffset.gradedPlannerCandidates()
@@ -207,11 +211,11 @@ object MultiShotPlanner {
     private const val REFINE_SPEED_STEP: Double = 0.5
     private const val REFINE_TIP_STEP: Double = 0.09
     private const val REFINE_MAX_SPEED_STEPS: Int = 6
-    private const val REFINE_MIN_SPEED: Double = 1.0
+    private const val REFINE_MIN_SPEED: Double = 0.5
     private const val REFINE_MAX_SPEED: Double = 9.5
 
-    /** Strokes tried from a leaf for the leave on the ball after the next one: centre, follow and draw, medium and firm. */
-    private val LEAF_SPEED_UNITS: List<Double> = listOf(3.0, 5.0)
+    /** Strokes tried from a leaf for the leave on the ball after the next one: centre, follow and draw, lag and firm. */
+    private val LEAF_SPEED_UNITS: List<Double> = listOf(5.0, 7.5)
     private val LEAF_TIPS: List<TipOffset> = listOf(
         TipOffset(sideRatio = 0.0, verticalRatio = 0.0),
         TipOffset(sideRatio = 0.0, verticalRatio = 0.30),
@@ -227,9 +231,9 @@ object MultiShotPlanner {
     private const val MIN_CUSHION_FACTOR: Double = 0.60
     private const val COMFORTABLE_TIP_RATIO: Double = 0.25
     private const val TIP_AT_LIMIT_PENALTY: Double = 0.20
-    private const val POWER_SPEED_UNITS: Double = 6.5
+    private const val POWER_SPEED_UNITS: Double = 8.0
     private const val POWER_PENALTY_PER_UNIT: Double = 0.05
-    private const val SOFT_SPEED_UNITS: Double = 2.0
+    private const val SOFT_SPEED_UNITS: Double = 1.5
     private const val SOFT_PENALTY_PER_UNIT: Double = 0.04
 
     // Eight-ball rack term.
@@ -669,7 +673,7 @@ object MultiShotPlanner {
             val afterSignature = layoutSignature(after)
             var bestLeave = 0.0
             var bestCushions = 0
-            for (speedUnits in LEAF_SPEED_UNITS) {
+            for (speedUnits in suggestedSpeeds(LEAF_SPEED_UNITS, profile)) {
                 val speed = profile.speedForUnits(speedUnits)
                 for (tip in LEAF_TIPS) {
                     val pre = SpinPhysics.computePreImpactCueState(speed, tip, pot.aim.cueToGhostDistanceMeters, table)
@@ -754,9 +758,10 @@ object MultiShotPlanner {
         val tipPinned = ply == 1 && context.customTip != null
         val speeds = when {
             speedPinned -> listOfNotNull(context.customSpeedUnits)
-            ply == 1 -> PLY1_SPEED_UNITS
-            else -> DEEP_PLY_SPEED_UNITS
+            ply == 1 -> suggestedSpeeds(PLY1_SPEED_UNITS, context.profile)
+            else -> suggestedSpeeds(DEEP_PLY_SPEED_UNITS, context.profile)
         }
+        val maxRefineSpeed = minOf(REFINE_MAX_SPEED, PlayerProfile.snapSpeedUnits(context.profile.maxSuggestedSpeedUnits))
         val tips = when {
             tipPinned -> listOfNotNull(context.customTip)
             ply == 1 -> PLY1_TIPS
@@ -828,7 +833,7 @@ object MultiShotPlanner {
             run {
                 val coarse = tried.values.filterNotNull().sortedWith(NODE_ORDER)
                 if (coarse.isEmpty()) return@run
-                val primary = refine(simplestNearBest(coarse), speedPinned, tipPinned, ::stroke)
+                val primary = refine(simplestNearBest(coarse), speedPinned, tipPinned, maxRefineSpeed, ::stroke)
                 children += primary
                 bound.offer(primary)
                 // Before the last ply, also keep other cue-ball routes (for example holding short versus rolling off a rail):
@@ -842,7 +847,7 @@ object MultiShotPlanner {
                 for (candidate in coarse) {
                     if (landings.size > alternatives) break
                     if (landings.any { landingOf(candidate).distanceTo(it) < DISTINCT_LANDING_METERS }) continue
-                    val refined = refine(candidate, speedPinned = false, tipPinned = false, stroke = ::stroke)
+                    val refined = refine(candidate, speedPinned = false, tipPinned = false, maxSpeedUnits = maxRefineSpeed, stroke = ::stroke)
                     val route = if (landings.none { landingOf(refined).distanceTo(it) < DISTINCT_LANDING_METERS }) refined else candidate
                     children += route
                     bound.offer(route)
@@ -889,6 +894,12 @@ object MultiShotPlanner {
             .minWith(SIMPLER_STROKE.thenByDescending { it.value })
     }
 
+    /** Candidate speeds from [grid] capped at the player's [PlayerProfile.maxSuggestedSpeedUnits]. */
+    private fun suggestedSpeeds(grid: List<Double>, profile: PlayerProfile): List<Double> {
+        val maxUnits = PlayerProfile.snapSpeedUnits(profile.maxSuggestedSpeedUnits)
+        return grid.filter { it <= maxUnits + 1e-9 }.ifEmpty { listOf(maxUnits) }
+    }
+
     /**
      * Hill-climbs the stroke of [seed]'s last step: speed in [REFINE_SPEED_STEP] steps in each direction while the plan
      * improves ([preferable]), then one [REFINE_TIP_STEP] of the vertical tip either way. [stroke] evaluates (and
@@ -898,6 +909,7 @@ object MultiShotPlanner {
         seed: SearchNode,
         speedPinned: Boolean,
         tipPinned: Boolean,
+        maxSpeedUnits: Double,
         stroke: (Double, TipOffset) -> SearchNode?,
     ): SearchNode {
         if (!seed.legal) return seed
@@ -910,7 +922,7 @@ object MultiShotPlanner {
                 while (steps < REFINE_MAX_SPEED_STEPS) {
                     val last = current.steps.last()
                     val next = last.recommendedSpeedUnits + direction * REFINE_SPEED_STEP
-                    if (next < REFINE_MIN_SPEED || next > REFINE_MAX_SPEED) break
+                    if (next < REFINE_MIN_SPEED || next > maxSpeedUnits) break
                     val candidate = stroke(next, last.recommendedTip) ?: break
                     bestValue = maxOf(bestValue, candidate.value)
                     if (!preferable(candidate, current, bestValue)) break
@@ -1528,13 +1540,14 @@ object MultiShotPlanner {
             if (targets.isEmpty()) break
             val cue = layout.cueBall() ?: return 0.0
 
+            val greedySpeedUnits = minOf(GREEDY_SPEED_SCALE.toDouble(), PlayerProfile.snapSpeedUnits(profile.maxSuggestedSpeedUnits))
             var bestTarget: Ball? = null
             var bestEvaluation: ShotEvaluation? = null
             for (target in targets) {
                 for (pocket in layout.table.pockets) {
                     val aim = playableAim(layout, cue, target, pocket) ?: continue
                     val evaluation = evaluateShot(
-                        layout, cue, target, pocket, aim, GREEDY_SPEED_SCALE.toDouble(), centerTip, profile,
+                        layout, cue, target, pocket, aim, greedySpeedUnits, centerTip, profile,
                     ) ?: continue
                     val currentBest = bestEvaluation
                     if (currentBest == null || evaluation.stepProbability > currentBest.stepProbability) {
