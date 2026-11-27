@@ -93,6 +93,8 @@ fun CalibrationScreen(
     activeProfileId: String?,
     onSelectOrSaveProfile: (SavedTableProfile) -> Unit,
     modifier: Modifier = Modifier,
+    sampleProfileIds: Set<String> = emptySet(),
+    onSaveProfile: ((SavedTableProfile) -> Unit)? = null,
 ) {
     val sessions = remember { SampleCalibrationSessions.allSessions() }
     val tiltController = remember { PlatformTiltSensorController() }
@@ -116,6 +118,7 @@ fun CalibrationScreen(
         SavedTableProfilesCard(
             savedProfiles = savedProfiles,
             activeProfileId = activeProfileId,
+            sampleProfileIds = sampleProfileIds,
             onApplyProfile = onSelectOrSaveProfile,
         )
 
@@ -150,7 +153,7 @@ fun CalibrationScreen(
                 trackedTrajectory = trackedTrajectory,
                 defaultParams = defaultParams,
                 onSelectPreset = { selectedPresetIndex = it },
-                onSaveAndActivate = { onSelectOrSaveProfile(calibratedProfile) },
+                onSaveAndActivate = { (onSaveProfile ?: onSelectOrSaveProfile)(calibratedProfile) },
             )
 
             TableLevelCard(
@@ -213,6 +216,7 @@ private fun CalibrationHeaderBar(
 private fun SavedTableProfilesCard(
     savedProfiles: List<SavedTableProfile>,
     activeProfileId: String?,
+    sampleProfileIds: Set<String>,
     onApplyProfile: (SavedTableProfile) -> Unit,
 ) {
     Card(
@@ -249,6 +253,7 @@ private fun SavedTableProfilesCard(
                 SavedProfileItemCard(
                     profile = profile,
                     isActive = profile.id == activeProfileId,
+                    isSample = profile.id in sampleProfileIds,
                     onApply = { onApplyProfile(profile) },
                 )
             }
@@ -260,6 +265,7 @@ private fun SavedTableProfilesCard(
 private fun SavedProfileItemCard(
     profile: SavedTableProfile,
     isActive: Boolean,
+    isSample: Boolean,
     onApply: () -> Unit,
 ) {
     val isUnlevel = profile.slopeMap.isNoticeablyUnlevel
@@ -312,6 +318,13 @@ private fun SavedProfileItemCard(
                             text = "Active",
                             containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
                             contentColor = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (isSample) {
+                        StatusBadgeChip(
+                            text = "Sample",
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }

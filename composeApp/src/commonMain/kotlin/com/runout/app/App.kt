@@ -62,7 +62,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -92,9 +94,11 @@ import com.runout.app.planning.PlanCommand
 import com.runout.app.planning.RollingPlanSession
 import com.runout.app.planning.TableSession
 import com.runout.app.planning.showsFocusEdit
+import com.runout.app.storage.LocalRunoutStorage
 import com.runout.app.storage.SavedSetupPreferences
 import com.runout.app.storage.TableSizePreset
 import com.runout.app.storage.isTermsAcceptanceCurrent
+import com.runout.app.storage.rememberRunoutStorage
 import com.runout.app.storage.rememberSetupPreferencesStore
 import com.runout.app.tools.EightBallWalkthrough
 import com.runout.app.tools.InteractiveTutorial
@@ -229,6 +233,7 @@ fun App() {
     val snackbarHostState = remember { SnackbarHostState() }
 
     val setupStore = rememberSetupPreferencesStore()
+    val runoutStorage = rememberRunoutStorage()
     val initialSavedSetup = remember(setupStore) { setupStore.load() }
     val initialRulesState = initialSavedSetup?.toRulesState() ?: scenarios[0].rulesState
     val initialPresetIdx = initialSavedSetup?.let { saved ->
@@ -268,7 +273,16 @@ fun App() {
     var ballSetProfile by remember {
         mutableStateOf(initialSavedSetup?.toBallSetProfile() ?: BallSetProfile.standardPool())
     }
-    var savedTableProfiles by remember { mutableStateOf(SampleCalibrationSessions.defaultSavedProfiles()) }
+    val sampleTableProfiles = remember { SampleCalibrationSessions.defaultSavedProfiles() }
+    val persistedTableProfiles by runoutStorage.tableProfiles.observeAll().collectAsState(initial = emptyList())
+    val sampleTableProfileIds = remember(sampleTableProfiles, persistedTableProfiles) {
+        val persistedIds = persistedTableProfiles.map { it.id }.toSet()
+        sampleTableProfiles.map { it.id }.filter { it !in persistedIds }.toSet()
+    }
+    val savedTableProfiles = remember(persistedTableProfiles, sampleTableProfiles) {
+        val persistedIds = persistedTableProfiles.map { it.id }.toSet()
+        persistedTableProfiles + sampleTableProfiles.filter { it.id !in persistedIds }
+    }
 
     var selectedHorizon by remember {
         mutableStateOf(initialSavedSetup?.toPlanningHorizon() ?: PlanningHorizonOption.THREE_BALL)
@@ -516,6 +530,7 @@ fun App() {
         )
     }
 
+    CompositionLocalProvider(LocalRunoutStorage provides runoutStorage) {
     MaterialTheme(colorScheme = RunoutDarkColorScheme) {
         if (!termsAccepted) {
             TermsAcknowledgementScreen(
@@ -1289,13 +1304,8 @@ fun App() {
                         ActiveRoute.Calibration -> CalibrationScreen(
                             savedProfiles = savedTableProfiles,
                             activeProfileId = activeTableProfileId,
+                            sampleProfileIds = sampleTableProfileIds,
                             onSelectOrSaveProfile = { profile ->
-                                val existingIndex = savedTableProfiles.indexOfFirst { it.id == profile.id }
-                                savedTableProfiles = if (existingIndex >= 0) {
-                                    savedTableProfiles.toMutableList().apply { this[existingIndex] = profile }
-                                } else {
-                                    savedTableProfiles + profile
-                                }
                                 if (tableSession.canApply(profile)) {
                                     tableSession = tableSession.applyProfile(profile)
                                     hasActiveSession = true
@@ -1309,6 +1319,27 @@ fun App() {
                                         snackbarHostState.showSnackbar(
                                             "That profile is for a $profileKind table, so it can't be used on the " +
                                                 "$tableKind table in use. Choose a matching table size first.",
+                                        )
+                                    }
+                                }
+                            },
+                            onSaveProfile = { profile ->
+                                scope.launch {
+                                    runoutStorage.tableProfiles.upsert(profile)
+                                }
+                                if (tableSession.canApply(profile)) {
+                                    tableSession = tableSession.applyProfile(profile)
+                                    hasActiveSession = true
+                                    planRestartToken += 1
+                                    selectedShotIndex = 0
+                                    navigateToTab(PrimaryTab.PLAN)
+                                } else {
+                                    val profileKind = profile.baseTableSpec.kind.name.lowercase()
+                                    val tableKind = currentLayout.table.kind.name.lowercase()
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            "Saved \"${profile.profileName}\". It is for a $profileKind table, so " +
+                                                "switch from the $tableKind table to apply it.",
                                         )
                                     }
                                 }
@@ -1506,6 +1537,7 @@ fun App() {
             )
         }
         }
+    }
     }
 }
 
