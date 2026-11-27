@@ -9,6 +9,7 @@ import com.runout.engine.model.PocketId
 import com.runout.engine.model.TableLayout
 import com.runout.engine.physics.PostShotTableSimulation
 import com.runout.engine.physics.TipOffset
+import kotlin.math.roundToInt
 
 /**
  * What the user changed on one planned shot. A `null` field leaves that choice to the planner.
@@ -44,7 +45,8 @@ data class StepOverride(
  * that changed on the last re-plan ([updatedStepNumbers] for a different target or pocket, [refinedStepNumbers]
  * for the same target and pocket with a different tip or speed). [focusOverride] is the override the window's first step
  * was planned with: the user's edit, or the pinned choices of a reopened step in a view kept for stepping forward. A view
- * that comes back brings it back with it.
+ * that comes back brings it back with it. [windowComplete] remembers whether a full-rack window had already reached
+ * the end of the rack or a stop reason at this focus.
  */
 data class RollingView(
     val window: RunoutPlan?,
@@ -52,6 +54,7 @@ data class RollingView(
     val updatedStepNumbers: Set<Int>,
     val refinedStepNumbers: Set<Int> = emptySet(),
     val focusOverride: StepOverride? = null,
+    val windowComplete: Boolean = true,
 )
 
 /**
@@ -114,9 +117,10 @@ internal data class PlanKey(
  * @property baseLayout Table the session started from (or was last rebased onto).
  * @property baseRules Rules state that goes with [baseLayout].
  * @property profile Player model used for every search.
- * @property horizon Number of shots shown from the focus (`1..5`; ignored when [deepAnalysis] is set).
+ * @property horizon Number of shots shown from the focus (`1..5`; ignored when [deepAnalysis] or [fullRack] is set).
  * @property deepAnalysis When set, the window holds as many shots as the table has object balls, at most six (a
- * longer rack is not planned to its end), and advancing only moves the focus until those run out.
+ * longer rack is not planned to its end), and advancing only moves the focus until those run out. Exclusive with
+ * [fullRack] (full rack wins).
  * @property acceptedSteps Frozen shots from the base to the focus. Never re-planned.
  * @property focusOverride The override that produced the focused step, or `null` when the planner chose it: the
  * user's edit, or the pinned choices of a step reopened with [RollingRunoutPlanner.back] or taken with
@@ -135,6 +139,10 @@ internal data class PlanKey(
  * @property earlierViews One view per accepted step: what was shown at that focus before it was accepted.
  * @property laterViews Views of later foci, kept after stepping back so that accepting again restores them.
  * @property cache Memo of planner results.
+ * @property fullRack When set, the window starts with a 5-shot look-ahead and [RollingRunoutPlanner.extendWindow]
+ * chains further steps until the rack is complete, no legal shot remains, or a step cannot be accepted.
+ * @property windowComplete True when the window has reached the end of the rack or a stop reason; always true when
+ * [fullRack] is false.
  */
 data class RollingPlanState(
     val baseLayout: TableLayout,
@@ -153,6 +161,8 @@ data class RollingPlanState(
     val earlierViews: List<RollingView> = emptyList(),
     val laterViews: List<RollingView> = emptyList(),
     val cache: PlanCache = PlanCache.EMPTY,
+    val fullRack: Boolean = false,
+    val windowComplete: Boolean = true,
 ) {
     /** True when the user explicitly overrode the focused step (not merely reopened it with [back]). */
     val isFocusEdited: Boolean
@@ -192,11 +202,7 @@ data class RollingPlanState(
     val isRackComplete: Boolean
         get() {
             val last = acceptedSteps.lastOrNull() ?: return false
-            val endBall = baseRules.gameType.requiredEndBallNumber
-            val endBallPocketed = last.targetBall.number == endBall ||
-                last.uncertainty.postShotSimulation?.disturbedBalls.orEmpty()
-                    .any { it.ballNumber == endBall && it.pocketedIn != null }
-            return endBallPocketed || focusRules.legalTargetBalls(focusLayout).isEmpty()
+            return RollingRunoutPlanner.isRackCompleteAfter(last, focusLayout, focusRules, baseRules.gameType)
         }
 
     /** The step the user is looking at, or `null` when there is none. */
@@ -251,8 +257,10 @@ data class RollingPlanState(
  * planner's own choice.
  *
  * ### Other operations
- * [withHorizon] changes the number of shots shown, [chooseAlternative] takes one of the other first shots on offer
- * without calling it an edit, and [withDefaultFocusStep] fills in the planner's own first step at an edited focus.
+ * [withHorizon] changes the number of shots shown (and turns full-rack mode off), [withFullRack] toggles full-rack
+ * planning, [extendWindow] progressively chains later shots onto a full-rack window, [chooseAlternative] takes one of
+ * the other first shots on offer without calling it an edit, and [withDefaultFocusStep] fills in the planner's own
+ * first step at an edited focus.
  */
 object RollingRunoutPlanner {
     /** Relative score gain a fresh plan needs before it replaces steps the user has already seen. */
@@ -263,6 +271,11 @@ object RollingRunoutPlanner {
 
     /**
      * Starts a session on [layout]: the window is the planner's plan of [horizon] shots from the base table.
+     *
+     * When [fullRack] is true, [deepAnalysis] is cleared and [horizon] is ignored (taken as [MAX_HORIZON]): this
+     * returns the initial 5-shot window and sets [RollingPlanState.windowComplete] so the caller knows whether to
+     * call [extendWindow] to chain further shots to the end of the rack. Each later step is planned with a full
+     * 5-shot look-ahead from the planned table; position errors are not compounded across steps.
      */
     fun start(
         layout: TableLayout,
@@ -270,6 +283,7 @@ object RollingRunoutPlanner {
         profile: PlayerProfile = PlayerProfile(),
         horizon: Int = 3,
         deepAnalysis: Boolean = false,
+        fullRack: Boolean = false,
         shouldStop: () -> Boolean = { false },
     ): RollingPlanState {
         val state = RollingPlanState(
@@ -277,7 +291,9 @@ object RollingRunoutPlanner {
             baseRules = rules,
             profile = profile,
             horizon = horizon.coerceIn(1, MAX_HORIZON),
-            deepAnalysis = deepAnalysis,
+            deepAnalysis = if (fullRack) false else deepAnalysis,
+            fullRack = fullRack,
+            windowComplete = true,
         )
         return replanFocus(state, override = null, previousSteps = emptyList(), compareFrom = 0, shouldStop) ?: state
     }
@@ -294,6 +310,14 @@ object RollingRunoutPlanner {
     fun advanceRefusal(state: RollingPlanState): String? {
         if (state.isRackComplete) return "The rack is already complete."
         val step = state.focusStep ?: return "There is no planned shot at this step."
+        return stepAdvanceRefusal(step, state.focusRules)
+    }
+
+    /**
+     * Why [step] (played under [rules]) cannot be accepted to continue the plan, or `null` when it can.
+     * Shared by [advanceRefusal] and full-rack window chaining ([extendWindow]).
+     */
+    private fun stepAdvanceRefusal(step: PlannedShotStep, rules: GameRulesState): String? {
         val ball = step.targetBall.number
         val simulation = step.uncertainty.postShotSimulation
         return when {
@@ -304,9 +328,26 @@ object RollingRunoutPlanner {
             step.uncertainty.nominalTrajectory.hitsScratchPocket != null ||
                 simulation?.cueBallTrajectory?.hitsScratchPocket != null ->
                 "The cue ball scratches on this shot. Change the shot before moving on."
-            else -> forcedShotRefusal(step, state.focusRules)
+            else -> forcedShotRefusal(step, rules)
                 ?: if (step.resultingLayout == null) "This shot has no resulting table to continue from." else null
         }
+    }
+
+    /**
+     * True once potting [step] leaves [nextLayout] and [nextRules] with the rack complete (the game ball was
+     * pocketed as target or extra ball on a legal hit, or no legal target remains).
+     */
+    internal fun isRackCompleteAfter(
+        step: PlannedShotStep,
+        nextLayout: TableLayout,
+        nextRules: GameRulesState,
+        gameType: GameType,
+    ): Boolean {
+        val endBall = gameType.requiredEndBallNumber
+        val endBallPocketed = step.targetBall.number == endBall ||
+            step.uncertainty.postShotSimulation?.disturbedBalls.orEmpty()
+                .any { it.ballNumber == endBall && it.pocketedIn != null }
+        return endBallPocketed || nextRules.legalTargetBalls(nextLayout).isEmpty()
     }
 
     /**
@@ -397,7 +438,10 @@ object RollingRunoutPlanner {
      * accepted one (up to six in all), so only the focus moves: the remaining steps are kept as they are, the
      * window's probability is recomputed from them ([RunoutPlan.cumulativeRunoutProbability] has the definition), its
      * score and explanations still describe the whole original plan, and the table is searched again only once the
-     * steps run out. Stepping back and accepting again, without an edit in between, restores exactly what was shown.
+     * steps run out. In full-rack mode the fresh 5-shot window obeys the same stability rule as usual, any later steps
+     * from the previous window that remain consistent on an unchanged table are kept, and
+     * [RollingPlanState.windowComplete] tells the caller whether to call [extendWindow]. Stepping back and accepting
+     * again, without an edit in between, restores exactly what was shown.
      */
     fun acceptAndAdvance(state: RollingPlanState, shouldStop: () -> Boolean = { false }): RollingPlanState {
         val refusal = advanceRefusal(state)
@@ -418,6 +462,7 @@ object RollingRunoutPlanner {
             refusalReason = null,
             earlierViews = state.earlierViews + currentView,
             laterViews = state.laterViews.dropLast(1),
+            windowComplete = true,
         )
         if (advanced.isRackComplete) return advanced
 
@@ -429,6 +474,7 @@ object RollingRunoutPlanner {
                 alternatives = restored.alternatives,
                 updatedStepNumbers = restored.updatedStepNumbers,
                 refinedStepNumbers = restored.refinedStepNumbers,
+                windowComplete = restored.windowComplete,
             )
         }
 
@@ -436,9 +482,10 @@ object RollingRunoutPlanner {
         if (state.deepAnalysis && tail.isNotEmpty()) {
             return advanced.copy(
                 window = window.copy(steps = tail, cumulativeRunoutProbability = cumulativeProbability(tail)),
+                windowComplete = true,
             )
         }
-        return slideWindow(advanced, newLayout, previousTail = tail, shouldStop) ?: state
+        return slideWindow(advanced, newLayout, previousTail = tail, previousWindow = window, shouldStop) ?: state
     }
 
     /** [RunoutPlan.cumulativeRunoutProbability] of [steps]: every step's make and no scratch, every hold but the last. */
@@ -483,6 +530,7 @@ object RollingRunoutPlanner {
             alternatives = earlier.alternatives,
             updatedStepNumbers = earlier.updatedStepNumbers,
             refinedStepNumbers = earlier.refinedStepNumbers,
+            windowComplete = earlier.windowComplete,
         )
     }
 
@@ -491,6 +539,10 @@ object RollingRunoutPlanner {
      * pots nothing is still shown (so the user can see why), but cannot be accepted. An empty override clears it:
      * the focus returns to the planner's own choice and loses its edit mark, whatever override it held, including
      * a step that is marked as edited whose override is not at hand.
+     *
+     * In full-rack mode, the fresh 5-shot window keeps any later steps from the previous window that remain
+     * consistent on an unchanged table; otherwise they are dropped and [RollingPlanState.windowComplete] becomes
+     * `false` so [extendWindow] can rebuild them.
      */
     fun setOverride(
         state: RollingPlanState,
@@ -521,6 +573,8 @@ object RollingRunoutPlanner {
             previousSteps = state.window?.steps.orEmpty(),
             compareFrom = 1,
             shouldStop = shouldStop,
+            previousWindow = state.window,
+            preserveConsistentTail = state.fullRack,
         ) ?: state
     }
 
@@ -529,11 +583,12 @@ object RollingRunoutPlanner {
         setOverride(state, null, shouldStop)
 
     /**
-     * Changes the number of shots shown ([horizon], `1..`[MAX_HORIZON]) or switches deep analysis. The accepted steps
-     * stay, the window is planned again from the current focus, and the views kept for stepping forward are dropped,
-     * as are the views kept for stepping back (they were planned with the old horizon; [back] plans the reopened
-     * step afresh). An override on the focus, whether the user's edit or pinned choices, is kept, so a horizon change
-     * does not undo an edit. Nothing changes when both settings are already in force.
+     * Changes the number of shots shown ([horizon], `1..`[MAX_HORIZON]) or switches deep analysis, and turns
+     * full-rack mode off. The accepted steps stay, the window is planned again from the current focus, and the views
+     * kept for stepping forward are dropped, as are the views kept for stepping back (they were planned with the old
+     * horizon; [back] plans the reopened step afresh). An override on the focus, whether the user's edit or pinned
+     * choices, is kept, so a horizon change does not undo an edit. Nothing changes when all settings are already in
+     * force.
      */
     fun withHorizon(
         state: RollingPlanState,
@@ -542,11 +597,13 @@ object RollingRunoutPlanner {
         shouldStop: () -> Boolean = { false },
     ): RollingPlanState {
         val coerced = horizon.coerceIn(1, MAX_HORIZON)
-        if (coerced == state.horizon && deepAnalysis == state.deepAnalysis) return state
+        if (coerced == state.horizon && deepAnalysis == state.deepAnalysis && !state.fullRack) return state
         val number = state.focusIndex + 1
         val resized = state.copy(
             horizon = coerced,
             deepAnalysis = deepAnalysis,
+            fullRack = false,
+            windowComplete = true,
             earlierViews = emptyList(),
             laterViews = emptyList(),
             refusalReason = null,
@@ -563,27 +620,186 @@ object RollingRunoutPlanner {
     }
 
     /**
+     * Turns full-rack planning on or off while keeping accepted steps and any focus override.
+     *
+     * When [fullRack] is true, [RollingPlanState.deepAnalysis] is cleared and [RollingPlanState.horizon] is ignored
+     * (taken as [MAX_HORIZON]): this returns the fresh 5-shot focus window, and [RollingPlanState.windowComplete]
+     * indicates whether to call [extendWindow] to chain further shots to the end of the rack. Each later step in the
+     * chain is planned with a full 5-shot look-ahead from the planned table; position errors are not compounded across
+     * steps.
+     *
+     * When [fullRack] is false, the window is re-planned at [RollingPlanState.horizon] with
+     * [RollingPlanState.windowComplete] set to true. Views kept for stepping back or forward are dropped, as in
+     * [withHorizon]. Returns [state] unchanged when already in the requested mode or when [shouldStop] fires.
+     */
+    fun withFullRack(
+        state: RollingPlanState,
+        fullRack: Boolean,
+        shouldStop: () -> Boolean = { false },
+    ): RollingPlanState {
+        val effectiveDeep = if (fullRack) false else state.deepAnalysis
+        if (fullRack == state.fullRack && effectiveDeep == state.deepAnalysis) return state
+        val number = state.focusIndex + 1
+        val updated = state.copy(
+            fullRack = fullRack,
+            deepAnalysis = effectiveDeep,
+            windowComplete = true,
+            earlierViews = emptyList(),
+            laterViews = emptyList(),
+            refusalReason = null,
+            userEditedStepNumbers = state.userEditedStepNumbers.filterTo(HashSet()) { it <= number },
+        )
+        if (updated.isRackComplete) return updated
+        return replanFocus(
+            updated,
+            override = state.focusOverride,
+            previousSteps = state.window?.steps.orEmpty(),
+            compareFrom = 0,
+            shouldStop = shouldStop,
+        ) ?: state
+    }
+
+    /**
+     * Progressively extends a full-rack window by up to [maxNewSteps] additional shots.
+     *
+     * Each later step is planned with a full 5-shot look-ahead ([MAX_HORIZON]) from the nominal table and rules left
+     * by the previous step (derived with the same rules as [acceptAndAdvance]), taking that plan's first step.
+     * Position errors are not compounded across steps in the chain; each step assumes the nominal landing of the shot
+     * before it.
+     *
+     * Extension stops — and [RollingPlanState.windowComplete] becomes `true` — once the rack is complete, no legal
+     * direct pot remains from the resulting table, or the last step cannot be accepted (see [advanceRefusal]).
+     *
+     * Returns [state] unchanged when [RollingPlanState.fullRack] is false, [RollingPlanState.windowComplete] is
+     * already true, or [maxNewSteps] is not positive. If [shouldStop] fires during an extension search, [state] is
+     * returned unchanged and nothing from the interrupted call is written to [RollingPlanState.cache].
+     */
+    fun extendWindow(
+        state: RollingPlanState,
+        maxNewSteps: Int = 1,
+        shouldStop: () -> Boolean = { false },
+    ): RollingPlanState {
+        if (!state.fullRack || state.windowComplete || maxNewSteps <= 0) return state
+        val initialWindow = state.window
+        if (state.isRackComplete || initialWindow == null || initialWindow.steps.isEmpty()) {
+            return state.copy(windowComplete = true)
+        }
+
+        val steps = initialWindow.steps.toMutableList()
+        var cache = state.cache
+        val extraExplanationLines = mutableListOf<String>()
+
+        var rulesBeforeLast = state.focusRules
+        for (i in 0 until steps.lastIndex) {
+            rulesBeforeLast = MultiShotPlanner.rulesAfterPotting(rulesBeforeLast, steps[i].targetBall)
+        }
+        var lastStep = steps.last()
+        var tailState = nextTableAfter(lastStep, rulesBeforeLast, state.baseRules.gameType)
+        var reachedEnd = tailState == null
+
+        var added = 0
+        while (!reachedEnd && added < maxNewSteps) {
+            val next = tailState ?: break
+            val searched = search(
+                cache = cache,
+                layout = next.layout,
+                rules = next.rules,
+                state = state,
+                override = null,
+                shouldStop = shouldStop,
+            )
+            if (searched.stopped) return state
+            cache = searched.cache
+
+            val extensionPlan = searched.plans.firstOrNull()
+            if (extensionPlan == null || extensionPlan.steps.isEmpty()) {
+                reachedEnd = true
+                break
+            }
+
+            val stepOffset = state.focusIndex + steps.size
+            val renumberedExtension = renumber(extensionPlan, stepOffset)
+            val nextStep = renumberedExtension.steps.first()
+            steps += nextStep
+            extraExplanationLines += firstStepExplanationLines(renumberedExtension, nextStep, next.rules)
+            added++
+
+            rulesBeforeLast = next.rules
+            lastStep = nextStep
+            tailState = nextTableAfter(lastStep, rulesBeforeLast, state.baseRules.gameType)
+            if (tailState == null) reachedEnd = true
+        }
+
+        if (added == 0) {
+            return state.copy(windowComplete = true, cache = cache)
+        }
+
+        val newCumulative = cumulativeProbability(steps)
+        val newScore = minOf(initialWindow.expectedValueScore, newCumulative * steps.last().positionHoldProbability)
+        val updatedReasons = appendStepExplanations(
+            existingReasons = initialWindow.explanationReasons,
+            extraLines = extraExplanationLines,
+            stepCount = steps.size,
+            cumulativeProbability = newCumulative,
+        )
+        val updatedWindow = initialWindow.copy(
+            steps = steps,
+            cumulativeRunoutProbability = newCumulative,
+            expectedValueScore = newScore,
+            explanationReasons = updatedReasons,
+        )
+        return state.copy(
+            window = updatedWindow,
+            windowComplete = reachedEnd,
+            cache = cache,
+        )
+    }
+
+    /**
      * Makes [plan], one of [RollingPlanState.alternatives], the window. The step is not marked as edited and nothing
      * is searched: the plan is already computed. Its first shot becomes the focus override (pinned) so that later
      * operations, such as a horizon change, keep it; [clearOverride] returns to the planner's own choice. The
      * previous window joins the alternatives. The state is returned unchanged when [plan] is not on offer.
+     *
+     * In full-rack mode, any later steps of the previous window that remain consistent on an unchanged table are kept;
+     * otherwise they are dropped and [RollingPlanState.windowComplete] tells the caller whether to call [extendWindow].
      */
     fun chooseAlternative(state: RollingPlanState, plan: RunoutPlan): RollingPlanState {
         val first = plan.steps.firstOrNull() ?: return state
         if (state.isRackComplete || plan !in state.alternatives) return state
         val number = state.focusIndex + 1
         val candidates = listOfNotNull(state.window) + state.alternatives
-        val changes = changedSteps(state.window?.steps.orEmpty(), plan.steps, 1)
+        val chosen = if (state.fullRack) {
+            attachConsistentTail(
+                fresh = plan,
+                previousSteps = state.window?.steps.orEmpty(),
+                previousWindow = state.window,
+                focusIndex = state.focusIndex,
+                focusRules = state.focusRules,
+                gameType = state.baseRules.gameType,
+            )
+        } else {
+            plan
+        }
+        val changes = changedSteps(state.window?.steps.orEmpty(), chosen.steps, 1)
+        val complete = computeWindowComplete(
+            fullRack = state.fullRack,
+            isRackComplete = false,
+            focusRules = state.focusRules,
+            gameType = state.baseRules.gameType,
+            window = chosen,
+        )
         return state.copy(
             focusOverride = StepOverride.of(first),
-            window = plan,
-            alternatives = alternativesTo(plan, candidates),
+            window = chosen,
+            alternatives = alternativesTo(chosen, candidates),
             updatedStepNumbers = changes.routeChanged,
             refinedStepNumbers = changes.strokeRefined,
             // The focus is no longer the user's edit; steps after it go with the discarded future.
             userEditedStepNumbers = state.userEditedStepNumbers.filterTo(HashSet()) { it < number },
             laterViews = emptyList(),
             refusalReason = null,
+            windowComplete = complete,
         )
     }
 
@@ -603,7 +819,8 @@ object RollingRunoutPlanner {
     internal fun cachedDefaultFocusStep(state: RollingPlanState): PlannedShotStep? {
         if (state.isRackComplete) return null
         val key = PlanKey(
-            state.focusLayout, state.focusRules, state.profile, state.horizon, state.deepAnalysis,
+            state.focusLayout, state.focusRules, state.profile,
+            effectiveHorizon(state), effectiveDeepAnalysis(state),
             override = null, allowNonPotting = false,
         )
         val plan = state.cache[key]?.firstOrNull() ?: return null
@@ -633,6 +850,7 @@ object RollingRunoutPlanner {
             refusalReason = null,
             earlierViews = emptyList(),
             laterViews = emptyList(),
+            windowComplete = true,
         ),
         override = null,
         previousSteps = emptyList(),
@@ -647,6 +865,190 @@ object RollingRunoutPlanner {
     /** The plans of one [search]; when [stopped] they are partial and [cache] is the cache without them. */
     private class Searched(val plans: List<RunoutPlan>, val cache: PlanCache, val stopped: Boolean = false)
 
+    private class NextTable(val layout: TableLayout, val rules: GameRulesState)
+
+    private const val TABLE_MATCH_TOLERANCE_METERS: Double = 1e-6
+
+    private fun effectiveHorizon(state: RollingPlanState): Int =
+        if (state.fullRack) MAX_HORIZON else state.horizon
+
+    private fun effectiveDeepAnalysis(state: RollingPlanState): Boolean =
+        if (state.fullRack) false else state.deepAnalysis
+
+    /**
+     * Derives the table and rules that follow [step] (played under [rulesBefore]), using the same acceptability and
+     * rack-completion checks as [acceptAndAdvance]. Returns `null` when [step] cannot be accepted or completes the
+     * rack.
+     */
+    private fun nextTableAfter(
+        step: PlannedShotStep,
+        rulesBefore: GameRulesState,
+        gameType: GameType,
+    ): NextTable? {
+        if (stepAdvanceRefusal(step, rulesBefore) != null) return null
+        val nextLayout = step.resultingLayout ?: return null
+        val nextRules = MultiShotPlanner.rulesAfterPotting(rulesBefore, step.targetBall)
+        if (isRackCompleteAfter(step, nextLayout, nextRules, gameType)) return null
+        return NextTable(nextLayout, nextRules)
+    }
+
+    private fun computeWindowComplete(
+        fullRack: Boolean,
+        isRackComplete: Boolean,
+        focusRules: GameRulesState,
+        gameType: GameType,
+        window: RunoutPlan?,
+    ): Boolean {
+        if (!fullRack || isRackComplete) return true
+        val steps = window?.steps ?: return true
+        if (steps.isEmpty()) return true
+        var rulesBeforeLast = focusRules
+        for (i in 0 until steps.lastIndex) {
+            rulesBeforeLast = MultiShotPlanner.rulesAfterPotting(rulesBeforeLast, steps[i].targetBall)
+        }
+        return nextTableAfter(steps.last(), rulesBeforeLast, gameType) == null
+    }
+
+    /**
+     * In full-rack mode, appends any steps of [previousSteps] beyond [fresh]'s length that remain consistent with the
+     * table and rules left by [fresh]: the seam step targets the same ball and pocket and leaves an unchanged table
+     * and rules state, and each carried-over step starts from the exact ball positions it was planned on. Otherwise
+     * the later steps are dropped so [extendWindow] can rebuild them.
+     */
+    private fun attachConsistentTail(
+        fresh: RunoutPlan,
+        previousSteps: List<PlannedShotStep>,
+        previousWindow: RunoutPlan?,
+        focusIndex: Int,
+        focusRules: GameRulesState,
+        gameType: GameType,
+    ): RunoutPlan {
+        val prefixLen = fresh.steps.size
+        if (prefixLen == 0 || previousSteps.size <= prefixLen) return fresh
+
+        var rulesBeforeFreshLast = focusRules
+        for (i in 0 until prefixLen - 1) {
+            rulesBeforeFreshLast = MultiShotPlanner.rulesAfterPotting(rulesBeforeFreshLast, fresh.steps[i].targetBall)
+        }
+        val freshSeam = fresh.steps.last()
+        val afterFresh = nextTableAfter(freshSeam, rulesBeforeFreshLast, gameType) ?: return fresh
+
+        var rulesBeforePrevLast = focusRules
+        for (i in 0 until prefixLen - 1) {
+            rulesBeforePrevLast = MultiShotPlanner.rulesAfterPotting(rulesBeforePrevLast, previousSteps[i].targetBall)
+        }
+        val prevSeam = previousSteps[prefixLen - 1]
+        val afterPrev = nextTableAfter(prevSeam, rulesBeforePrevLast, gameType) ?: return fresh
+
+        if (freshSeam.targetBall.number != prevSeam.targetBall.number ||
+            freshSeam.pocketId != prevSeam.pocketId ||
+            afterFresh.rules != afterPrev.rules ||
+            !sameTable(afterFresh.layout, afterPrev.layout)
+        ) {
+            return fresh
+        }
+
+        val keptTail = mutableListOf<PlannedShotStep>()
+        var currentLayout = afterFresh.layout
+        var currentRules = afterFresh.rules
+        for (j in prefixLen until previousSteps.size) {
+            val candidate = previousSteps[j]
+            if (!stepMatchesTable(candidate, currentLayout, currentRules)) break
+            val renumberedStep = candidate.copy(stepNumber = focusIndex + prefixLen + keptTail.size + 1)
+            keptTail += renumberedStep
+            val next = nextTableAfter(renumberedStep, currentRules, gameType) ?: break
+            currentLayout = next.layout
+            currentRules = next.rules
+        }
+        if (keptTail.isEmpty()) return fresh
+
+        val combinedSteps = fresh.steps + keptTail
+        val newCumulative = cumulativeProbability(combinedSteps)
+        val newScore = minOf(fresh.expectedValueScore, newCumulative * combinedSteps.last().positionHoldProbability)
+        val carriedExplanations = extractStepExplanations(previousWindow?.explanationReasons.orEmpty(), keptTail)
+        val updatedReasons = appendStepExplanations(
+            existingReasons = fresh.explanationReasons,
+            extraLines = carriedExplanations,
+            stepCount = combinedSteps.size,
+            cumulativeProbability = newCumulative,
+        )
+        return fresh.copy(
+            steps = combinedSteps,
+            cumulativeRunoutProbability = newCumulative,
+            expectedValueScore = newScore,
+            explanationReasons = updatedReasons,
+        )
+    }
+
+    private fun sameTable(a: TableLayout, b: TableLayout): Boolean {
+        if (a.table != b.table || a.balls.size != b.balls.size) return false
+        val byNumber = b.balls.associateBy { it.number }
+        for (ball in a.balls) {
+            val other = byNumber[ball.number] ?: return false
+            if (ball.radiusMeters != other.radiusMeters) return false
+            if (ball.position.distanceTo(other.position) > TABLE_MATCH_TOLERANCE_METERS) return false
+        }
+        return true
+    }
+
+    private fun stepMatchesTable(step: PlannedShotStep, layout: TableLayout, rules: GameRulesState): Boolean {
+        val cue = layout.cueBall() ?: return false
+        val target = layout.ballByNumber(step.targetBall.number) ?: return false
+        if (rules.legalTargetBalls(layout).none { it.number == step.targetBall.number }) return false
+        if (cue.position.distanceTo(step.compensatedAim.geometricAim.cueBallPos) > TABLE_MATCH_TOLERANCE_METERS) {
+            return false
+        }
+        if (target.position.distanceTo(step.targetBall.position) > TABLE_MATCH_TOLERANCE_METERS) {
+            return false
+        }
+        return true
+    }
+
+    private fun firstStepExplanationLines(
+        renumberedExtension: RunoutPlan,
+        step: PlannedShotStep,
+        rulesBefore: GameRulesState,
+    ): List<String> {
+        var count = 2
+        if (rulesBefore.gameType == GameType.EIGHT_BALL && step.targetBall.isEightBall) count++
+        if (step.breakoutOpportunity != null) count++
+        return renumberedExtension.explanationReasons.take(count)
+    }
+
+    private val STEP_HEADER = Regex("""^Step (\d+): pot ball """)
+
+    private fun extractStepExplanations(reasons: List<String>, steps: List<PlannedShotStep>): List<String> {
+        if (reasons.isEmpty() || steps.isEmpty()) return emptyList()
+        val wanted = steps.map { it.stepNumber }.toSet()
+        val result = mutableListOf<String>()
+        var capturing = false
+        for (line in reasons) {
+            val match = STEP_HEADER.find(line)
+            if (match != null) {
+                capturing = match.groupValues[1].toInt() in wanted
+            } else if (line.startsWith("Problem ball ") || line.startsWith("Best leave ") || line.startsWith("Plan covers ")) {
+                capturing = false
+            }
+            if (capturing) result += line
+        }
+        return result
+    }
+
+    private fun appendStepExplanations(
+        existingReasons: List<String>,
+        extraLines: List<String>,
+        stepCount: Int,
+        cumulativeProbability: Double,
+    ): List<String> {
+        val body = if (existingReasons.lastOrNull()?.startsWith("Plan covers ") == true) {
+            existingReasons.dropLast(1)
+        } else {
+            existingReasons
+        }
+        val percent = (cumulativeProbability * 100.0).roundToInt().coerceIn(0, 100)
+        return body + extraLines + "Plan covers $stepCount shot(s) with $percent% combined success."
+    }
+
     /**
      * What [state] shows at its focus. [keepPins] also keeps the pinned choices of a step that was reopened or
      * taken as an alternative; without it only the user's own edit is recorded, so that the views of accepted steps
@@ -658,6 +1060,7 @@ object RollingRunoutPlanner {
         updatedStepNumbers = state.updatedStepNumbers,
         refinedStepNumbers = state.refinedStepNumbers,
         focusOverride = state.focusOverride.takeIf { keepPins || state.isFocusEdited },
+        windowComplete = state.windowComplete,
     )
 
     /** Planner results for a table, from the cache when possible. */
@@ -669,17 +1072,19 @@ object RollingRunoutPlanner {
         override: StepOverride?,
         shouldStop: () -> Boolean,
     ): Searched {
+        val horizon = effectiveHorizon(state)
+        val deep = effectiveDeepAnalysis(state)
         var memo = cache
         var stopped = false
         fun run(allowNonPotting: Boolean): List<RunoutPlan> {
-            val key = PlanKey(layout, rules, state.profile, state.horizon, state.deepAnalysis, override, allowNonPotting)
+            val key = PlanKey(layout, rules, state.profile, horizon, deep, override, allowNonPotting)
             memo[key]?.let { return it }
             val result = MultiShotPlanner.planRunoutWithStatus(
                 layout = layout,
                 rulesState = rules,
                 playerProfile = state.profile,
-                horizonShots = state.horizon,
-                deepAnalysis = state.deepAnalysis,
+                horizonShots = horizon,
+                deepAnalysis = deep,
                 customFirstShotTip = override?.tip,
                 customFirstShotSpeedUnits = override?.speedUnits,
                 customFirstShotTargetBallNumber = override?.targetBallNumber,
@@ -707,20 +1112,42 @@ object RollingRunoutPlanner {
         previousSteps: List<PlannedShotStep>,
         compareFrom: Int,
         shouldStop: () -> Boolean,
+        previousWindow: RunoutPlan? = null,
+        preserveConsistentTail: Boolean = false,
     ): RollingPlanState? {
         val searched = search(state.cache, state.focusLayout, state.focusRules, state, override, shouldStop)
         if (searched.stopped) return null
         val offset = state.focusIndex
         val numbered = searched.plans.map { renumber(it, offset) }
         val best = numbered.firstOrNull()
-        val changes = if (best == null) StepChanges.NONE else changedSteps(previousSteps, best.steps, compareFrom)
+        val finalWindow = if (best != null && state.fullRack && preserveConsistentTail) {
+            attachConsistentTail(
+                fresh = best,
+                previousSteps = previousSteps,
+                previousWindow = previousWindow,
+                focusIndex = offset,
+                focusRules = state.focusRules,
+                gameType = state.baseRules.gameType,
+            )
+        } else {
+            best
+        }
+        val changes = if (finalWindow == null) StepChanges.NONE else changedSteps(previousSteps, finalWindow.steps, compareFrom)
+        val complete = computeWindowComplete(
+            fullRack = state.fullRack,
+            isRackComplete = state.isRackComplete,
+            focusRules = state.focusRules,
+            gameType = state.baseRules.gameType,
+            window = finalWindow,
+        )
         return state.copy(
             focusOverride = override,
-            window = best,
-            alternatives = alternativesTo(best, numbered),
+            window = finalWindow,
+            alternatives = alternativesTo(finalWindow, numbered),
             updatedStepNumbers = changes.routeChanged,
             refinedStepNumbers = changes.strokeRefined,
             cache = searched.cache,
+            windowComplete = complete,
         )
     }
 
@@ -732,6 +1159,7 @@ object RollingRunoutPlanner {
         advanced: RollingPlanState,
         newLayout: TableLayout,
         previousTail: List<PlannedShotStep>,
+        previousWindow: RunoutPlan,
         shouldStop: () -> Boolean,
     ): RollingPlanState? {
         val rules = advanced.focusRules
@@ -740,7 +1168,7 @@ object RollingRunoutPlanner {
         val offset = advanced.focusIndex
         val freshPlans = fresh.plans.map { renumber(it, offset) }
         val best = freshPlans.firstOrNull()
-            ?: return advanced.copy(cache = fresh.cache)
+            ?: return advanced.copy(cache = fresh.cache, windowComplete = true)
 
         var chosen = best
         var cache = fresh.cache
@@ -756,13 +1184,33 @@ object RollingRunoutPlanner {
                 chosen = keptPlan
             }
         }
-        val changes = changedSteps(previousTail, chosen.steps, 0)
+        val finalWindow = if (advanced.fullRack) {
+            attachConsistentTail(
+                fresh = chosen,
+                previousSteps = previousTail,
+                previousWindow = previousWindow,
+                focusIndex = offset,
+                focusRules = rules,
+                gameType = advanced.baseRules.gameType,
+            )
+        } else {
+            chosen
+        }
+        val changes = changedSteps(previousTail, finalWindow.steps, 0)
+        val complete = computeWindowComplete(
+            fullRack = advanced.fullRack,
+            isRackComplete = false,
+            focusRules = rules,
+            gameType = advanced.baseRules.gameType,
+            window = finalWindow,
+        )
         return advanced.copy(
-            window = chosen,
-            alternatives = alternativesTo(chosen, freshPlans),
+            window = finalWindow,
+            alternatives = alternativesTo(finalWindow, freshPlans),
             updatedStepNumbers = changes.routeChanged,
             refinedStepNumbers = changes.strokeRefined,
             cache = cache,
+            windowComplete = complete,
         )
     }
 
