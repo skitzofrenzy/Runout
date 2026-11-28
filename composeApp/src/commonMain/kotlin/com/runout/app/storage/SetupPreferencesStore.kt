@@ -56,21 +56,31 @@ data class SavedSetupPreferences(
     val useUkBlackball: Boolean = false,
     val tableSizePreset: TableSizePreset = TableSizePreset.NINE_FOOT,
     val displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
+    val preferredSpeedUnits: Double? = null,
+    val speedScaleVersion: Int = SPEED_SCALE_VERSION_GEOMETRIC,
 ) {
-    fun toKeyValueMap(): Map<String, String> = mapOf(
-        KEY_SETUP_COMPLETED to hasCompletedSetup.toString(),
-        KEY_EXPERIENCE_LEVEL to experienceLevel.name,
-        KEY_SHAFT_TYPE to shaftType.name,
-        KEY_GAME_TYPE to gameType.name,
-        KEY_USE_UK_BLACKBALL to useUkBlackball.toString(),
-        KEY_TABLE_SIZE to tableSizePreset.storageKey,
-        KEY_DISPLAY_MODE to displayMode.name,
-    )
+    fun toKeyValueMap(): Map<String, String> = buildMap {
+        put(KEY_SETUP_COMPLETED, hasCompletedSetup.toString())
+        put(KEY_EXPERIENCE_LEVEL, experienceLevel.name)
+        put(KEY_SHAFT_TYPE, shaftType.name)
+        put(KEY_GAME_TYPE, gameType.name)
+        put(KEY_USE_UK_BLACKBALL, useUkBlackball.toString())
+        put(KEY_TABLE_SIZE, tableSizePreset.storageKey)
+        put(KEY_DISPLAY_MODE, displayMode.name)
+        put(KEY_SPEED_SCALE_VERSION, speedScaleVersion.toString())
+        preferredSpeedUnits?.let { units ->
+            put(KEY_PREFERRED_SPEED_UNITS, PlayerProfile.formatSpeedUnits(units))
+        }
+    }
 
+    /**
+     * Builds the player profile on the shared geometric rolling-distance speed scale.
+     * Skill level sets the highest suggested speed unit directly; no personal speed-scale shift is applied.
+     */
     fun toPlayerProfile(): PlayerProfile = PlayerProfile.fromQuestionnaire(
         experience = experienceLevel,
         shaft = shaftType,
-        speedControlRating = if (experienceLevel == ExperienceLevel.BEGINNER) 4 else 6,
+        speedControlRating = NEUTRAL_SPEED_CONTROL_RATING,
         spinRating = if (experienceLevel == ExperienceLevel.ADVANCED) 8 else 5,
     )
 
@@ -100,6 +110,20 @@ data class SavedSetupPreferences(
         const val KEY_USE_UK_BLACKBALL: String = "use_uk_blackball"
         const val KEY_TABLE_SIZE: String = "table_size"
         const val KEY_DISPLAY_MODE: String = "display_mode"
+        const val KEY_SPEED_SCALE_VERSION: String = "speed_scale_version"
+        const val KEY_PREFERRED_SPEED_UNITS: String = "preferred_speed_units"
+
+        /** Legacy key from the previous per-player linear speed scale; read once during migration and then dropped. */
+        const val KEY_SPEED_CONTROL_RATING: String = "speed_control_rating"
+
+        /** Previous per-player linear speed scale (pre-geometric). */
+        const val SPEED_SCALE_VERSION_LINEAR_LEGACY: Int = 1
+
+        /** Shared geometric rolling-distance speed scale (0..10 in half-unit steps, unit 5 = lag). */
+        const val SPEED_SCALE_VERSION_GEOMETRIC: Int = 2
+
+        /** Neutral questionnaire speed-control rating so [ExperienceLevel] alone sets [PlayerProfile.maxSuggestedSpeedUnits]. */
+        const val NEUTRAL_SPEED_CONTROL_RATING: Int = 3
 
         val ALL_KEYS: List<String> = listOf(
             KEY_SETUP_COMPLETED,
@@ -109,9 +133,60 @@ data class SavedSetupPreferences(
             KEY_USE_UK_BLACKBALL,
             KEY_TABLE_SIZE,
             KEY_DISPLAY_MODE,
+            KEY_SPEED_SCALE_VERSION,
+            KEY_PREFERRED_SPEED_UNITS,
         )
 
-        fun fromKeyValueMap(map: Map<String, String>): SavedSetupPreferences? {
+        val LEGACY_KEYS: List<String> = listOf(
+            KEY_SPEED_CONTROL_RATING,
+        )
+
+        /**
+         * Evaluates a speed unit under the previous per-player linear scale (`1..10` between skill/rating min and max,
+         * `0.5` below `1.0`) so stored values can be converted by physical speed in m/s.
+         */
+        fun legacyLinearSpeedMps(
+            oldUnits: Double,
+            experience: ExperienceLevel,
+            legacySpeedControlRating: Int,
+        ): Double {
+            val clampedSpeed = legacySpeedControlRating.coerceIn(1, 5)
+            val (minBase, maxBase) = when (experience) {
+                ExperienceLevel.BEGINNER -> 0.80 to 3.60
+                ExperienceLevel.INTERMEDIATE -> 0.65 to 4.10
+                ExperienceLevel.ADVANCED -> 0.50 to 4.60
+            }
+            val speedMin = (minBase - (clampedSpeed - 3) * 0.05).coerceAtLeast(0.35)
+            val speedMax = (maxBase + (clampedSpeed - 3) * 0.20).coerceAtLeast(speedMin + 1.0)
+            val clamped = oldUnits.coerceIn(0.5, 10.0)
+            val stepMps = (speedMax - speedMin) / 9.0
+            return if (clamped >= 1.0) {
+                speedMin + (clamped - 1.0) * stepMps
+            } else {
+                (speedMin - (1.0 - clamped) * stepMps).coerceAtLeast(speedMin * 0.60)
+            }
+        }
+
+        /**
+         * Converts a speed unit stored under the old linear per-player scale to the equivalent half-unit
+         * mark on the shared geometric rolling-distance scale via SI speed in m/s.
+         */
+        fun migrateLegacySpeedUnits(
+            oldUnits: Double,
+            experience: ExperienceLevel,
+            legacySpeedControlRating: Int,
+        ): Double = PlayerProfile.unitsForSpeed(
+            legacyLinearSpeedMps(oldUnits, experience, legacySpeedControlRating),
+        )
+
+        /**
+         * Decodes stored setup preferences and migrates any legacy linear-scale speed unit or
+         * `speed_control_rating` once to [SPEED_SCALE_VERSION_GEOMETRIC].
+         *
+         * Returns the migrated preferences paired with `true` when the store should rewrite the
+         * migrated map (and drop legacy keys) so migration runs only once.
+         */
+        fun migrateIfNeeded(map: Map<String, String>): Pair<SavedSetupPreferences, Boolean>? {
             val completedRaw = map[KEY_SETUP_COMPLETED] ?: return null
             val hasCompleted = completedRaw.toBooleanStrictOrNull() ?: false
             val level = ExperienceLevel.entries.firstOrNull { it.name == map[KEY_EXPERIENCE_LEVEL] }
@@ -124,7 +199,23 @@ data class SavedSetupPreferences(
             val tablePreset = TableSizePreset.fromStorageKey(map[KEY_TABLE_SIZE])
             val mode = AppDisplayMode.entries.firstOrNull { it.name == map[KEY_DISPLAY_MODE] }
                 ?: AppDisplayMode.SIMPLE
-            return SavedSetupPreferences(
+
+            val storedVersion = map[KEY_SPEED_SCALE_VERSION]?.toIntOrNull() ?: SPEED_SCALE_VERSION_LINEAR_LEGACY
+            val hasLegacyRatingKey = map.containsKey(KEY_SPEED_CONTROL_RATING)
+            val needsMigration = storedVersion < SPEED_SCALE_VERSION_GEOMETRIC || hasLegacyRatingKey
+
+            val rawSpeedUnits = map[KEY_PREFERRED_SPEED_UNITS]?.toDoubleOrNull()?.takeIf { it.isFinite() }
+            val resolvedSpeedUnits = rawSpeedUnits?.let { stored ->
+                if (storedVersion < SPEED_SCALE_VERSION_GEOMETRIC) {
+                    val legacyRating = map[KEY_SPEED_CONTROL_RATING]?.toIntOrNull()
+                        ?: if (level == ExperienceLevel.BEGINNER) 4 else 6
+                    migrateLegacySpeedUnits(stored, level, legacyRating)
+                } else {
+                    PlayerProfile.snapSpeedUnits(stored)
+                }
+            }
+
+            val prefs = SavedSetupPreferences(
                 hasCompletedSetup = hasCompleted,
                 experienceLevel = level,
                 shaftType = shaft,
@@ -132,8 +223,14 @@ data class SavedSetupPreferences(
                 useUkBlackball = ukBlackball,
                 tableSizePreset = tablePreset,
                 displayMode = mode,
+                preferredSpeedUnits = resolvedSpeedUnits,
+                speedScaleVersion = SPEED_SCALE_VERSION_GEOMETRIC,
             )
+            return prefs to needsMigration
         }
+
+        fun fromKeyValueMap(map: Map<String, String>): SavedSetupPreferences? =
+            migrateIfNeeded(map)?.first
     }
 }
 

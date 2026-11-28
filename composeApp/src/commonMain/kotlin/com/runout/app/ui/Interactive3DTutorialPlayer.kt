@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -126,8 +127,9 @@ fun PhasedInteractiveTutorialViewer(
     targetBallNumber: Int,
     pocketId: PocketId,
     recommendedTipOffset: TipOffset = TipOffset(),
-    recommendedSpeedScale: Int = 5,
+    recommendedSpeedScale: Double = 5.0,
     ballSet: BallSetProfile = BallSetProfile.standardPool(),
+    displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     modifier: Modifier = Modifier,
     initialPhase: TutorialPresentationPhase = TutorialPresentationPhase.PHASE_1_TEXT_AND_DIAGRAMS,
 ) {
@@ -183,6 +185,7 @@ fun PhasedInteractiveTutorialViewer(
                         tipOffset = recommendedTipOffset,
                         speedScale = recommendedSpeedScale,
                         ballSet = ballSet,
+                        displayMode = displayMode,
                     )
                 }
 
@@ -194,6 +197,7 @@ fun PhasedInteractiveTutorialViewer(
                         initialTipOffset = recommendedTipOffset,
                         initialSpeedScale = recommendedSpeedScale,
                         ballSet = ballSet,
+                        displayMode = displayMode,
                     )
                 }
             }
@@ -212,8 +216,9 @@ fun WalkthroughTextAndDiagramViewer(
     targetBallNumber: Int,
     pocketId: PocketId,
     tipOffset: TipOffset,
-    speedScale: Int,
+    speedScale: Double,
     ballSet: BallSetProfile = BallSetProfile.standardPool(),
+    displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     modifier: Modifier = Modifier,
 ) {
     val effectiveStages = remember(stages) {
@@ -223,8 +228,11 @@ fun WalkthroughTextAndDiagramViewer(
     val safeStageIndex = selectedStageIndex.coerceIn(0, (effectiveStages.size - 1).coerceAtLeast(0))
     val selectedStage = effectiveStages[safeStageIndex]
 
-    val cueSpeedMps = remember(speedScale) {
-        PlayerProfile().speedForScale(speedScale.coerceIn(1, 10))
+    val snappedSpeedUnits = remember(speedScale) {
+        PlayerProfile.snapSpeedUnits(speedScale)
+    }
+    val cueSpeedMps = remember(snappedSpeedUnits) {
+        PlayerProfile.speedForUnits(snappedSpeedUnits)
     }
     val timeline = remember(layout, targetBallNumber, pocketId, cueSpeedMps, tipOffset) {
         ShotTimelineAnimator.buildTimeline(
@@ -287,11 +295,16 @@ fun WalkthroughTextAndDiagramViewer(
                 )
             }
             Text(
-                text = "Target #$targetBallNumber -> ${pocketId.displayName}  •  ${speedScale}/10",
+                text = "Target #$targetBallNumber -> ${pocketId.displayName}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        Text(
+            text = formatSpeedReadout(snappedSpeedUnits, layout.table, displayMode),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         Text(
             text = selectedStage.stageTitle,
@@ -346,15 +359,16 @@ fun Interactive3DTableWithFrameSlider(
     targetBallNumber: Int,
     pocketId: PocketId,
     initialTipOffset: TipOffset = TipOffset(),
-    initialSpeedScale: Int = 5,
+    initialSpeedScale: Double = 5.0,
     ballSet: BallSetProfile = BallSetProfile.standardPool(),
+    displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     modifier: Modifier = Modifier,
 ) {
     var activeTip by remember(layout, targetBallNumber, pocketId, initialTipOffset) {
         mutableStateOf(initialTipOffset)
     }
-    var activeSpeedScale by remember(layout, targetBallNumber, pocketId, initialSpeedScale) {
-        mutableIntStateOf(initialSpeedScale.coerceIn(1, 10))
+    var activeSpeedUnits by remember(layout, targetBallNumber, pocketId, initialSpeedScale) {
+        mutableStateOf(PlayerProfile.snapSpeedUnits(initialSpeedScale))
     }
     var frameProgress by remember(layout, targetBallNumber, pocketId) {
         mutableStateOf(0.0f)
@@ -366,8 +380,8 @@ fun Interactive3DTableWithFrameSlider(
         mutableStateOf(Camera3DOrbitSpec.cornerIsometricView())
     }
 
-    val cueSpeedMps = remember(activeSpeedScale) {
-        PlayerProfile().speedForScale(activeSpeedScale)
+    val cueSpeedMps = remember(activeSpeedUnits) {
+        PlayerProfile.speedForUnits(activeSpeedUnits)
     }
     val timeline = remember(layout, targetBallNumber, pocketId, cueSpeedMps, activeTip) {
         ShotTimelineAnimator.buildTimeline(
@@ -549,7 +563,14 @@ fun Interactive3DTableWithFrameSlider(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Cue Ball: ${formatDecimal(cueSpeed, 1)} m/s",
+                    text = if (displayMode == AppDisplayMode.PRO) {
+                        "Cue Ball: ${formatDecimal(cueSpeed, 2)} m/s"
+                    } else if (cueSpeed <= 0.01) {
+                        "Cue Ball: Stopped"
+                    } else {
+                        val liveUnits = PlayerProfile.unitsForSpeed(cueSpeed)
+                        "Cue Ball: Speed ${PlayerProfile.formatSpeedUnits(liveUnits)}"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = DiagramCueAccent,
@@ -559,10 +580,11 @@ fun Interactive3DTableWithFrameSlider(
 
         SpinAndSpeedControlsRow(
             activeTip = activeTip,
-            activeSpeedScale = activeSpeedScale,
-            cueSpeedMps = cueSpeedMps,
+            activeSpeedUnits = activeSpeedUnits,
+            tableSpec = layout.table,
+            displayMode = displayMode,
             onUpdateTip = { activeTip = it },
-            onUpdateSpeedScale = { activeSpeedScale = it },
+            onUpdateSpeedUnits = { activeSpeedUnits = PlayerProfile.snapSpeedUnits(it) },
         )
     }
 }
@@ -570,11 +592,13 @@ fun Interactive3DTableWithFrameSlider(
 @Composable
 private fun SpinAndSpeedControlsRow(
     activeTip: TipOffset,
-    activeSpeedScale: Int,
-    cueSpeedMps: Double,
+    activeSpeedUnits: Double,
+    tableSpec: TableSpec,
+    displayMode: AppDisplayMode,
     onUpdateTip: (TipOffset) -> Unit,
-    onUpdateSpeedScale: (Int) -> Unit,
+    onUpdateSpeedUnits: (Double) -> Unit,
 ) {
+    val snappedSpeed = PlayerProfile.snapSpeedUnits(activeSpeedUnits)
     val isStun = abs(activeTip.clampedVerticalRatio) <= 0.12
     val isFollow = activeTip.clampedVerticalRatio > 0.12
     val isDraw = activeTip.clampedVerticalRatio < -0.12
@@ -620,40 +644,99 @@ private fun SpinAndSpeedControlsRow(
             )
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Speed:",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            listOf(3, 5, 8).forEach { scale ->
-                val isSelected = activeSpeedScale == scale
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { onUpdateSpeedScale(scale) },
-                    label = {
-                        Text(
-                            text = "$scale/10",
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = DiagramPotGold.copy(alpha = 0.22f),
-                        selectedLabelColor = DiagramPotGold,
-                    ),
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatSpeedReadout(snappedSpeed, tableSpec, displayMode),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
                 )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = RunoutColors.SurfaceLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
+                        modifier = Modifier.clickable(enabled = snappedSpeed > PlayerProfile.MIN_SPEED_UNITS + 0.01) {
+                            onUpdateSpeedUnits(snappedSpeed - PlayerProfile.SPEED_UNIT_STEP)
+                        },
+                    ) {
+                        Text(
+                            text = "−.5",
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = RunoutColors.SurfaceLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
+                        modifier = Modifier.clickable(enabled = snappedSpeed < PlayerProfile.MAX_SPEED_UNITS - 0.01) {
+                            onUpdateSpeedUnits(snappedSpeed + PlayerProfile.SPEED_UNIT_STEP)
+                        },
+                    ) {
+                        Text(
+                            text = "+.5",
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
             }
-            Text(
-                text = "(Active: $activeSpeedScale/10 = ${formatDecimal(cueSpeedMps, 2)} m/s)",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Slider(
+                value = snappedSpeed.toFloat(),
+                onValueChange = { raw -> onUpdateSpeedUnits(raw.toDouble()) },
+                valueRange = PlayerProfile.MIN_SPEED_UNITS.toFloat()..PlayerProfile.MAX_SPEED_UNITS.toFloat(),
+                steps = PlayerProfile.SPEED_UNITS.size - 2,
+                modifier = Modifier.fillMaxWidth(),
+                colors = SliderDefaults.colors(
+                    thumbColor = DiagramPotGold,
+                    activeTrackColor = DiagramPotGold,
+                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                ),
             )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Quick marks:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                listOf(3.0 to "3 (Soft)", 5.0 to "5 (Lag)", 8.0 to "8 (Firm)").forEach { (units, label) ->
+                    val isSelected = abs(snappedSpeed - units) < 0.01
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onUpdateSpeedUnits(units) },
+                        label = {
+                            Text(
+                                text = label,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = DiagramPotGold.copy(alpha = 0.22f),
+                            selectedLabelColor = DiagramPotGold,
+                        ),
+                    )
+                }
+            }
         }
     }
 }

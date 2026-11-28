@@ -144,6 +144,7 @@ import com.runout.app.ui.TutorialDetailPlayerScreen
 import com.runout.app.ui.WalkthroughDetailPlayerScreen
 import com.runout.app.ui.ballBaseColor
 import com.runout.app.ui.computeShotTightness
+import com.runout.app.ui.formatSpeedReadout
 import com.runout.app.ui.shotTightnessLabel
 import com.runout.app.ui.solvedTip
 import com.runout.app.ui.spinColor
@@ -551,7 +552,7 @@ fun App() {
                     val nextProfile = PlayerProfile.fromQuestionnaire(
                         experience = level,
                         shaft = playerProfile.shaftType,
-                        speedControlRating = if (level == ExperienceLevel.BEGINNER) 4 else 6,
+                        speedControlRating = SavedSetupPreferences.NEUTRAL_SPEED_CONTROL_RATING,
                         spinRating = if (level == ExperienceLevel.ADVANCED) 8 else 5,
                     )
                     val nextBallSet = if (useUkBlackball) {
@@ -1385,6 +1386,7 @@ fun App() {
                             profile = playerProfile,
                             ballSet = ballSetProfile,
                             table = currentLayout.table,
+                            displayMode = displayMode,
                             onUpdateProfile = { updated ->
                                 playerProfile = updated
                                 val nextMode = when (updated.experienceLevel) {
@@ -1487,6 +1489,7 @@ fun App() {
                     tableSession = tableSession.withCloth(updatedCloth)
                     hasActiveSession = true
                 },
+                tableSpec = currentLayout.table,
                 onDismiss = { showShotOptionsSheet = false },
             )
         }
@@ -1754,6 +1757,7 @@ fun RunoutPracticeScreen(
                                 activeTargetBallNumber = resolvedTargetNumber,
                                 playerProfile = playerProfile,
                                 tableSpec = currentLayout.table,
+                                displayMode = displayMode,
                             )
                         }
                     }
@@ -1838,6 +1842,7 @@ fun RunoutPracticeScreen(
                 advice = fallbackAdvice,
                 displayMode = displayMode,
                 ballSet = ballSetProfile,
+                tableSpec = currentLayout.table,
                 title = "No Direct Pot",
             )
         } else if (displayMode == AppDisplayMode.SIMPLE) {
@@ -1937,6 +1942,7 @@ private fun FallbackAdviceCard(
     advice: FallbackAdvice,
     displayMode: AppDisplayMode,
     ballSet: BallSetProfile,
+    tableSpec: TableSpec,
     title: String,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
@@ -1976,7 +1982,7 @@ private fun FallbackAdviceCard(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Speed: ${plainSpeedLabel(advice.speedUnits)} (${PlayerProfile.formatSpeedUnits(advice.speedUnits)}/10)",
+                    text = formatSpeedReadout(advice.speedUnits, tableSpec, displayMode),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.tertiary,
@@ -1995,7 +2001,7 @@ private fun FallbackAdviceCard(
                 )
                 if (displayMode == AppDisplayMode.PRO) {
                     Text(
-                        text = fallbackProDetails(advice),
+                        text = fallbackProDetails(advice, tableSpec),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -2006,10 +2012,13 @@ private fun FallbackAdviceCard(
 }
 
 /** The numbers behind the fallback card, for Pro mode. */
-internal fun fallbackProDetails(advice: FallbackAdvice): String {
+internal fun fallbackProDetails(
+    advice: FallbackAdvice,
+    tableSpec: TableSpec = TableSpec.nineFootPool(),
+): String {
     val parts = mutableListOf(
         "${fallbackChanceLabel(advice.kind)} ${formatOneDecimal(advice.outcomeProbability * 100.0)}%",
-        "speed ${PlayerProfile.formatSpeedUnits(advice.speedUnits)}/10",
+        formatSpeedReadout(advice.speedUnits, tableSpec, AppDisplayMode.PRO),
         "tip side ${formatTwoDecimals(advice.tip.sideRatio)} R, height ${formatTwoDecimals(advice.tip.verticalRatio)} R",
     )
     advice.cushionPoint?.let { parts += "cushion point x ${formatTwoDecimals(it.x)} m, y ${formatTwoDecimals(it.y)} m" }
@@ -2056,8 +2065,7 @@ private fun SimpleModeShotSection(
         }
 
         if (activePlan != null && activeStep != null) {
-            val speedWord = plainSpeedLabel(activeStep.recommendedSpeedUnits)
-            val speedText = PlayerProfile.formatSpeedUnits(activeStep.recommendedSpeedUnits)
+            val speedReadout = formatSpeedReadout(activeStep.recommendedSpeedUnits, tableSpec, AppDisplayMode.SIMPLE)
             val tipWord = plainTipLabel(activeStep.recommendedTip)
             val tightness = computeShotTightness(activeStep, nextStep)
 
@@ -2113,7 +2121,7 @@ private fun SimpleModeShotSection(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                text = "Speed: $speedWord ($speedText/10)",
+                                text = speedReadout,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.tertiary,
@@ -2180,6 +2188,7 @@ private fun SimpleModeShotSection(
                     advice = saferOption,
                     displayMode = AppDisplayMode.SIMPLE,
                     ballSet = ballSet,
+                    tableSpec = tableSpec,
                     title = SAFER_OPTION_TITLE,
                 )
             }
@@ -2223,6 +2232,8 @@ private fun SimpleModeShotSection(
                             rank = index + 1,
                             plan = plan,
                             ballSet = ballSet,
+                            tableSpec = tableSpec,
+                            displayMode = AppDisplayMode.SIMPLE,
                             isSelected = index == 0,
                             onClick = { onSelectRoute(index) },
                         )
@@ -2264,9 +2275,8 @@ private fun SimpleModeShotSection(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        val fallbackSpeedText = PlayerProfile.formatSpeedUnits(fallbackShot.recommendedSpeedUnits)
                         Text(
-                            text = "Speed: ${plainSpeedLabel(fallbackShot.recommendedSpeedUnits)} ($fallbackSpeedText/10) • Spin: " +
+                            text = "${formatSpeedReadout(fallbackShot.recommendedSpeedUnits, tableSpec, AppDisplayMode.SIMPLE)} • Spin: " +
                                 if (solvedTip != null) {
                                     plainTipLabel(solvedTip)
                                 } else {
@@ -2358,6 +2368,7 @@ private fun ProModeStrategySection(
                     if (activePlan != null && activePlan.steps.isNotEmpty()) {
                         ActivePlanReadoutBar(
                             plan = activePlan,
+                            tableSpec = tableSpec,
                             onTapCueHitGuide = onToggleCueSandbox,
                         )
                     } else if (selectedShot != null) {
@@ -2390,6 +2401,7 @@ private fun ProModeStrategySection(
                 advice = saferOption,
                 displayMode = AppDisplayMode.PRO,
                 ballSet = ballSetProfile,
+                tableSpec = tableSpec,
                 title = SAFER_OPTION_TITLE,
             )
         }
@@ -2444,6 +2456,8 @@ private fun ProModeStrategySection(
                         rank = index + 1,
                         plan = plan,
                         ballSet = ballSetProfile,
+                        tableSpec = tableSpec,
+                        displayMode = AppDisplayMode.PRO,
                         isSelected = index == 0,
                         onClick = { onSelectRoute(index) },
                     )
@@ -2468,6 +2482,7 @@ private fun ProModeStrategySection(
                         rank = index + 1,
                         shot = shot,
                         ballSet = ballSetProfile,
+                        tableSpec = tableSpec,
                         isSelected = index == selectedShotIndex,
                         onClick = { onSelectShot(index) },
                     )
@@ -2670,7 +2685,7 @@ private fun SelectedShotReadoutBar(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = "Cut $cutDeg° • Speed ${PlayerProfile.formatSpeedUnits(shot.recommendedSpeedUnits)}/10",
+                    text = "Cut $cutDeg° • ${formatSpeedReadout(shot.recommendedSpeedUnits, tableSpec, AppDisplayMode.PRO)}",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.tertiary,
                 )
@@ -2768,6 +2783,7 @@ private fun ShotRecommendationCard(
     rank: Int,
     shot: ShotRecommendation,
     ballSet: BallSetProfile,
+    tableSpec: TableSpec,
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -2821,7 +2837,7 @@ private fun ShotRecommendationCard(
                 )
             }
             Text(
-                text = "Cut: $cutAngleDeg°  •  Speed: ${PlayerProfile.formatSpeedUnits(shot.recommendedSpeedUnits)}/10  •  Spin: ${shot.recommendedSpin.name}",
+                text = "Cut: $cutAngleDeg°  •  ${formatSpeedReadout(shot.recommendedSpeedUnits, tableSpec, AppDisplayMode.PRO)}  •  Spin: ${shot.recommendedSpin.name}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2839,6 +2855,7 @@ private fun ShotRecommendationCard(
 @Composable
 private fun ActivePlanReadoutBar(
     plan: RunoutPlan,
+    tableSpec: TableSpec,
     onTapCueHitGuide: (() -> Unit)? = null,
 ) {
     val steps = plan.steps
@@ -2898,7 +2915,7 @@ private fun ActivePlanReadoutBar(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "Cut $cutDeg° • Speed ${PlayerProfile.formatSpeedUnits(activeStep.recommendedSpeedUnits)}/10 • ±$spreadCm cm",
+                    text = "Cut $cutDeg° • ${formatSpeedReadout(activeStep.recommendedSpeedUnits, tableSpec, AppDisplayMode.PRO)} • ±$spreadCm cm",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -3177,6 +3194,8 @@ private fun RunoutPlanCard(
     rank: Int,
     plan: RunoutPlan,
     ballSet: BallSetProfile,
+    tableSpec: TableSpec,
+    displayMode: AppDisplayMode,
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -3232,7 +3251,7 @@ private fun RunoutPlanCard(
                         sizeDp = 18.dp,
                     )
                     Text(
-                        text = "${step.stepNumber}. #${step.targetBall.number} -> ${step.pocketId.displayName} • Make $makePct% • $posText • Speed ${PlayerProfile.formatSpeedUnits(step.recommendedSpeedUnits)}/10",
+                        text = "${step.stepNumber}. #${step.targetBall.number} -> ${step.pocketId.displayName} • Make $makePct% • $posText • ${formatSpeedReadout(step.recommendedSpeedUnits, tableSpec, displayMode)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -3240,14 +3259,6 @@ private fun RunoutPlanCard(
             }
         }
     }
-}
-
-private fun plainSpeedLabel(units: Double): String = when {
-    units <= 1.5 -> "Touch / Lag"
-    units <= 3.0 -> "Gentle"
-    units <= 5.5 -> "Medium"
-    units <= 7.5 -> "Firm"
-    else -> "Power"
 }
 
 private fun plainTipLabel(tip: TipOffset): String = tip.describeSpinLabel(short = false)

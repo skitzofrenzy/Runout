@@ -2,6 +2,15 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.4] - 2026-11-28
+
+### Changed
+- **One Speed Scale for Everyone:** Speeds now run on one 0–10 scale set by how far the ball rolls: Speed 5 is a lag, about two table lengths on a 9 ft table. Simple mode shows the distance in table lengths; Pro mode shows metres and m/s. Speed pickers move in half steps, and your skill level sets the highest suggested speed.
+- **Tutorials and Walkthroughs:** Recommended speeds were converted to the new scale, so every lesson is played at the same pace as before.
+
+### Improved
+- **Practice Log and Saved Tables Kept:** Your practice log and saved table profiles now stay on your device after the app is closed.
+
 ## [0.2.3] - 2026-11-25
 
 ### Improved

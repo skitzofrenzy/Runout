@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.runout.app.rules.RuleEntry
 import com.runout.app.rules.RulesGame
 import com.runout.app.rules.RulesSearchEngine
+import com.runout.app.storage.SavedSetupPreferences
 import com.runout.app.tools.EightBallWalkthrough
 import com.runout.app.tools.TutorialsAndDrillsCatalog
 import com.runout.engine.model.BallPaletteColor
@@ -540,24 +541,23 @@ fun PlayerProfileScreen(
     table: TableSpec,
     onUpdateProfile: (PlayerProfile) -> Unit,
     onUpdateBallSet: (BallSetProfile) -> Unit,
+    displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     modifier: Modifier = Modifier,
 ) {
     var experience by remember(profile) { mutableStateOf(profile.experienceLevel) }
     var shaft by remember(profile) { mutableStateOf(profile.shaftType) }
-    var speedRating by remember(profile) { mutableIntStateOf(inferSpeedRating(profile)) }
     var spinRating by remember(profile) { mutableIntStateOf(inferSpinRating(profile)) }
     var selectedBallToSwap by remember(ballSet) { mutableStateOf<Int?>(null) }
 
     fun applyQuestionnaire(
         newExperience: ExperienceLevel = experience,
         newShaft: ShaftType = shaft,
-        newSpeedRating: Int = speedRating,
         newSpinRating: Int = spinRating,
     ) {
         val calibrated = PlayerProfile.fromQuestionnaire(
             experience = newExperience,
             shaft = newShaft,
-            speedControlRating = newSpeedRating,
+            speedControlRating = SavedSetupPreferences.NEUTRAL_SPEED_CONTROL_RATING,
             spinRating = newSpinRating,
         )
         val updated = if (profile.name == "Default Player") {
@@ -583,7 +583,7 @@ fun PlayerProfileScreen(
                 color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-                text = "Calibrate your 1–10 speed scale, spin comfort, and custom ball-set colour mapping.",
+                text = "Set your skill level, cue shaft, spin comfort, and ball-set colours. Everyone shares the same 0–10 rolling-distance speed scale.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -671,17 +671,6 @@ fun PlayerProfileScreen(
                     }
                 }
 
-                // Speed control rating (1..5)
-                RatingSelectorRow(
-                    title = "Speed Control Comfort (1–5)",
-                    subtitle = "1 = basic touch, 5 = wide soft-to-power speed range",
-                    selectedRating = speedRating,
-                    onSelectRating = { rating ->
-                        speedRating = rating
-                        applyQuestionnaire(newSpeedRating = rating)
-                    },
-                )
-
                 // Spin control rating (1..5)
                 RatingSelectorRow(
                     title = "Spin & Draw Control (1–5)",
@@ -697,7 +686,7 @@ fun PlayerProfileScreen(
                     onClick = { applyQuestionnaire() },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Recalibrate Player Profile")
+                    Text("Update Player Profile")
                 }
 
                 Box(
@@ -708,25 +697,15 @@ fun PlayerProfileScreen(
                 )
 
                 Text(
-                    text = "Calibrated Parameters",
+                    text = "Player Profile Parameters",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary,
                 )
 
                 ParameterReadoutRow(
-                    label = "Speed 1 (Min)",
-                    value = "${formatFixed(profile.speedScaleMinMps, 2)} m/s",
-                )
-                ParameterReadoutRow(
-                    label = "Speed 10 (Max)",
-                    value = "${formatFixed(profile.speedScaleMaxMps, 2)} m/s",
-                )
-                ParameterReadoutRow(
-                    label = "Soft / Medium / Firm (3 / 5 / 7)",
-                    value = "${formatFixed(profile.speedForScale(3), 2)} / " +
-                        "${formatFixed(profile.speedForScale(5), 2)} / " +
-                        "${formatFixed(profile.speedForScale(7), 2)} m/s",
+                    label = "Highest Suggested Speed",
+                    value = formatSpeedReadout(profile.maxSuggestedSpeedUnits, table, displayMode),
                 )
                 ParameterReadoutRow(
                     label = "Max Effective Draw Ratio",
@@ -737,6 +716,49 @@ fun PlayerProfileScreen(
                     value = "${formatFixed(profile.aimErrorStdRad, 3)} rad " +
                         "(${formatFixed(profile.aimErrorStdRad * 180.0 / PI, 2)}°)",
                 )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                )
+
+                Text(
+                    text = "Shared Speed Scale (0–10) on This Table",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = "Practice drill: from behind the head string, hit speed 3, 5 (lag), and 8 and note where the cue ball stops. This drill helps you learn the shared scale and does not shift the numbers.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (displayMode == AppDisplayMode.PRO) {
+                    ParameterReadoutRow(
+                        label = "Speed 0 (Min)",
+                        value = formatSpeedRollSummary(PlayerProfile.MIN_SPEED_UNITS, table, AppDisplayMode.PRO),
+                    )
+                }
+                ParameterReadoutRow(
+                    label = "Speed 3 (Soft)",
+                    value = formatSpeedRollSummary(3.0, table, displayMode),
+                )
+                ParameterReadoutRow(
+                    label = "Speed 5 (Lag)",
+                    value = formatSpeedRollSummary(PlayerProfile.LAG_ANCHOR_UNITS, table, displayMode),
+                )
+                ParameterReadoutRow(
+                    label = "Speed 8 (Firm)",
+                    value = formatSpeedRollSummary(8.0, table, displayMode),
+                )
+                if (displayMode == AppDisplayMode.PRO) {
+                    ParameterReadoutRow(
+                        label = "Speed 10 (Max)",
+                        value = formatSpeedRollSummary(PlayerProfile.MAX_SPEED_UNITS, table, AppDisplayMode.PRO),
+                    )
+                }
             }
         }
 
@@ -1063,24 +1085,12 @@ private fun ParameterReadoutRow(label: String, value: String) {
     }
 }
 
-private fun inferSpeedRating(profile: PlayerProfile): Int =
-    (1..5).minByOrNull { rating ->
-        val candidate = PlayerProfile.fromQuestionnaire(
-            experience = profile.experienceLevel,
-            shaft = profile.shaftType,
-            speedControlRating = rating,
-            spinRating = 3,
-        )
-        abs(candidate.speedScaleMaxMps - profile.speedScaleMaxMps) +
-            abs(candidate.speedScaleMinMps - profile.speedScaleMinMps)
-    } ?: 3
-
 private fun inferSpinRating(profile: PlayerProfile): Int =
     (1..5).minByOrNull { rating ->
         val candidate = PlayerProfile.fromQuestionnaire(
             experience = profile.experienceLevel,
             shaft = profile.shaftType,
-            speedControlRating = 3,
+            speedControlRating = SavedSetupPreferences.NEUTRAL_SPEED_CONTROL_RATING,
             spinRating = rating,
         )
         abs(candidate.maxEffectiveDrawRatio - profile.maxEffectiveDrawRatio)

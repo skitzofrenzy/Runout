@@ -403,7 +403,6 @@ class PracticeToolsAndTutorialsTest {
 
     @Test
     fun walkthroughsAndTutorialsHaveVisualStagesAndValid3DTimelines() {
-        val profile = PlayerProfile()
         val walkthroughs = TutorialsAndDrillsCatalog.eightBallWalkthroughs()
         val tutorials = TutorialsAndDrillsCatalog.allTutorials()
         assertEquals(6, walkthroughs.size)
@@ -422,7 +421,7 @@ class PracticeToolsAndTutorialsTest {
             targetBallNumber: Int,
             pocketId: PocketId,
             tipOffset: TipOffset,
-            speedScale: Int,
+            speedUnits: Double,
         ) {
             assertEquals(4, stages.size, "$id must define 4 visualStages")
             assertEquals(listOf(1, 2, 3, 4), stages.map { it.stageNumber }, "$id stage numbers must be 1..4")
@@ -433,7 +432,7 @@ class PracticeToolsAndTutorialsTest {
                 assertTrue(stage.frameProgress in 0.0..1.0, "$id stage ${stage.stageNumber} frameProgress out of bounds")
             }
 
-            val cueSpeedMps = profile.speedForScale(speedScale)
+            val cueSpeedMps = PlayerProfile.speedForUnits(speedUnits)
             val timeline = ShotTimelineAnimator.buildTimeline(
                 layout = layout,
                 targetBallNumber = targetBallNumber,
@@ -513,7 +512,7 @@ class PracticeToolsAndTutorialsTest {
                 targetBallNumber = w.primaryTargetBallNumber,
                 pocketId = w.primaryPocketId,
                 tipOffset = w.recommendedTipOffset,
-                speedScale = w.recommendedSpeedScale,
+                speedUnits = w.recommendedSpeedScale,
             )
         }
         for (t in tutorials) {
@@ -524,7 +523,7 @@ class PracticeToolsAndTutorialsTest {
                 targetBallNumber = t.primaryTargetBallNumber,
                 pocketId = t.primaryPocketId,
                 tipOffset = t.recommendedTipOffset,
-                speedScale = t.recommendedSpeedScale,
+                speedUnits = t.recommendedSpeedScale,
             )
         }
     }
@@ -533,13 +532,12 @@ class PracticeToolsAndTutorialsTest {
     fun spinLessonsUseTheTipThatGivesTheirStateAtTheObjectBall() {
         val tutorials = TutorialsAndDrillsCatalog.allTutorials().associateBy { it.id }
         val walkthroughs = TutorialsAndDrillsCatalog.eightBallWalkthroughs().associateBy { it.id }
-        val profile = PlayerProfile()
 
         fun impactState(
             layout: com.runout.engine.model.TableLayout,
             targetBallNumber: Int,
             pocketId: PocketId,
-            speedScale: Int,
+            speedUnits: Double,
             tip: TipOffset,
         ): SpinPhysics.ImpactSpinState {
             val cue = assertNotNull(layout.cueBall())
@@ -552,7 +550,7 @@ class PracticeToolsAndTutorialsTest {
                 table = layout.table,
             )
             return SpinPhysics.computePreImpactCueState(
-                cueSpeedMps = profile.speedForScale(speedScale),
+                cueSpeedMps = PlayerProfile.speedForUnits(speedUnits),
                 tip = tip,
                 cueToGhostDistanceMeters = aim.cueToGhostDistanceMeters,
                 table = layout.table,

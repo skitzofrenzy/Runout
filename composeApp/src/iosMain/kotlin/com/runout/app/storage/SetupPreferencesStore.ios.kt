@@ -15,16 +15,27 @@ actual fun rememberSetupPreferencesStore(): SetupPreferencesStore = remember {
                 return null
             }
             val map = buildMap {
-                for (key in SavedSetupPreferences.ALL_KEYS) {
+                for (key in SavedSetupPreferences.ALL_KEYS + SavedSetupPreferences.LEGACY_KEYS) {
                     defaults.stringForKey("$SETUP_KEY_PREFIX$key")?.let { put(key, it) }
                 }
             }
-            return SavedSetupPreferences.fromKeyValueMap(map)
+            val (preferences, didMigrate) = SavedSetupPreferences.migrateIfNeeded(map) ?: return null
+            if (didMigrate) {
+                save(preferences)
+            }
+            return preferences
         }
 
         override fun save(preferences: SavedSetupPreferences) {
-            for ((key, value) in preferences.toKeyValueMap()) {
+            val encoded = preferences.toKeyValueMap()
+            for ((key, value) in encoded) {
                 defaults.setObject(value, forKey = "$SETUP_KEY_PREFIX$key")
+            }
+            for (key in SavedSetupPreferences.LEGACY_KEYS) {
+                defaults.removeObjectForKey("$SETUP_KEY_PREFIX$key")
+            }
+            if (SavedSetupPreferences.KEY_PREFERRED_SPEED_UNITS !in encoded) {
+                defaults.removeObjectForKey("$SETUP_KEY_PREFIX${SavedSetupPreferences.KEY_PREFERRED_SPEED_UNITS}")
             }
         }
 

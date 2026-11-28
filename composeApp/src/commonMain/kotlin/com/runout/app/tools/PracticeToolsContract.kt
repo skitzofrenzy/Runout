@@ -38,7 +38,7 @@ data class InteractiveTutorial(
     val primaryTargetBallNumber: Int = 1,
     val primaryPocketId: PocketId = PocketId.FOOT_RIGHT,
     val recommendedTipOffset: TipOffset = TipOffset(),
-    val recommendedSpeedScale: Int = 5,
+    val recommendedSpeedScale: Double = 5.0,
 )
 
 /**
@@ -58,7 +58,7 @@ data class EightBallWalkthrough(
     val primaryTargetBallNumber: Int = 1,
     val primaryPocketId: PocketId = PocketId.FOOT_RIGHT,
     val recommendedTipOffset: TipOffset = TipOffset(),
-    val recommendedSpeedScale: Int = 5,
+    val recommendedSpeedScale: Double = 5.0,
 )
 
 /**
@@ -276,7 +276,7 @@ object TutorialsAndDrillsCatalog {
                     stage1Badge = "2R = 57.15 mm Extension",
                     stage1Text = "Extend the Foot Left pocket line backward through the #1 ball by one ball diameter (57.15 mm) to locate the phantom ghost-ball target.",
                     stage2Badge = "~13° Cut Aim Line",
-                    stage2Text = "Step straight down the cue-to-ghost line at medium speed (4/10) with a center-ball stroke so the cue ball travels cleanly to the contact ring.",
+                    stage2Text = "Step straight down the cue-to-ghost line at medium speed (7/10) with a center-ball stroke so the cue ball travels cleanly to the contact ring.",
                     stage3Badge = "Ghost-Ball Contact",
                     stage3Text = "At contact, the cue ball fills the ghost-ball ring and sends the #1 directly down the Foot Left pot line with minimal throw.",
                     stage4Badge = "Center-Table Leave",
@@ -285,7 +285,7 @@ object TutorialsAndDrillsCatalog {
                 primaryTargetBallNumber = 1,
                 primaryPocketId = PocketId.FOOT_LEFT,
                 recommendedTipOffset = TipOffset(sideRatio = 0.0, verticalRatio = 0.0),
-                recommendedSpeedScale = 4,
+                recommendedSpeedScale = 7.0,
             ),
             InteractiveTutorial(
                 id = "tutorial-stance-stroke",
@@ -312,7 +312,7 @@ object TutorialsAndDrillsCatalog {
                 visualStages = buildVisualStages(
                     stage1Badge = "Vision & Pendulum Setup",
                     stage1Text = "Address the long straight-ish #1 into Foot Left (~2° cut): place your bridge 15–20 cm behind the cue ball strictly along the shot axis.",
-                    stage2Badge = "Straight Delivery (5/10)",
+                    stage2Badge = "Straight Delivery (7.5/10)",
                     stage2Text = "Accelerate smoothly with a level cue through center ball without wrist twist; long straight shots immediately punish lateral cue steer.",
                     stage3Badge = "Square Ball-Ball Hit",
                     stage3Text = "Centered impact drives #1 straight down the Foot Left rail corridor while keeping cue-ball deflection near zero.",
@@ -322,7 +322,7 @@ object TutorialsAndDrillsCatalog {
                 primaryTargetBallNumber = 1,
                 primaryPocketId = PocketId.FOOT_LEFT,
                 recommendedTipOffset = TipOffset(sideRatio = 0.0, verticalRatio = 0.0),
-                recommendedSpeedScale = 5,
+                recommendedSpeedScale = 7.5,
             ),
             InteractiveTutorial(
                 id = "tutorial-speed-control",
@@ -332,7 +332,7 @@ object TutorialsAndDrillsCatalog {
                 keyTakeaways = listOf(
                     "Pocket-speed shots effectively widen pocket acceptance angles and hold tight position.",
                     "Rolling distance scales with speed squared, so a 40% faster stroke travels nearly twice as far.",
-                    "Rehearse your 1–10 speed scale during pre-shot practice swings rather than steering at impact.",
+                    "Rehearse the shared 0–10 rolling-distance speed scale (unit 5 is lag speed, two lengths of a 9-ft table) during pre-shot practice swings rather than steering at impact.",
                 ),
                 practiceLayout = TableLayout(
                     table = table,
@@ -346,18 +346,18 @@ object TutorialsAndDrillsCatalog {
                 practiceRulesState = GameRulesState(gameType = GameType.NINE_BALL),
                 visualStages = buildVisualStages(
                     stage1Badge = "Speed-Squared Planning",
-                    stage1Text = "Assess the 9° cut on #1 into Foot Left: with #2 waiting at (1.82, 0.92), pocket speed 4/10 with a rolling cue ball glides gently into shape.",
-                    stage2Badge = "Smooth 4/10 Rolling Stroke",
-                    stage2Text = "Strike through the center of the cue ball at 4/10 speed: a ball struck at center slides for only about half a metre, so it is rolling when it meets #1, and its rolling distance d = v^2 / (2 mu_r g) stays well short of the end rail.",
+                    stage1Text = "Assess the 9° cut on #1 into Foot Left: with #2 waiting at (1.82, 0.92), medium speed 7/10 with a rolling cue ball glides cleanly into shape.",
+                    stage2Badge = "Smooth 7/10 Rolling Stroke",
+                    stage2Text = "Strike through the center of the cue ball at 7/10 speed: a ball struck at center slides for only about half a metre, so it is rolling when it meets #1, and its rolling distance d = v^2 / (2 mu_r g) stays controlled through the zone.",
                     stage3Badge = "Low-Speed Pocket Acceptance",
                     stage3Text = "Gentle contact minimizes cut-induced throw and widens the effective acceptance mouth of Foot Left as #1 heads toward the corner.",
                     stage4Badge = "Ideal Leave on #2",
-                    stage4Text = "#1 drops at pocket speed and natural follow carries the cue ball forward into the open lane toward #2.",
+                    stage4Text = "#1 drops cleanly and natural follow carries the cue ball forward into the open lane toward #2.",
                 ),
                 primaryTargetBallNumber = 1,
                 primaryPocketId = PocketId.FOOT_LEFT,
                 recommendedTipOffset = TipOffset.fromPreset(CueBallSpinPreset.FOLLOW),
-                recommendedSpeedScale = 4,
+                recommendedSpeedScale = 7.0,
             ).teaching(CueBallSpinPreset.FOLLOW),
             InteractiveTutorial(
                 id = "tutorial-spin-physics",
@@ -392,7 +392,7 @@ object TutorialsAndDrillsCatalog {
                 primaryTargetBallNumber = 1,
                 primaryPocketId = PocketId.FOOT_LEFT,
                 recommendedTipOffset = TipOffset(sideRatio = 0.28, verticalRatio = 0.12),
-                recommendedSpeedScale = 5,
+                recommendedSpeedScale = 7.5,
             ),
             InteractiveTutorial(
                 id = "tutorial-tangent-rules",
@@ -418,7 +418,7 @@ object TutorialsAndDrillsCatalog {
                     stage1Badge = "Scratch Danger on 90° Line",
                     stage1Text = "Notice how the stun line (close to the 90° tangent) off #1 toward Foot Left aims directly across the table into the Foot Right scratch pocket.",
                     stage2Badge = "Draw Selection (Below Center)",
-                    stage2Text = "Strike well below center (Draw) at 6/10 speed so backspin is still on the cue ball when it reaches the ~44° cut ghost ball; at a softer speed it would wear off before contact.",
+                    stage2Text = "Strike well below center (Draw) at 8.5/10 speed so backspin is still on the cue ball when it reaches the ~44° cut ghost ball; at a softer speed it would wear off before contact.",
                     stage3Badge = "Bent Off the Tangent",
                     stage3Text = "After sending #1 into Foot Left, backspin curves the cue ball behind the stun line, away from Foot Right.",
                     stage4Badge = "Safe Shape on #2",
@@ -427,7 +427,7 @@ object TutorialsAndDrillsCatalog {
                 primaryTargetBallNumber = 1,
                 primaryPocketId = PocketId.FOOT_LEFT,
                 recommendedTipOffset = TipOffset.fromPreset(CueBallSpinPreset.DRAW),
-                recommendedSpeedScale = 6,
+                recommendedSpeedScale = 8.5,
             ).teaching(CueBallSpinPreset.DRAW),
             InteractiveTutorial(
                 id = "tutorial-pattern-heat-zones",
@@ -457,8 +457,8 @@ object TutorialsAndDrillsCatalog {
                 visualStages = buildVisualStages(
                     stage1Badge = "3-Ball Heat-Zone Plan",
                     stage1Text = "Map #2 -> #4 -> #6 -> #8 backward: cutting #2 into Side Left lets the natural tangent drift straight into the green zone behind #4.",
-                    stage2Badge = "Center Ball (4/10)",
-                    stage2Text = "Strike center ball at 4/10 speed into the #2 ghost ball so post-impact speed lands softly in the widest heat-zone window.",
+                    stage2Badge = "Center Ball (7/10)",
+                    stage2Text = "Strike center ball at 7/10 speed into the #2 ghost ball so post-impact speed lands softly in the widest heat-zone window.",
                     stage3Badge = "Tangent Leave Activation",
                     stage3Text = "As #2 travels into Side Left, the cue ball slides cleanly off the contact point toward the center-foot corridor.",
                     stage4Badge = "Center-Zone Landing on #4",
@@ -467,7 +467,7 @@ object TutorialsAndDrillsCatalog {
                 primaryTargetBallNumber = 2,
                 primaryPocketId = PocketId.SIDE_LEFT,
                 recommendedTipOffset = TipOffset(sideRatio = 0.0, verticalRatio = 0.0),
-                recommendedSpeedScale = 4,
+                recommendedSpeedScale = 7.0,
             ),
             InteractiveTutorial(
                 id = "tutorial-safety-two-way",
@@ -492,18 +492,18 @@ object TutorialsAndDrillsCatalog {
                 practiceRulesState = GameRulesState(gameType = GameType.NINE_BALL),
                 visualStages = buildVisualStages(
                     stage1Badge = "Two-Way Risk Check",
-                    stage1Text = "Evaluate #1 into Foot Left with #5 and #9 in mid-table: at pocket speed 3/10, even a tight miss sends #1 to a rail safely.",
-                    stage2Badge = "Soft 3/10 Two-Way Touch",
-                    stage2Text = "Play a soft center-ball stroke at 3/10 so the cue ball slows and settles near the foot-left quadrant without running wild.",
+                    stage1Text = "Evaluate #1 into Foot Left with #5 and #9 in mid-table: at controlled speed 6/10, even a tight miss sends #1 to a rail safely.",
+                    stage2Badge = "Controlled 6/10 Two-Way Touch",
+                    stage2Text = "Play a controlled center-ball stroke at 6/10 so the cue ball slows and settles near the foot-left quadrant without running wild.",
                     stage3Badge = "Controlled Contact & Separation",
-                    stage3Text = "Soft ball-ball transfer sends #1 toward Foot Left while limiting post-impact cue-ball rebound speed.",
+                    stage3Text = "Controlled ball-ball transfer sends #1 toward Foot Left while limiting post-impact cue-ball rebound speed.",
                     stage4Badge = "Safe Result or Clean Pot",
                     stage4Text = "#1 drops cleanly in Foot Left (or parks near the cushion if played thin), keeping distance and cover between balls.",
                 ),
                 primaryTargetBallNumber = 1,
                 primaryPocketId = PocketId.FOOT_LEFT,
                 recommendedTipOffset = TipOffset(sideRatio = 0.0, verticalRatio = 0.0),
-                recommendedSpeedScale = 3,
+                recommendedSpeedScale = 6.0,
             ),
             InteractiveTutorial(
                 id = "tutorial-break-technique",
@@ -529,8 +529,8 @@ object TutorialsAndDrillsCatalog {
                 visualStages = buildVisualStages(
                     stage1Badge = "Head-Ball Alignment",
                     stage1Text = "Position behind the head string and lock onto the #1 lead ball; aim cleanly so energy drives into the target pocket line.",
-                    stage2Badge = "High-Speed Squat Stroke (9/10)",
-                    stage2Text = "Deliver a firm 9/10 stroke slightly above center (+0.10 R) to maintain balance and keep the cue ball on the cloth.",
+                    stage2Badge = "High-Speed Squat Stroke (9.5/10)",
+                    stage2Text = "Deliver a firm 9.5/10 stroke slightly above center (+0.10 R) to maintain balance and keep the cue ball on the cloth.",
                     stage3Badge = "Peak Energy Transfer",
                     stage3Text = "High-velocity contact launches #1 toward Foot Right while the cue ball rebounds off the ~37° cut.",
                     stage4Badge = "Post-Impact Cushion Rebound",
@@ -539,7 +539,7 @@ object TutorialsAndDrillsCatalog {
                 primaryTargetBallNumber = 1,
                 primaryPocketId = PocketId.FOOT_RIGHT,
                 recommendedTipOffset = TipOffset(sideRatio = 0.0, verticalRatio = 0.10),
-                recommendedSpeedScale = 9,
+                recommendedSpeedScale = 9.5,
             ),
         )
     }
@@ -560,7 +560,7 @@ object TutorialsAndDrillsCatalog {
                 stepByStepGuide = listOf(
                     "Scan both groups before aiming: notice solids #1, #2, and #3 all have open pockets whereas the stripes cluster needs a breakout.",
                     "Even though a stripe fell on the break, treat the table as Open and step onto solid #1.",
-                    "Call \"#1 in Foot Right\" clearly and strike at medium speed (4/10) with a light follow stroke so the cue ball stays mid-table.",
+                    "Call \"#1 in Foot Right\" clearly and strike at medium speed (7/10) with a light follow stroke so the cue ball stays mid-table.",
                     "Once #1 drops legally into Foot Right, Solids are locked in and you have a natural next angle onto #2 or #3.",
                 ),
                 commonMistakeToAvoid = "Assuming you must shoot Stripes simply because a stripe dropped on the break—or forgetting to call the pocket in call-pocket leagues (WPA/BCAPL).",
@@ -585,8 +585,8 @@ object TutorialsAndDrillsCatalog {
                 visualStages = buildVisualStages(
                     stage1Badge = "Open Table: Pick Solids",
                     stage1Text = "Stripes #9–#14 are tied up on the right rail while Solids #1–#3 are wide open. Call \"#1 in Foot Right\" to claim Solids.",
-                    stage2Badge = "Light Follow (4/10)",
-                    stage2Text = "Cue slightly above center (+0.10 R) at 4/10 speed down the ~11° cut line toward #1's Foot Right ghost ball.",
+                    stage2Badge = "Light Follow (7/10)",
+                    stage2Text = "Cue slightly above center (+0.10 R) at 7/10 speed down the ~11° cut line toward #1's Foot Right ghost ball.",
                     stage3Badge = "Pocket Call Locked on Pot",
                     stage3Text = "Solid contact sends #1 straight into Foot Right; once it drops legally, Solids become your locked group.",
                     stage4Badge = "Next-Ball Shape on #2/#3",
@@ -595,7 +595,7 @@ object TutorialsAndDrillsCatalog {
                 primaryTargetBallNumber = 1,
                 primaryPocketId = PocketId.FOOT_RIGHT,
                 recommendedTipOffset = TipOffset(sideRatio = 0.0, verticalRatio = 0.10),
-                recommendedSpeedScale = 4,
+                recommendedSpeedScale = 7.0,
             ),
             EightBallWalkthrough(
                 id = "walkthrough-8ball-key-ball-planning",
@@ -606,7 +606,7 @@ object TutorialsAndDrillsCatalog {
                     "Start at the #8 (near the foot spot, aligned to Foot Right) and note the comfortable ~20° approach window around center-right cloth.",
                     "Pick #6 near Foot Left as your Key Ball: pocketing #6 with a gentle rolling stroke drifts the cue ball straight into that ideal ~20° angle on the #8.",
                     "Work backward one more step: #4 plays cleanly into Side Left and routes onto #6, while #2 plays into Side Right to feed #4.",
-                    "Execute #2 -> #4 -> #6 -> #8 in sequence using controlled pocket speed (4–5/10) instead of forcing hard draw recoveries.",
+                    "Execute #2 -> #4 -> #6 -> #8 in sequence using controlled speed (7–7.5/10) instead of forcing hard draw recoveries.",
                 ),
                 commonMistakeToAvoid = "Potting the easiest ball (#6) first without a bridge plan to the #8, leaving yourself forced into a blind rail-frozen cut on the last solid.",
                 layout = TableLayout(
@@ -628,8 +628,8 @@ object TutorialsAndDrillsCatalog {
                 visualStages = buildVisualStages(
                     stage1Badge = "Key Ball = #6 -> #8",
                     stage1Text = "Work backward from #8 -> #6 -> #4 -> #2. Start with #2 into Side Right so the cue ball stays in mid-table for #4.",
-                    stage2Badge = "Center Ball (4/10)",
-                    stage2Text = "Align down the ~9° cut on #2 into Side Right with a calm 4/10 center-ball stroke so position stays under control.",
+                    stage2Badge = "Center Ball (7/10)",
+                    stage2Text = "Align down the ~9° cut on #2 into Side Right with a calm 7/10 center-ball stroke so position stays under control.",
                     stage3Badge = "9° Ghost-Ball Impact",
                     stage3Text = "Crisp contact drops #2 smoothly toward Side Right while directing the cue ball off the right side pocket line.",
                     stage4Badge = "Route to #4 & #6 Key Ball",
@@ -638,7 +638,7 @@ object TutorialsAndDrillsCatalog {
                 primaryTargetBallNumber = 2,
                 primaryPocketId = PocketId.SIDE_RIGHT,
                 recommendedTipOffset = TipOffset(sideRatio = 0.0, verticalRatio = 0.0),
-                recommendedSpeedScale = 4,
+                recommendedSpeedScale = 7.0,
             ),
             EightBallWalkthrough(
                 id = "walkthrough-8ball-cluster-breakout-insurance",
@@ -648,7 +648,7 @@ object TutorialsAndDrillsCatalog {
                 stepByStepGuide = listOf(
                     "Identify the problem ball (#3 frozen beside #14) and verify that #5 is wide open as an insurance ball—do NOT pot #5 before solving #3.",
                     "Call #2 into Foot Left and check the 90° stun tangent path from #2's ghost ball straight into the #3/#14 pair.",
-                    "Strike #2 with a touch of low (below center) at 6/10 so the cue ball arrives with no spin (stun), #2 drops in Foot Left and the cue ball separates #3 from #14 cleanly.",
+                    "Strike #2 with a touch of low (below center) at 8.5/10 so the cue ball arrives with no spin (stun), #2 drops in Foot Left and the cue ball separates #3 from #14 cleanly.",
                     "If #3 lands hidden after the breakout, switch straight to your open insurance ball #5 to regain shape on #3 and then the #8.",
                 ),
                 commonMistakeToAvoid = "Potting your wide-open insurance ball (#5) first, which leaves no fallback shot if the #3 breakout kisses a stripe or stops on a rail.",
@@ -671,8 +671,8 @@ object TutorialsAndDrillsCatalog {
                 visualStages = buildVisualStages(
                     stage1Badge = "Keep #5 as Insurance",
                     stage1Text = "#3 and #14 are frozen together. Leave #5 untouched as your safety net and use #2 into Foot Left to send the cue ball into the cluster.",
-                    stage2Badge = "Firm Low-Tip Stun (6/10)",
-                    stage2Text = "Strike just below center at 6/10 speed into #2's ghost ball (~42° cut) so the cue ball arrives with no spin and the 90° stun line aims squarely at #3/#14.",
+                    stage2Badge = "Firm Low-Tip Stun (8.5/10)",
+                    stage2Text = "Strike just below center at 8.5/10 speed into #2's ghost ball (~42° cut) so the cue ball arrives with no spin and the 90° stun line aims squarely at #3/#14.",
                     stage3Badge = "90° Tangent Toward Cluster",
                     stage3Text = "At impact, #2 accelerates into Foot Left while the cue ball launches along the perpendicular tangent straight toward #3/#14.",
                     stage4Badge = "Breakout + Insurance Fallback",
@@ -681,7 +681,7 @@ object TutorialsAndDrillsCatalog {
                 primaryTargetBallNumber = 2,
                 primaryPocketId = PocketId.FOOT_LEFT,
                 recommendedTipOffset = TipOffset(sideRatio = 0.0, verticalRatio = 0.0),
-                recommendedSpeedScale = 6,
+                recommendedSpeedScale = 8.5,
             ).teaching(CueBallSpinPreset.STUN),
             EightBallWalkthrough(
                 id = "walkthrough-8ball-legal-safety-rail-rule",
@@ -691,7 +691,7 @@ object TutorialsAndDrillsCatalog {
                 stepByStepGuide = listOf(
                     "Recognize that forcing the thin ~72° cut on #12 into Foot Left carries high miss risk and could hand your opponent an easy runout.",
                     "Declare \"Safety\" aloud so your opponent knows you are playing defensively (even if #12 accidentally falls, your inning ends).",
-                    "Strike #12 on its right edge at soft-medium speed (3/10) so #12 contacts the nearby foot/right cushion while the cue ball rolls behind mid-table blockers #2 and #4.",
+                    "Strike #12 on its right edge at controlled speed (6/10) so #12 contacts the nearby foot/right cushion while the cue ball rolls behind mid-table blockers #2 and #4.",
                     "Confirm that either #12 or the cue ball hits a rail after impact so the safety is 100% legal and denies your opponent ball in hand.",
                 ),
                 commonMistakeToAvoid = "Softly tapping #12 and tucking the cue ball behind #2/#4 without sending any ball to a cushion—a common ball-in-hand foul in 8-Ball.",
@@ -714,8 +714,8 @@ object TutorialsAndDrillsCatalog {
                 visualStages = buildVisualStages(
                     stage1Badge = "Cushion Rule Required",
                     stage1Text = "Solids #3 and #5 guard Foot Right and Side Right for #12. Playing the ~69° thin cut into Foot Left safely requires hitting #12 first plus a rail.",
-                    stage2Badge = "Soft 3/10 Safety Speed",
-                    stage2Text = "Declare \"Safety\" and stroke softly (3/10) with center cue toward #12's thin edge—never under-hit short of a cushion.",
+                    stage2Badge = "Controlled 6/10 Safety Speed",
+                    stage2Text = "Declare \"Safety\" and stroke smoothly (6/10) with center cue toward #12's thin edge—never under-hit short of a cushion.",
                     stage3Badge = "Thin ~69° Edge Contact",
                     stage3Text = "Cue ball grazes #12 first (legal group contact) and sends #12 toward the foot cushion while deflecting gently off the cut.",
                     stage4Badge = "Legal Rail & Distance Leave",
@@ -724,7 +724,7 @@ object TutorialsAndDrillsCatalog {
                 primaryTargetBallNumber = 12,
                 primaryPocketId = PocketId.FOOT_LEFT,
                 recommendedTipOffset = TipOffset(sideRatio = 0.0, verticalRatio = 0.0),
-                recommendedSpeedScale = 3,
+                recommendedSpeedScale = 6.0,
             ),
             EightBallWalkthrough(
                 id = "walkthrough-8ball-ball-in-hand-placement",
@@ -735,7 +735,7 @@ object TutorialsAndDrillsCatalog {
                     "Look at the #8 first: its cleanest pocket is Foot Right, so imagine the straight-in extension line backward from Foot Right through #8 toward center table.",
                     "Rather than placing the cue ball directly behind #7 (which would force a long follow or awkward draw across the table), place the cue ball at (1.18, 0.32) m.",
                     "From that ball-in-hand angle (~28° half-ball cut on #7 into Foot Left), a clean stun stroke (a low-center tip, so no spin is left at contact) sends the cue ball along the 90° tangent straight onto the #8's Foot Right line.",
-                    "Pot #7 at speed 4/10 with a low-center tip (stun at the ball) to land on a virtually straight-in #8 for the rack.",
+                    "Pot #7 at speed 7/10 with a low-center tip (stun at the ball) to land on a virtually straight-in #8 for the rack.",
                 ),
                 commonMistakeToAvoid = "Placing the cue ball dead straight behind #7 out of habit, which creates unnecessary follow/draw speed guesswork for position on the #8.",
                 layout = TableLayout(
@@ -755,8 +755,8 @@ object TutorialsAndDrillsCatalog {
                 visualStages = buildVisualStages(
                     stage1Badge = "Place at ~25° Angle",
                     stage1Text = "With ball in hand, avoid placing dead straight behind #7; instead place at (1.18, 0.32) m so the natural stun line, close to 90°, points at the #8.",
-                    stage2Badge = "Low-Center Stun (4/10)",
-                    stage2Text = "Strike below center at 4/10 speed into #7's Foot Left ghost ball so the cue ball reaches it sliding with no spin (stun).",
+                    stage2Badge = "Low-Center Stun (7/10)",
+                    stage2Text = "Strike below center at 7/10 speed into #7's Foot Left ghost ball so the cue ball reaches it sliding with no spin (stun).",
                     stage3Badge = "90° Tangent Onto #8 Line",
                     stage3Text = "#7 heads cleanly into Foot Left while the cue ball peels off at 90° straight up toward the #8-to-Foot-Right line.",
                     stage4Badge = "Easy Straight-In #8",
@@ -765,7 +765,7 @@ object TutorialsAndDrillsCatalog {
                 primaryTargetBallNumber = 7,
                 primaryPocketId = PocketId.FOOT_LEFT,
                 recommendedTipOffset = TipOffset(sideRatio = 0.0, verticalRatio = 0.0),
-                recommendedSpeedScale = 4,
+                recommendedSpeedScale = 7.0,
             ).teaching(CueBallSpinPreset.STUN),
             EightBallWalkthrough(
                 id = "walkthrough-8ball-final-eight-avoid-scratch",
@@ -775,7 +775,7 @@ object TutorialsAndDrillsCatalog {
                 stepByStepGuide = listOf(
                     "Verify the call: clearly designate \"#8 in Foot Left\" before stepping into your stance.",
                     "Trace the stun path (close to the 90° tangent) before choosing spin: here a pure stun hit travels directly from the #8's ghost ball into Foot Right—an instant loss of game!",
-                    "Select DRAW (backspin, tip well below center) at firm speed 6/10 to bend the cue ball backward off the tangent line toward center-right cloth.",
+                    "Select DRAW (backspin, tip well below center) at firm speed 8.5/10 to bend the cue ball backward off the tangent line toward center-right cloth.",
                     "Preview the Draw trajectory in the Table & Planner to confirm the cue ball clears Foot Right cleanly while the #8 drops into Foot Left.",
                 ),
                 commonMistakeToAvoid = "Hitting a 45° 8-ball cut with a spin-free cue ball without checking where the near-90° tangent line points—scratching on the made 8-ball loses the rack immediately.",
@@ -795,8 +795,8 @@ object TutorialsAndDrillsCatalog {
                 visualStages = buildVisualStages(
                     stage1Badge = "No Spin = Foot Right Scratch!",
                     stage1Text = "Before shooting #8 into Foot Left, check the stun line (close to the 90° tangent): a cue ball that arrives with no spin walks straight into Foot Right, an instant rack loss.",
-                    stage2Badge = "Draw (Below Center) at 6/10",
-                    stage2Text = "Drop the tip well below center (Draw) at 6/10 speed and lock onto the Foot Left ghost ball so backspin activates at contact.",
+                    stage2Badge = "Draw (Below Center) at 8.5/10",
+                    stage2Text = "Drop the tip well below center (Draw) at 8.5/10 speed and lock onto the Foot Left ghost ball so backspin activates at contact.",
                     stage3Badge = "Backspin Clears Scratch Pocket",
                     stage3Text = "At impact, #8 drives cleanly toward Foot Left while backspin pulls the cue ball sharply behind the 90° scratch line.",
                     stage4Badge = "Rack Won Safely",
@@ -805,7 +805,7 @@ object TutorialsAndDrillsCatalog {
                 primaryTargetBallNumber = 8,
                 primaryPocketId = PocketId.FOOT_LEFT,
                 recommendedTipOffset = TipOffset.fromPreset(CueBallSpinPreset.DRAW),
-                recommendedSpeedScale = 6,
+                recommendedSpeedScale = 8.5,
             ).teaching(CueBallSpinPreset.DRAW),
         )
     }
@@ -820,7 +820,7 @@ object TutorialsAndDrillsCatalog {
         layout: TableLayout,
         targetBallNumber: Int,
         pocketId: PocketId,
-        speedScale: Int,
+        speedUnits: Double,
         state: CueBallSpinPreset,
         fallback: TipOffset,
     ): TipOffset {
@@ -835,7 +835,7 @@ object TutorialsAndDrillsCatalog {
         )
         return SpinPhysics.tipForImpactState(
             preset = state,
-            cueSpeedMps = PlayerProfile().speedForScale(speedScale),
+            cueSpeedMps = PlayerProfile.speedForUnits(speedUnits),
             cueToGhostDistanceMeters = aim.cueToGhostDistanceMeters,
             table = layout.table,
         ) ?: fallback
@@ -915,7 +915,7 @@ object TutorialsAndDrillsCatalog {
                 targetSkill = "Speed Control",
                 attemptsPerSet = 10,
                 targetSuccessCount = 7,
-                instructions = "Lag or pocket-speed stroke the cue ball from behind the head string to finish within one ball width of the foot cushion or target zone.",
+                instructions = "From behind the head string, hit the cue ball at speed 3, speed 5 (lag — two lengths of a 9-ft table, stopping near the head rail), and speed 8, marking where it stops on this cloth to learn the shared 0–10 speed scale.",
                 drillLayout = TableLayout(
                     table = poolTable,
                     balls = listOf(

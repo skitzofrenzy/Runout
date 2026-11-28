@@ -16,17 +16,28 @@ actual fun rememberSetupPreferencesStore(): SetupPreferencesStore {
             override fun load(): SavedSetupPreferences? {
                 if (!prefs.contains(SavedSetupPreferences.KEY_SETUP_COMPLETED)) return null
                 val map = buildMap {
-                    for (key in SavedSetupPreferences.ALL_KEYS) {
+                    for (key in SavedSetupPreferences.ALL_KEYS + SavedSetupPreferences.LEGACY_KEYS) {
                         prefs.getString(key, null)?.let { put(key, it) }
                     }
                 }
-                return SavedSetupPreferences.fromKeyValueMap(map)
+                val (preferences, didMigrate) = SavedSetupPreferences.migrateIfNeeded(map) ?: return null
+                if (didMigrate) {
+                    save(preferences)
+                }
+                return preferences
             }
 
             override fun save(preferences: SavedSetupPreferences) {
                 val editor = prefs.edit()
-                for ((key, value) in preferences.toKeyValueMap()) {
+                val encoded = preferences.toKeyValueMap()
+                for ((key, value) in encoded) {
                     editor.putString(key, value)
+                }
+                for (key in SavedSetupPreferences.LEGACY_KEYS) {
+                    editor.remove(key)
+                }
+                if (SavedSetupPreferences.KEY_PREFERRED_SPEED_UNITS !in encoded) {
+                    editor.remove(SavedSetupPreferences.KEY_PREFERRED_SPEED_UNITS)
                 }
                 editor.apply()
             }

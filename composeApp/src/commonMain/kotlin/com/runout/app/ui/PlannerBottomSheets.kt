@@ -455,6 +455,7 @@ fun ShotOptionsSheet(
     clothParams: ClothParams,
     onUpdateClothParams: (ClothParams) -> Unit,
     onDismiss: () -> Unit,
+    tableSpec: TableSpec = TableSpec.nineFootPool(),
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -557,18 +558,35 @@ fun ShotOptionsSheet(
                 }
             }
 
-            // 20-Point Speed Scale (0.5 .. 10.0)
+            // Shared geometric speed scale (0.0 .. 10.0 in half-unit steps)
             Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
+                val effectiveTable = remember(tableSpec, clothParams) {
+                    tableSpec.copy(cloth = clothParams)
+                }
                 val speedSummary = if (speedUnitsOverride == null) {
-                    "Auto (${playerProfile.name})"
+                    "Auto (up to ${PlayerProfile.formatSpeedUnits(playerProfile.maxSuggestedSpeedUnits)}/10)"
                 } else {
-                    "${PlayerProfile.formatSpeedUnits(speedUnitsOverride)}/10 (${sandboxSpeedLabel(speedUnitsOverride)})"
+                    formatSpeedReadout(speedUnitsOverride, effectiveTable, displayMode)
                 }
                 Text(
-                    text = "Cue Speed (20-Point Scale): $speedSummary",
+                    text = "Cue Speed (0–10): $speedSummary",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
+                )
+                val lagSummary = formatSpeedRollSummary(
+                    units = PlayerProfile.LAG_ANCHOR_UNITS,
+                    table = effectiveTable,
+                    displayMode = displayMode,
+                )
+                Text(
+                    text = if (displayMode == AppDisplayMode.PRO) {
+                        "Shared 0–10 scale · Unit 5 (lag) = $lagSummary on this cloth"
+                    } else {
+                        "Shared 0–10 scale · Speed 5 (lag) rolls $lagSummary on this table"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(
                     modifier = Modifier
@@ -582,7 +600,7 @@ fun ShotOptionsSheet(
                         modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
                         label = { Text("Auto") },
                     )
-                    PlayerProfile.TWENTY_POINT_SPEED_UNITS.forEach { units ->
+                    PlayerProfile.SPEED_UNITS.forEach { units ->
                         val isSelected = speedUnitsOverride != null && abs(speedUnitsOverride - units) < 0.01
                         FilterChip(
                             selected = isSelected,
@@ -738,13 +756,14 @@ fun CueBallSandboxPanel(
     activeTargetBallNumber: Int? = lockedTargetBallNumber,
     playerProfile: PlayerProfile = PlayerProfile(),
     tableSpec: TableSpec = TableSpec.nineFootPool(),
+    displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     modifier: Modifier = Modifier,
 ) {
     val snappedSpeed = PlayerProfile.snapSpeedUnits(activeSpeedUnits)
     val formattedSpeed = PlayerProfile.formatSpeedUnits(snappedSpeed)
-    val speedWord = sandboxSpeedLabel(snappedSpeed)
+    val speedWord = speedWordForUnits(snappedSpeed)
     val spinMixSummary = activeTip.describeSpinLabel(short = compactVertical)
-    val cueSpeedMps = playerProfile.speedForUnits(snappedSpeed)
+    val cueSpeedMps = PlayerProfile.speedForUnits(snappedSpeed)
     val shotCoachingNote = remember(
         activeTip,
         snappedSpeed,
@@ -937,6 +956,8 @@ fun CueBallSandboxPanel(
                         snappedSpeed = snappedSpeed,
                         formattedSpeed = formattedSpeed,
                         speedWord = speedWord,
+                        tableSpec = tableSpec,
+                        displayMode = displayMode,
                         isAuto = speedUnitsOverride == null,
                         onUpdateSpeedUnits = onUpdateSpeedUnits,
                     )
@@ -945,7 +966,7 @@ fun CueBallSandboxPanel(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(156.dp),
+                        .height(172.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -996,6 +1017,8 @@ fun CueBallSandboxPanel(
                             snappedSpeed = snappedSpeed,
                             formattedSpeed = formattedSpeed,
                             speedWord = speedWord,
+                            tableSpec = tableSpec,
+                            displayMode = displayMode,
                             isAuto = speedUnitsOverride == null,
                             onUpdateSpeedUnits = onUpdateSpeedUnits,
                         )
@@ -1070,13 +1093,18 @@ private fun SpeedHalfStepControlBlock(
     snappedSpeed: Double,
     formattedSpeed: String,
     speedWord: String,
+    tableSpec: TableSpec,
+    displayMode: AppDisplayMode,
     isAuto: Boolean,
     onUpdateSpeedUnits: (Double?) -> Unit,
 ) {
+    val rollSummary = remember(snappedSpeed, tableSpec, displayMode) {
+        formatSpeedRollSummary(snappedSpeed, tableSpec, displayMode)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(68.dp),
+            .height(84.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
@@ -1104,7 +1132,7 @@ private fun SpeedHalfStepControlBlock(
                     color = RunoutColors.SurfaceLow,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
                     modifier = Modifier.clickable(enabled = snappedSpeed > PlayerProfile.MIN_SPEED_UNITS + 0.01) {
-                        onUpdateSpeedUnits(PlayerProfile.snapSpeedUnits(snappedSpeed - 0.5))
+                        onUpdateSpeedUnits(PlayerProfile.snapSpeedUnits(snappedSpeed - PlayerProfile.SPEED_UNIT_STEP))
                     },
                 ) {
                     Text(
@@ -1121,7 +1149,7 @@ private fun SpeedHalfStepControlBlock(
                     color = RunoutColors.SurfaceLow,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
                     modifier = Modifier.clickable(enabled = snappedSpeed < PlayerProfile.MAX_SPEED_UNITS - 0.01) {
-                        onUpdateSpeedUnits(PlayerProfile.snapSpeedUnits(snappedSpeed + 0.5))
+                        onUpdateSpeedUnits(PlayerProfile.snapSpeedUnits(snappedSpeed + PlayerProfile.SPEED_UNIT_STEP))
                     },
                 ) {
                     Text(
@@ -1141,26 +1169,128 @@ private fun SpeedHalfStepControlBlock(
                 )
             }
         }
+        Text(
+            text = if (displayMode == AppDisplayMode.PRO) rollSummary else "Rolls $rollSummary",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         Slider(
             value = snappedSpeed.toFloat(),
             onValueChange = { raw ->
                 onUpdateSpeedUnits(PlayerProfile.snapSpeedUnits(raw.toDouble()))
             },
-            valueRange = 0.5f..10.0f,
-            steps = 18,
+            valueRange = PlayerProfile.MIN_SPEED_UNITS.toFloat()..PlayerProfile.MAX_SPEED_UNITS.toFloat(),
+            steps = PlayerProfile.SPEED_UNITS.size - 2,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(42.dp),
+                .height(38.dp),
         )
     }
 }
 
-private fun sandboxSpeedLabel(units: Double): String = when {
-    units <= 1.5 -> "Touch"
-    units <= 3.0 -> "Gentle"
-    units <= 5.5 -> "Medium"
-    units <= 7.5 -> "Firm"
-    else -> "Power"
+/**
+ * Plain-English effort band on the shared geometric 0–10 rolling-distance speed scale.
+ */
+fun speedWordForUnits(units: Double): String {
+    val snapped = PlayerProfile.snapSpeedUnits(units)
+    return when {
+        snapped <= 2.0 -> "Touch"
+        snapped <= 4.5 -> "Soft"
+        snapped <= 7.0 -> "Medium"
+        snapped <= 8.5 -> "Firm"
+        else -> "Power"
+    }
+}
+
+/**
+ * Formats a rolling stopping distance in plain English as table lengths of [tableLengthMeters]
+ * for Simple mode readouts (never exposing raw metres or m/s).
+ */
+fun formatRollingDistanceTableLengths(
+    distanceMeters: Double,
+    tableLengthMeters: Double,
+): String {
+    val tableLengths = (distanceMeters / tableLengthMeters.coerceAtLeast(1e-6)).coerceAtLeast(0.0)
+    return when {
+        tableLengths < 0.18 -> "under a quarter table length"
+        tableLengths < 0.32 -> "about a quarter table length"
+        tableLengths < 0.43 -> "about a third of a table length"
+        tableLengths < 0.60 -> "about half a table length"
+        tableLengths < 0.85 -> "about three-quarters of a table length"
+        tableLengths < 1.25 -> "about one table length"
+        tableLengths < 1.75 -> "about 1.5 table lengths"
+        tableLengths < 4.25 -> {
+            val halfSteps = (tableLengths * 2.0).roundToInt()
+            val label = if (halfSteps % 2 == 0) {
+                "${halfSteps / 2}"
+            } else {
+                "${halfSteps / 2}.5"
+            }
+            "about $label table lengths"
+        }
+        else -> "about ${tableLengths.roundToInt()} table lengths"
+    }
+}
+
+/**
+ * Formats how far a ball rolling at [units] travels on [table] using the engine's geometric scale:
+ * plain words and table lengths in [AppDisplayMode.SIMPLE], metres and m/s in [AppDisplayMode.PRO].
+ */
+fun formatSpeedRollSummary(
+    units: Double,
+    table: TableSpec,
+    displayMode: AppDisplayMode,
+): String {
+    val snapped = PlayerProfile.snapSpeedUnits(units)
+    val rollMeters = PlayerProfile.rollingDistanceMeters(snapped, table.cloth)
+    return when (displayMode) {
+        AppDisplayMode.SIMPLE -> formatRollingDistanceTableLengths(rollMeters, table.lengthMeters)
+        AppDisplayMode.PRO -> {
+            val speedMps = PlayerProfile.speedForUnits(snapped)
+            val rollText = if (rollMeters < 10.0) {
+                formatSpeedFixed(rollMeters, 2)
+            } else {
+                formatSpeedFixed(rollMeters, 1)
+            }
+            "$rollText m roll · ${formatSpeedFixed(speedMps, 2)} m/s"
+        }
+    }
+}
+
+/**
+ * Formats a complete speed readout on the shared 0–10 rolling-distance scale for [table] and [displayMode].
+ * - [AppDisplayMode.SIMPLE]: `"Speed 4 · Soft · about one table length"` (plain words & table lengths only).
+ * - [AppDisplayMode.PRO]: `"Speed 4/10 · 2.86 m roll · 0.75 m/s"` (unit, rolling metres, and m/s).
+ */
+fun formatSpeedReadout(
+    units: Double,
+    table: TableSpec,
+    displayMode: AppDisplayMode,
+): String {
+    val snapped = PlayerProfile.snapSpeedUnits(units)
+    val unitText = PlayerProfile.formatSpeedUnits(snapped)
+    val rollSummary = formatSpeedRollSummary(snapped, table, displayMode)
+    return when (displayMode) {
+        AppDisplayMode.SIMPLE -> "Speed $unitText · ${speedWordForUnits(snapped)} · $rollSummary"
+        AppDisplayMode.PRO -> "Speed $unitText/10 · $rollSummary"
+    }
+}
+
+private fun formatSpeedFixed(value: Double, decimals: Int): String {
+    var scale = 1L
+    repeat(decimals) { scale *= 10L }
+    val scaled = (value * scale).roundToInt().toLong()
+    val sign = if (scaled < 0L) "-" else ""
+    val absScaled = abs(scaled)
+    val whole = absScaled / scale
+    val frac = absScaled % scale
+    return if (decimals == 0) {
+        "$sign$whole"
+    } else {
+        "$sign$whole.${frac.toString().padStart(decimals, '0')}"
+    }
 }
 
 @Composable
