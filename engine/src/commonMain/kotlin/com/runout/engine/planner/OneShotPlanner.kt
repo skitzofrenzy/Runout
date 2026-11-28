@@ -165,9 +165,7 @@ object OneShotPlanner {
             listOf(playerProfile.unitsForSpeed(defaultCueSpeedMps) to defaultCueSpeedMps)
         }
         else -> {
-            val maxUnits = PlayerProfile.snapSpeedUnits(playerProfile.maxSuggestedSpeedUnits)
-            val unitsList = CANDIDATE_SPEED_UNITS.filter { it <= maxUnits + 1e-9 }.ifEmpty { listOf(maxUnits) }
-            unitsList.map { units -> units to playerProfile.speedForUnits(units) }
+            playerProfile.suggestedSpeedUnits(CANDIDATE_SPEED_UNITS).map { units -> units to playerProfile.speedForUnits(units) }
         }
     }
 

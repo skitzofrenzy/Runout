@@ -46,8 +46,10 @@ data class ShotUncertaintyResult(
 /**
  * The player's execution error and what it does to a shot.
  *
- * **Make probability.** The player's aim error is one number, [PlayerProfile.aimErrorStdRad]: the standard deviation
- * of the angle between the cue line the player meant and the one he played, normally distributed. Each cue line meets
+ * **Make probability.** The player's aim error is the standard deviation of the angle between the cue line the player
+ * meant and the one he played, normally distributed. It is [PlayerProfile.aimErrorStdRad] at the player's reference
+ * stroke speed and grows linearly with the speed of the stroke ([PlayerProfile.cueLineSpreadAt], after Schmidt et al.
+ * 1979), so a harder stroke is a less likely pot. Each cue line meets
  * the object ball at its own contact point, and the line of centres at contact is the direction the object ball leaves
  * in ([objectBallDirectionForCueLine]). To first order a cue-line error `delta` turns that direction by
  * `-delta * d / (2R cos(cut))` from its intended direction, `d` being the distance from the cue ball to the ghost ball
@@ -62,7 +64,7 @@ data class ShotUncertaintyResult(
  *
  * Side spin adds error: the player has to allow for squirt, swerve and spin-induced throw, and misjudges that
  * allowance by [SIDE_SPIN_JUDGEMENT_ERROR_FRACTION] of its size (one standard deviation), added in quadrature to the
- * aim error ([cueLineErrorStdRad]).
+ * aim error ([cueLineErrorStdRad]). The landing cloud is drawn from the same cue-line error, so it widens with speed too.
  *
  * **Landing cloud.** The cue ball's resting place, scratch chance and spread come from a deterministic 9-point
  * sigma-point stencil over (cue-line angle, speed fraction, side tip, vertical tip); each point is simulated with the
@@ -130,9 +132,10 @@ object ExecutionErrorModel {
 
     /**
      * Standard deviation, in radians, of the cue line for a stroke with [tip] at [cueSpeedMps] along [aim]: the
-     * player's [PlayerProfile.aimErrorStdRad] and, with side spin, [SIDE_SPIN_JUDGEMENT_ERROR_FRACTION] of the
-     * allowance he has to make for it (squirt and swerve, which turn the cue ball's path, and the spin part of the
-     * throw, which turns the object ball's and is converted to the cue-line angle that has the same effect).
+     * player's spread at that speed ([PlayerProfile.cueLineSpreadAt]) and, with side spin,
+     * [SIDE_SPIN_JUDGEMENT_ERROR_FRACTION] of the allowance he has to make for it (squirt and swerve, which turn the
+     * cue ball's path, and the spin part of the throw, which turns the object ball's and is converted to the cue-line
+     * angle that has the same effect).
      */
     fun cueLineErrorStdRad(
         profile: PlayerProfile,
@@ -141,7 +144,7 @@ object ExecutionErrorModel {
         tip: TipOffset,
         table: TableSpec,
     ): Double {
-        val base = profile.aimErrorStdRad.coerceAtLeast(MIN_AIM_ERROR_STD_RAD)
+        val base = profile.cueLineSpreadAt(cueSpeedMps)
         if (abs(tip.clampedSideRatio) < 1e-9) return base
         val squirt = SpinPhysics.computeSquirtAngleRadians(tip, profile.shaftType)
         val swerve = SpinPhysics.computeSwerveAngleRadians(tip, cueSpeedMps, aim.cueToGhostDistanceMeters)
@@ -158,8 +161,8 @@ object ExecutionErrorModel {
         return sqrt(base * base + judgement * judgement)
     }
 
-    /** Smallest aim error used, so that a zero-error profile still gives finite numbers, rad. */
-    private const val MIN_AIM_ERROR_STD_RAD: Double = 1e-4
+    /** Smallest cue-line error used, so that a zero-error profile still gives finite numbers, rad. */
+    private const val MIN_AIM_ERROR_STD_RAD: Double = PlayerProfile.MIN_CUE_LINE_SPREAD_RAD
 
     /**
      * Direction the object ball at [objectBallPos] leaves in when the cue ball, starting at [cueBallPos], travels along
@@ -432,12 +435,15 @@ object ExecutionErrorModel {
     }
 
     /**
-     * An upper bound on [makeProbability] of [aim] into [pocket] for any stroke, speed and tip of a player whose aim
-     * error is [aimErrorStdRad]. [makeProbability] is a weighted mean of [directionalMakeProbability] values, each the
+     * An upper bound on [makeProbability] of [aim] into [pocket] for any stroke and tip of a player at any speed whose
+     * cue-line spread ([PlayerProfile.cueLineSpreadAt]) is at least [minCueLineSpreadRad]: callers pass the spread of the
+     * slowest stroke the search may try, not the spread at the reference speed, which a softer stroke undercuts.
+     * [makeProbability] is a weighted mean of [directionalMakeProbability] values, each the
      * normal mass of cue-line angles inside one interval (or several, when other balls cut the window) whose span is
      * nested in the span of the window at the more lenient of the pocket's two jaw tolerances. The normal mass of an
      * interval of width `w` is largest when it is centred, `2 Phi(w / 2 sigma) - 1`, and falls as `sigma` grows; the
-     * cue-line error is never below the aim error. So that value, at the lenient tolerance and the aim error, bounds
+     * cue-line error is never below the spread of its speed (side spin only adds to it), and that never falls as the
+     * speed rises. So that value, at the lenient tolerance and the smallest spread, bounds
      * the make probability whatever the aim's centre (a throw-compensated aim included) and whatever the other balls.
      * [BOUND_SLACK] is added so that the bound also holds for the computed values, whose [normalCdf] terms each carry
      * an error of up to 1.5e-7.
@@ -447,14 +453,14 @@ object ExecutionErrorModel {
         pocket: PocketSpec,
         objectBallRadiusMeters: Double,
         cueBallRadiusMeters: Double,
-        aimErrorStdRad: Double,
+        minCueLineSpreadRad: Double,
     ): Double {
         val lenient = minOf(pocket.jawToleranceSlow, pocket.jawToleranceFast)
         val window = PocketGeometry.entryWindow(aim.objectBallPos, pocket, objectBallRadiusMeters, lenient)
         if (!window.isOpen) return 0.0
         val contact = cueBallRadiusMeters + objectBallRadiusMeters
         val width = abs(cueLineOffsetFor(aim, window.limitB, contact) - cueLineOffsetFor(aim, window.limitA, contact))
-        val sigma = aimErrorStdRad.coerceAtLeast(MIN_AIM_ERROR_STD_RAD)
+        val sigma = minCueLineSpreadRad.coerceAtLeast(MIN_AIM_ERROR_STD_RAD)
         return (2.0 * normalCdf(0.5 * width / sigma) - 1.0 + BOUND_SLACK).coerceIn(0.0, 1.0)
     }
 

@@ -2,6 +2,12 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.13] - 2026-11-28
+
+### Improved
+- **Harder Strokes Are Harder to Pot:** The make chance now falls as a stroke gets harder: by default a stroke at twice the reference speed is one and a half times less accurate. Plans therefore lean toward softer, more controllable strokes, and fallback advice follows the same rule.
+- **Speeds Within Your Control:** Suggested strokes stay within the highest speed your skill level controls. A speed you choose yourself is still shown, with its lower make chance.
+
 ## [0.2.12] - 2026-11-28
 
 ### Improved

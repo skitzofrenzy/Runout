@@ -782,7 +782,7 @@ object TutorialsAndDrillsCatalog {
                 layout = TableLayout(
                     table = table,
                     balls = listOf(
-                        Ball(number = 0, position = Vec2(1.10, 0.635)),
+                        Ball(number = 0, position = Vec2(1.60, 0.61)),
                         Ball(number = 8, position = Vec2(1.88, 0.57)),
                         Ball(number = 10, position = Vec2(0.62, 0.34)),
                         Ball(number = 13, position = Vec2(0.74, 1.04)),

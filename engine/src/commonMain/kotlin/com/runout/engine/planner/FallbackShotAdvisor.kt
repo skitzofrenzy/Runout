@@ -122,6 +122,9 @@ data class FallbackAdvice(
  * cushion after the contact. The leave is scored by the share of the opponent's (target ball, pocket) pairs that are
  * hidden from where the cue ball stops ([HeatZoneGenerator.isPointOccludedForPocket] on the resulting table); the
  * outcome probability is the share of nine perturbed strokes (speed and line of contact) that leave every pair hidden.
+ *
+ * In all three the cue-line error is the player's spread at the speed of the stroke ([PlayerProfile.cueLineSpreadAt]),
+ * and only speeds up to the player's controlled-speed ceiling ([PlayerProfile.maxControlledSpeedMps]) are tried.
  */
 object FallbackShotAdvisor {
     /** Make probability at which a combination is preferred over a safety. A modelling choice. */
@@ -152,10 +155,9 @@ object FallbackShotAdvisor {
     private val SAFETY_TIPS: List<TipOffset> = listOf(TipOffset(), TipOffset(sideRatio = 0.0, verticalRatio = -0.30))
     private const val SAFETY_ROBUSTNESS_CHECKS: Int = 3
 
-    private fun suggestedSpeeds(grid: List<Double>, profile: PlayerProfile): List<Double> {
-        val maxUnits = PlayerProfile.snapSpeedUnits(profile.maxSuggestedSpeedUnits)
-        return grid.filter { it <= maxUnits + 1e-9 }.ifEmpty { listOf(maxUnits) }
-    }
+    /** Candidate speeds from [grid] capped at the player's controlled-speed ceiling ([PlayerProfile.maxControlledSpeedMps]). */
+    private fun suggestedSpeeds(grid: List<Double>, profile: PlayerProfile): List<Double> =
+        profile.suggestedSpeedUnits(grid)
 
     /** Three-point Gauss-Hermite rule over the player's speed error, as in [ExecutionErrorModel.makeProbability]. */
     private val SPEED_NODES: DoubleArray = doubleArrayOf(0.0, sqrt(3.0), -sqrt(3.0))
@@ -302,7 +304,6 @@ object FallbackShotAdvisor {
                 others.filter { it.number != first.number })
         if (!clear) return null
 
-        val sigma = profile.aimErrorStdRad.coerceAtLeast(1e-4)
         val speeds = suggestedSpeeds(COMBINATION_SPEED_UNITS, profile)
         var bestP = 0.0
         var bestSpeed = speeds.first()
@@ -310,6 +311,7 @@ object FallbackShotAdvisor {
         for (speedUnits in speeds) {
             val speed = profile.speedForUnits(speedUnits)
             val compensated = compensateThrow(table, cue, first, second, geometry, speed) ?: continue
+            val sigma = profile.cueLineSpreadAt(speed)
             val p = combinationProbability(table, profile, cue, first, second, pocket, geometry, compensated, speed, sigma)
             // Equal chances (within 0.2 %): the pace closer to medium.
             val clearlyBetter = p > bestP * (1.0 + NEAR_TIE_FRACTION) + 1e-12
@@ -370,7 +372,7 @@ object FallbackShotAdvisor {
         val geometry = combinationGeometry(layout, cue.position, cue.radiusMeters, first, second, pocket) ?: return 0.0
         val speed = profile.speedForUnits(speedUnits)
         val compensated = compensateThrow(layout.table, cue, first, second, geometry, speed) ?: return 0.0
-        val sigma = profile.aimErrorStdRad.coerceAtLeast(1e-4)
+        val sigma = profile.cueLineSpreadAt(speed)
         return combinationProbability(layout.table, profile, cue, first, second, pocket, geometry, compensated, speed, sigma)
     }
 
@@ -634,7 +636,6 @@ object FallbackShotAdvisor {
         legal: List<Ball>,
         weakPotPercent: Int?,
     ): FallbackAdvice? {
-        val sigma = profile.aimErrorStdRad.coerceAtLeast(1e-4)
         val speedError = ExecutionErrorModel.speedErrorFraction(profile)
         val steps = (KICK_SCAN_HALF_WIDTH_RAD / KICK_SCAN_STEP_RAD).roundToInt()
         var best: FallbackAdvice? = null
@@ -644,6 +645,7 @@ object FallbackShotAdvisor {
                 val centre = (mirrored - cue.position).normalized()
                 for (speedUnits in suggestedSpeeds(KICK_SPEED_UNITS, profile)) {
                     val speed = profile.speedForUnits(speedUnits)
+                    val sigma = profile.cueLineSpreadAt(speed)
                     // Which scan directions make a legal hit, at the nominal speed and at the two speed-error nodes.
                     val hits = Array(SPEED_NODES.size) { node ->
                         val s = speed * (1.0 + SPEED_NODES[node] * speedError)
@@ -816,12 +818,12 @@ object FallbackShotAdvisor {
                 .thenBy { abs(it.offset) }
                 .thenBy { it.tip.magnitudeRatio },
         )
-        val sigma = profile.aimErrorStdRad.coerceAtLeast(1e-4)
         val speedError = ExecutionErrorModel.speedErrorFraction(profile)
         var chosen: Candidate? = null
         var chosenP = -1.0
         for (candidate in candidates.take(SAFETY_ROBUSTNESS_CHECKS)) {
             // Nine perturbed strokes: speed error and an error in the line of contact (as a cue-line error).
+            val sigma = profile.cueLineSpreadAt(profile.speedForUnits(candidate.speedUnits))
             var p = 0.0
             for (i in SPEED_NODES.indices) for (j in SPEED_NODES.indices) {
                 val speed = profile.speedForUnits(candidate.speedUnits) * (1.0 + SPEED_NODES[i] * speedError)

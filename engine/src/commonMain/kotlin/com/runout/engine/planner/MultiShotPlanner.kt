@@ -159,14 +159,16 @@ data class SelfPlayBenchmarkResult(
  *
  * **Pruning that cannot change the result.** A child's value is at most its parent's value without the leave times the
  * make probability of its shot (every other factor is at most 1). Target-pocket pairs are expanded in order of an upper
- * bound on their make probability ([ExecutionErrorModel.makeProbabilityUpperBound]); once `beamWidth` legal children
+ * bound on their make probability ([ExecutionErrorModel.makeProbabilityUpperBound], at the cue-line spread of the slowest
+ * stroke the pair may be tried with); once `beamWidth` legal children
  * of the ply are known, a pair whose bound cannot reach the weakest of them is skipped, and so is a stroke whose own
  * make probability (computed before its nine simulations) cannot. Such a child could never survive the ply. A stroke
  * whose nominal simulation is not legal, or whose landing cloud reaches the scratch limit, stops before the rest of its
  * simulations.
  *
  * Next-shot, look-ahead and position-hold values use [HeatZoneGenerator.shotQuality], the stroke-free make
- * probability, because no stroke has been chosen for those shots yet; the shots of the plan use
+ * probability at the player's aim error at the reference stroke speed, because no stroke has been chosen for those
+ * shots yet; the shots of the plan use
  * [ExecutionErrorModel.makeProbability].
  */
 object MultiShotPlanner {
@@ -197,7 +199,7 @@ object MultiShotPlanner {
 
     /**
      * Coarse speed grids on the shared rolling-distance scale (`0..10`), denser across the position-play band
-     * (`1..6`) and capped at each player's [PlayerProfile.maxSuggestedSpeedUnits].
+     * (`1..6`) and capped at each player's [PlayerProfile.maxSuggestedSpeedUnits] (the controlled-speed ceiling).
      */
     private val PLY1_SPEED_UNITS: List<Double> = listOf(2.0, 3.0, 4.0, 5.0, 6.0, 7.5, 8.5, 9.5)
     private val DEEP_PLY_SPEED_UNITS: List<Double> = listOf(3.5, 5.5, 7.0, 8.5)
@@ -761,7 +763,10 @@ object MultiShotPlanner {
             ply == 1 -> suggestedSpeeds(PLY1_SPEED_UNITS, context.profile)
             else -> suggestedSpeeds(DEEP_PLY_SPEED_UNITS, context.profile)
         }
-        val maxRefineSpeed = minOf(REFINE_MAX_SPEED, PlayerProfile.snapSpeedUnits(context.profile.maxSuggestedSpeedUnits))
+        val maxRefineSpeed = minOf(REFINE_MAX_SPEED, context.profile.maxSuggestedSpeedUnits)
+        // Refinement walks down to REFINE_MIN_SPEED from any grid speed, so the slowest stroke tried is below the grid.
+        val slowestSpeedUnits = if (speedPinned) speeds.min() else minOf(speeds.min(), REFINE_MIN_SPEED)
+        val slowestSpread = context.profile.cueLineSpreadAt(context.profile.speedForUnits(slowestSpeedUnits))
         val tips = when {
             tipPinned -> listOfNotNull(context.customTip)
             ply == 1 -> PLY1_TIPS
@@ -781,7 +786,7 @@ object MultiShotPlanner {
             for (pocket in pockets) {
                 val aim = playableAim(node.layout, cue, target, pocket) ?: continue
                 val makeBound = ExecutionErrorModel.makeProbabilityUpperBound(
-                    aim, pocket, target.radiusMeters, cue.radiusMeters, context.profile.aimErrorStdRad,
+                    aim, pocket, target.radiusMeters, cue.radiusMeters, slowestSpread,
                 )
                 pairs += PairCandidate(target, pocket, aim, makeBound)
             }
@@ -894,11 +899,9 @@ object MultiShotPlanner {
             .minWith(SIMPLER_STROKE.thenByDescending { it.value })
     }
 
-    /** Candidate speeds from [grid] capped at the player's [PlayerProfile.maxSuggestedSpeedUnits]. */
-    private fun suggestedSpeeds(grid: List<Double>, profile: PlayerProfile): List<Double> {
-        val maxUnits = PlayerProfile.snapSpeedUnits(profile.maxSuggestedSpeedUnits)
-        return grid.filter { it <= maxUnits + 1e-9 }.ifEmpty { listOf(maxUnits) }
-    }
+    /** Candidate speeds from [grid] capped at the player's controlled-speed ceiling ([PlayerProfile.maxControlledSpeedMps]). */
+    private fun suggestedSpeeds(grid: List<Double>, profile: PlayerProfile): List<Double> =
+        profile.suggestedSpeedUnits(grid)
 
     /**
      * Hill-climbs the stroke of [seed]'s last step: speed in [REFINE_SPEED_STEP] steps in each direction while the plan
@@ -1540,7 +1543,7 @@ object MultiShotPlanner {
             if (targets.isEmpty()) break
             val cue = layout.cueBall() ?: return 0.0
 
-            val greedySpeedUnits = minOf(GREEDY_SPEED_SCALE.toDouble(), PlayerProfile.snapSpeedUnits(profile.maxSuggestedSpeedUnits))
+            val greedySpeedUnits = minOf(GREEDY_SPEED_SCALE.toDouble(), profile.maxSuggestedSpeedUnits)
             var bestTarget: Ball? = null
             var bestEvaluation: ShotEvaluation? = null
             for (target in targets) {

@@ -529,12 +529,12 @@ class MultiShotStrategyTest {
         assertEquals(ShotDifficultyTier.EASY, easyStep.positionDifficulty)
 
         // Same easy pot, but forced max speed + full side+draw english leaving long across-table shape behind blockers.
-        // The forced draw comes back to about (1.09, 1.01); ball 5 sits off the straight line from there to the side
-        // pocket, so the leave on it is a cut, not a gift.
+        // The forced draw comes back to about (1.09, 1.01); ball 5 sits 0.25 m off the left long cushion, a long way
+        // from there across the table and close to the rail, so the leave on it is hard, not a gift.
         val demandingLayout = layoutOf(
             ball(0, 1.92, 0.60),
             ball(1, 2.28, 0.24),
-            ball(5, 1.10, 0.50),
+            ball(5, 0.95, 0.25),
             ball(9, 0.38, 0.95),
         )
         val hardPlan = assertNotNull(

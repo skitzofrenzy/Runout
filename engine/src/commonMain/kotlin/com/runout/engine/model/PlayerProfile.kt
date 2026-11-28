@@ -40,6 +40,13 @@ enum class ShaftType {
  * and 1 m from object ball to pocket a beginner makes about 1 in 3, an intermediate about 2 in 3 and an advanced
  * player about 9 in 10; on the long straight-in drill (1.2 m and 1.2 m) about 1 in 5, 1 in 2 and 7 in 10. The
  * player's own calibration replaces them.
+ *
+ * The aim error grows with the speed of the stroke. Schmidt et al. (1979) found that the spread of the end point of a
+ * rapid aimed movement grows linearly with its speed, so the cue-line error at a stroke of `v` is
+ * `aimErrorStdRad * ((1 - speedAccuracySlope) + speedAccuracySlope * v / REFERENCE_STROKE_SPEED_MPS)`
+ * ([cueLineSpreadAt]): [aimErrorStdRad] is the spread at [REFERENCE_STROKE_SPEED_MPS], and [speedAccuracySlope] says how
+ * much of it follows the speed (`0` makes the error speed independent). The default slope is an estimate, not a
+ * measurement: no pool-specific value is known, and the player's own data replaces it.
  */
 data class PlayerProfile(
     val name: String = "Default Player",
@@ -48,12 +55,16 @@ data class PlayerProfile(
     val maxEffectiveDrawRatio: Double = 1.5,
     val aimErrorStdRad: Double = DEFAULT_AIM_ERROR_STD_RAD,
     val maxSuggestedSpeedUnits: Double = DEFAULT_MAX_SUGGESTED_SPEED_UNITS,
+    val speedAccuracySlope: Double = DEFAULT_SPEED_ACCURACY_SLOPE,
 ) {
     init {
         require(maxEffectiveDrawRatio >= 0.0) { "maxEffectiveDrawRatio must be non-negative." }
         require(aimErrorStdRad >= 0.0) { "aimErrorStdRad must be non-negative." }
         require(maxSuggestedSpeedUnits.isFinite() && maxSuggestedSpeedUnits in MIN_SPEED_UNITS..MAX_SPEED_UNITS) {
             "maxSuggestedSpeedUnits ($maxSuggestedSpeedUnits) must be in $MIN_SPEED_UNITS..$MAX_SPEED_UNITS."
+        }
+        require(speedAccuracySlope.isFinite() && speedAccuracySlope in MIN_SPEED_ACCURACY_SLOPE..MAX_SPEED_ACCURACY_SLOPE) {
+            "speedAccuracySlope ($speedAccuracySlope) must be in $MIN_SPEED_ACCURACY_SLOPE..$MAX_SPEED_ACCURACY_SLOPE."
         }
     }
 
@@ -65,9 +76,32 @@ data class PlayerProfile(
     val speedScaleMaxMps: Double
         get() = TOP_SPEED_MPS
 
-    /** Maximum stroke speed the planners will suggest for this player, in m/s. */
+    /**
+     * Maximum stroke speed the planners will suggest for this player, in m/s: the controlled-speed ceiling. A stroke the
+     * player chooses himself may be harder; it is then evaluated, with its lower make probability, not clamped.
+     */
     val maxControlledSpeedMps: Double
         get() = Companion.speedForUnits(maxSuggestedSpeedUnits)
+
+    /**
+     * The entries of [grid] (speed units) a planner may suggest: those whose speed is no higher than
+     * [maxControlledSpeedMps]. When none is, the ceiling itself, so that a planner always has a stroke to try.
+     */
+    fun suggestedSpeedUnits(grid: List<Double>): List<Double> =
+        grid.filter { it <= maxSuggestedSpeedUnits + SPEED_UNITS_EPSILON }.ifEmpty { listOf(maxSuggestedSpeedUnits) }
+
+    /**
+     * Standard deviation, in radians, of the angle between the cue line the player means and the one he plays, for a
+     * stroke at [speedMps] (Schmidt et al. 1979): [aimErrorStdRad] at [REFERENCE_STROKE_SPEED_MPS], scaled by
+     * `(1 - speedAccuracySlope) + speedAccuracySlope * speedMps / REFERENCE_STROKE_SPEED_MPS`. Never below
+     * [MIN_CUE_LINE_SPREAD_RAD] and, for a non-negative slope, never falling as the stroke gets harder. This is the
+     * spread before the allowance for side spin that the make probability adds.
+     */
+    fun cueLineSpreadAt(speedMps: Double): Double {
+        val speedRatio = if (speedMps.isFinite()) speedMps.coerceAtLeast(0.0) / REFERENCE_STROKE_SPEED_MPS else 1.0
+        val scale = (1.0 - speedAccuracySlope) + speedAccuracySlope * speedRatio
+        return (aimErrorStdRad * scale).coerceAtLeast(MIN_CUE_LINE_SPREAD_RAD)
+    }
 
     /**
      * Maps an integer speed mark (`0..10`) geometrically to SI speed in m/s on the shared scale.
@@ -136,6 +170,25 @@ data class PlayerProfile(
         const val DEFAULT_MAX_SUGGESTED_SPEED_UNITS: Double = 9.5
 
         const val DEFAULT_AIM_ERROR_STD_RAD: Double = 0.0025
+
+        /**
+         * The stroke speed at which [aimErrorStdRad] is the cue-line spread, in m/s: the cue speed the make-probability
+         * tests play their reference pots at. Strokes slower than it are steadier, harder ones wilder.
+         */
+        const val REFERENCE_STROKE_SPEED_MPS: Double = 2.0
+
+        /**
+         * Default share of the aim error that follows the stroke speed (`0` none, `1` all of it). An estimate, not a
+         * measurement: no pool-specific value is known.
+         */
+        const val DEFAULT_SPEED_ACCURACY_SLOPE: Double = 0.5
+        const val MIN_SPEED_ACCURACY_SLOPE: Double = 0.0
+        const val MAX_SPEED_ACCURACY_SLOPE: Double = 2.0
+
+        /** Smallest cue-line spread [cueLineSpreadAt] returns, so that a perfectly steady stroke still gives finite numbers, rad. */
+        const val MIN_CUE_LINE_SPREAD_RAD: Double = 1e-4
+
+        private const val SPEED_UNITS_EPSILON: Double = 1e-9
 
         /** All 21 half-unit speed marks (`0.0, 0.5, 1.0, ..., 10.0`). */
         val SPEED_UNITS: List<Double> = (0..20).map { it * SPEED_UNIT_STEP }
@@ -210,7 +263,8 @@ data class PlayerProfile(
          * Derives calibrated stroke and execution-error parameters from the quick-start questionnaire.
          *
          * Skill level and speed-control rating set [aimErrorStdRad] and [maxSuggestedSpeedUnits]; the shared
-         * rolling-distance speed scale itself is identical for every player.
+         * rolling-distance speed scale itself is identical for every player. [speedAccuracySlope] stays at its default for
+         * every level.
          */
         fun fromQuestionnaire(
             experience: ExperienceLevel,
