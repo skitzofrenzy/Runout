@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.6] - 2026-11-28
+
+### Improved
+- **Cushion Bounces:** Balls now come off a cushion through a fuller impact model that follows the whole contact, with friction at the cushion and on the cloth beneath. Running english now lengthens a kick off the rail, and stun, draw and follow each leave the cushion differently.
+
 ## [0.2.5] - 2026-11-28
 
 ### Improved

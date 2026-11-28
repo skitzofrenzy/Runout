@@ -81,8 +81,9 @@ class PlannerInvariantsTest {
      */
     @Test
     fun aWideLandingCloudAcrossABlockerLowersTheReportedProbability() {
-        // Cue ball near the left cushion; ball 1 is a cut into the foot-right corner, ball 2 waits up-table.
-        val table = randomLayout(511, (0..5).toList())
+        // Ball 1 is cut into the foot-left corner and the cue ball comes off two cushions toward the head end, where
+        // part of its landing cloud leaves a much worse shot on ball 2.
+        val table = randomLayout(572, (0..5).toList())
         val plan = assertNotNull(MultiShotPlanner.planRunout(table, nineBall, profile, horizonShots = 2).firstOrNull())
         val why = describe(plan)
         assertPlanInvariants(plan, table, nineBall, why)

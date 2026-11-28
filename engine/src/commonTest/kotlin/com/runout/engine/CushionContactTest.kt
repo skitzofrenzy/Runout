@@ -60,23 +60,90 @@ class CushionContactTest {
     }
 
     @Test
-    fun headOnBallWithoutSpinComesStraightBackAtTheRestitutionTheTiltAllows() {
-        val sinT = 2.0 * cloth.cushionNoseHeightRatio - 1.0
-        val cosSq = 1.0 - sinT * sinT
-        for (speed in listOf(0.5, 1.0, 2.5)) {
-            val out = CushionContact.rebound(arriving(speed, 0.0, 0.0), inward, cloth)
-            assertEquals(0.0, out.velocity.x, 1e-12, "straight back")
-            assertTrue(out.velocity.y > 0.0)
-            // The contact point stops slipping during the impact, so the friction impulse is 2/7 of its slip:
-            // v_out / v_in = (1 + e) cos^2(theta) + 2/7 sin^2(theta) - 1.
-            val e = cloth.cushionRestitutionEc
-            assertEquals((1.0 + e) * cosSq + 2.0 / 7.0 * sinT * sinT - 1.0, out.velocity.y / speed, 1e-12)
+    fun headOnBallComesStraightBackAtARatioThatDoesNotDependOnSpeed() {
+        for (k in listOf(0.0, 1.0)) {
+            val ratios = listOf(0.5, 1.0, 2.5).map { speed ->
+                val out = CushionContact.rebound(arriving(speed, 0.0, k), inward, cloth)
+                assertEquals(0.0, out.velocity.x, 1e-12, "straight back")
+                assertTrue(out.velocity.y > 0.0)
+                out.velocity.y / speed
+            }
+            // The equations of the impact scale with the speed, so the ratio is the same at every speed.
+            for (r in ratios) assertEquals(ratios.first(), r, 1e-12)
+            assertTrue(ratios.first() < cloth.cushionRestitutionEc, "friction only takes speed off here: $ratios")
         }
         // Livelier rubber, livelier rebound.
         val ratios = listOf(0.6, 0.7, 0.8, 0.9).map { e ->
             CushionContact.rebound(arriving(1.0, 0.0, 0.0), inward, cloth.copy(cushionRestitutionEc = e)).velocity.length()
         }
         assertEquals(ratios.sorted(), ratios)
+    }
+
+    @Test
+    fun withoutFrictionTheCushionReturnsTheNormalSpeedTimesTheRestitutionAndLeavesTheSpin() {
+        for (ratio in listOf(0.60, 0.635, 0.70)) {
+            for (e in listOf(0.5, 0.75, 1.0)) {
+                val frictionless = cloth.copy(
+                    cushionRestitutionEc = e,
+                    cushionFrictionFc = 0.0,
+                    slidingFrictionMuS = 0.0,
+                    cushionNoseHeightRatio = ratio,
+                )
+                for ((angle, k) in listOf(0.0 to 1.0, 35.0 to 0.0, 60.0 to -0.5)) {
+                    val s = arriving(1.3, angle, k, 0.2)
+                    val out = CushionContact.rebound(s, inward, frictionless)
+                    assertEquals(-e * s.velocity.y, out.velocity.y, 1e-12, "normal speed at nose $ratio, e $e, $angle°")
+                    assertEquals(s.velocity.x, out.velocity.x, 1e-12)
+                    assertEquals(s.spinVelocity.x, out.spinVelocity.x, 1e-12)
+                    assertEquals(s.spinVelocity.y, out.spinVelocity.y, 1e-12)
+                    assertEquals(s.sideSpinSurfaceSpeedMps, out.sideSpinSurfaceSpeedMps, 1e-12)
+                }
+            }
+        }
+        // With e = 1 that is the mirror reflection.
+        val mirror = cloth.copy(cushionRestitutionEc = 1.0, cushionFrictionFc = 0.0, slidingFrictionMuS = 0.0)
+        val out = CushionContact.rebound(arriving(1.0, 40.0, 0.0), inward, mirror)
+        assertEquals(40.0, angleFromNormal(out.velocity), 1e-9)
+        assertEquals(1.0, out.velocity.length(), 1e-12)
+    }
+
+    /**
+     * The model's own published results, Mathavan, Jackson and Parkin (2010), for their snooker parameters: energetic
+     * restitution 0.98, ball-cushion friction 0.14, ball-cloth friction 0.212, contact 2R/5 above the centre (nose
+     * height 0.70 of the diameter), approach 1 m/s. Read off their Fig. 5(b) (rolling ball head-on, the curve their
+     * parameters were fitted with), Fig. 7 (top spin `k V/R`) and Fig. 8 (rolling, side spin `k V/R`, positive being
+     * running english); the paper measures angles from the cushion. The plotted points were read to about 0.003 in
+     * speed and 0.3° in angle; the tolerance also covers the integration here.
+     */
+    @Test
+    fun matchesThePublishedReboundsOfTheModel() {
+        val paper = ClothParams(
+            slidingFrictionMuS = 0.212,
+            cushionRestitutionEc = 0.98,
+            cushionFrictionFc = 0.14,
+            cushionNoseHeightRatio = 0.70,
+        )
+        // Incidence and rebound angle from the cushion, top spin factor, side spin factor, rebound speed.
+        data class Published(val alpha: Double, val kTop: Double, val kSide: Double, val speed: Double, val beta: Double?)
+        val published = listOf(
+            Published(90.0, 1.0, 0.0, 0.911, null), // Fig. 5(b) and Fig. 7, natural roll head-on.
+            Published(45.0, 0.0, 0.0, 0.757, 56.2), // Fig. 7, stun.
+            Published(30.0, -1.0, 0.0, 0.809, 35.8), // Fig. 7, draw.
+            Published(45.0, 1.0, 0.0, 0.848, 52.7), // Fig. 7, natural roll.
+            Published(60.0, 1.0, 1.0, 0.970, 54.7), // Fig. 8, running english.
+            Published(75.0, 1.0, -1.0, 0.919, 90.0), // Fig. 8, reverse english: back along the normal.
+            Published(89.0, 1.0, -2.0, 0.998, 106.1), // Fig. 8, heavy reverse english: back to the side it came from.
+        )
+        for (p in published) {
+            val s = arriving(1.0, 90.0 - p.alpha, p.kTop).copy(sideSpinSurfaceSpeedMps = -p.kSide)
+            val out = CushionContact.rebound(s, inward, paper)
+            assertEquals(p.speed, out.velocity.length(), 0.01, "rebound speed for $p")
+            if (p.beta != null) assertEquals(p.beta, 90.0 - angleFromNormal(out.velocity), 1.0, "rebound angle for $p")
+        }
+        // Their measured head-on rebounds of a rolling ball, below the 2.5 m/s up to which they take the cushion as
+        // rigid, lie at 0.85-0.97 of the approach speed (Fig. 5).
+        val headOn = CushionContact.rebound(arriving(1.0, 0.0, 1.0), inward, paper).velocity.length()
+        assertTrue(headOn in 0.85..0.97, "head-on rolling ratio $headOn")
     }
 
     @Test
@@ -87,21 +154,21 @@ class CushionContactTest {
                 for (i in 1 until byK.size) {
                     assertTrue(byK[i] > byK[i - 1], "rebound must lengthen with follow at $angle°: $byK")
                 }
-                assertTrue(byK.last() > angle + 10.0, "rolling ball comes off longer than the mirror angle: $byK")
+                // The follow left after the impact curves a rolling ball well past the mirror angle (about 9° at
+                // 30° and 14° at 45° on the default cloth).
+                assertTrue(byK.last() > angle + 5.0, "rolling ball comes off longer than the mirror angle: $byK")
                 assertTrue(byK.first() < angle, "drawing ball comes off shorter than the mirror angle: $byK")
             }
         }
-        // The literature reference: a rolling ball at 45° comes off near 65° once the cloth has turned its spin.
-        assertEquals(65.0, finalRollingAngle(arriving(1.0, 45.0, 1.0)), 3.0)
     }
 
     @Test
     fun englishWidensOrNarrowsTheReboundAndMirrorsExactly() {
-        // Off the cushion itself running english leaves wider and reverse english narrower. For a ball that arrives
-        // rolling this holds only at shallow angles: from about 45° on, a rolling ball slides on the cushion
-        // throughout the impact and the friction it can take is shared with its large vertical slip, so english barely
-        // changes the rebound in this model (see docs/research/physics.md, cushion).
-        val arrivals = listOf(30.0 to 1.0, 30.0 to 0.0, 45.0 to 0.0, 30.0 to -0.5, 45.0 to -0.5, 60.0 to -0.5)
+        // Off the cushion itself running english leaves wider and reverse english narrower, however the ball arrives.
+        val arrivals = listOf(
+            30.0 to 1.0, 45.0 to 1.0, 60.0 to 1.0, 30.0 to 0.0, 45.0 to 0.0, 60.0 to 0.0,
+            30.0 to -0.5, 45.0 to -0.5, 60.0 to -0.5,
+        )
         for ((angle, k) in arrivals) {
             val (run, none, rev) = listOf(0.3, 0.0, -0.3).map {
                 angleFromNormal(CushionContact.rebound(arriving(1.0, angle, k, it), inward, cloth).velocity)
@@ -112,6 +179,13 @@ class CushionContactTest {
         for ((angle, k) in listOf(30.0 to 0.0, 45.0 to 0.0, 30.0 to -0.5, 45.0 to -0.5, 60.0 to -0.5)) {
             val (run, none, rev) = listOf(0.3, 0.0, -0.3).map { finalRollingAngle(arriving(1.0, angle, k, it)) }
             assertTrue(run > none && none > rev, "after the slide at $angle°, k $k: $run, $none, $rev")
+        }
+        // A ball that arrives rolling: running english lengthens the kick at 30° and 45° by several degrees. Reverse
+        // english then hardly differs from none, and at 60° the follow left after the impact outweighs the english
+        // (see docs/research/physics.md, cushion).
+        for (angle in listOf(30.0, 45.0)) {
+            val (run, none, rev) = listOf(0.3, 0.0, -0.3).map { finalRollingAngle(arriving(1.0, angle, 1.0, it)) }
+            assertTrue(run > none + 3.0 && run > rev + 3.0, "rolling, after the slide at $angle°: $run, $none, $rev")
         }
         // Mirrored approach with mirrored english: mirrored result.
         val s = arriving(1.3, 40.0, 0.6, 0.25)

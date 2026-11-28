@@ -339,7 +339,7 @@ class ShotPathWaypointsTest {
 
     @Test
     fun scratchEndsWithScratchWaypointAndNoRestWaypoint() {
-        val shot = shoot(Vec2(1.20, 0.80), Vec2(2.20, 1.15), PocketId.FOOT_RIGHT, 3.5, tipFor(0.35))
+        val shot = shoot(Vec2(1.20, 0.85), Vec2(2.20, 1.15), PocketId.FOOT_RIGHT, 3.5, tipFor(0.35))
         assertNotNull(shot.simulation.cueBallTrajectory.hitsScratchPocket, "scenario should scratch")
         assertEquals(PathWaypointKind.SCRATCH, shot.waypoints.last().kind)
         assertTrue(shot.waypoints.none { it.kind == PathWaypointKind.CUE_REST })
