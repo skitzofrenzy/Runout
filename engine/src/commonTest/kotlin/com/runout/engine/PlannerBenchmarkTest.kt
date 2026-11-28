@@ -11,6 +11,8 @@ import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.TableLayout
 import com.runout.engine.planner.MultiShotPlanner
 import com.runout.engine.planner.RollingRunoutPlanner
+import com.runout.engine.planner.RunoutPlan
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -27,6 +29,7 @@ class PlannerBenchmarkTest {
 
     private val table = PlannerScenarios.table
     private val nineBall = GameRulesState(GameType.NINE_BALL)
+    private val tenBall = GameRulesState(GameType.TEN_BALL)
     private val openEight = GameRulesState(GameType.EIGHT_BALL, EightBallGroup.OPEN)
     private val solids = PlannerScenarios.solids
 
@@ -175,5 +178,146 @@ class PlannerBenchmarkTest {
         )
         assertEquals(racks.size, result.rackCount)
         assertTrue(result.beamPlannerRunoutRate in 0.0..1.0 && result.greedyBaselineRunoutRate in 0.0..1.0)
+    }
+
+    /** Deterministic 10-ball rack: cue ball and balls 1-10 inside the 15 cm margin, at least 4R apart. */
+    private fun tenBallRack(seed: Int): TableLayout {
+        val random = Random(seed)
+        val r = table.ballRadiusMeters
+        val minDistance = 4.0 * r
+        val placed = ArrayList<Ball>(11)
+        for (number in 0..10) {
+            while (true) {
+                val position = Vec2(
+                    random.nextDouble(0.15, table.lengthMeters - 0.15),
+                    random.nextDouble(0.15, table.widthMeters - 0.15),
+                )
+                if (placed.none { it.position.distanceTo(position) < minDistance }) {
+                    placed += Ball(number = number, position = position, radiusMeters = r)
+                    break
+                }
+            }
+        }
+        return TableLayout(table, placed)
+    }
+
+    private data class WholeRackRun(
+        val totalMs: Long,
+        val advances: Int,
+        val maxAdvanceMs: Long,
+        val isRackComplete: Boolean,
+    )
+
+    private fun runWholeTenBallRack(layout: TableLayout, profile: PlayerProfile, label: String): WholeRackRun {
+        val totalStart = TimeSource.Monotonic.markNow()
+        var state = RollingRunoutPlanner.start(layout, tenBall, profile, horizon = 5)
+        state.window?.let { window ->
+            assertPlanInvariants(window, layout, tenBall, "$label whole-rack start: ${describe(window)}")
+        }
+        var advances = 0
+        var maxAdvanceMs = 0L
+        while (state.canAdvance && advances < 12) {
+            val stepStart = TimeSource.Monotonic.markNow()
+            state = RollingRunoutPlanner.acceptAndAdvance(state)
+            val stepMs = stepStart.elapsedNow().inWholeMilliseconds
+            if (stepMs > maxAdvanceMs) maxAdvanceMs = stepMs
+            advances++
+        }
+        val totalMs = totalStart.elapsedNow().inWholeMilliseconds
+        return WholeRackRun(
+            totalMs = totalMs,
+            advances = advances,
+            maxAdvanceMs = maxAdvanceMs,
+            isRackComplete = state.isRackComplete,
+        )
+    }
+
+    private fun medianLong(values: List<Long>): Long {
+        val sorted = values.sorted()
+        return sorted[sorted.size / 2]
+    }
+
+    @Test
+    fun reportsTenBallAndFullRackWallTime() {
+        val profile = PlayerProfile()
+        val totalRacks = 8
+        var skipped = 0
+        val h1All = ArrayList<Long>()
+        val h3All = ArrayList<Long>()
+        val h5All = ArrayList<Long>()
+        val deepAll = ArrayList<Long>()
+        val wholeAll = ArrayList<Long>()
+        val maxAdvanceAll = ArrayList<Long>()
+        var completeCount = 0
+
+        for (rackIndex in 1..totalRacks) {
+            val seed = 1000 + rackIndex
+            val layout = tenBallRack(seed)
+            val probe = MultiShotPlanner.planRunout(layout, tenBall, profile, horizonShots = 1)
+            if (probe.isEmpty()) {
+                skipped++
+                continue
+            }
+
+            var lastPlans: List<RunoutPlan> = emptyList()
+            val h1Ms = medianMillis(3, warmUp = 1) {
+                lastPlans = MultiShotPlanner.planRunout(layout, tenBall, profile, horizonShots = 1)
+            }
+            assertTrue(lastPlans.isNotEmpty(), "rack $rackIndex h1 has a plan")
+            for (plan in lastPlans) assertPlanInvariants(plan, layout, tenBall, "rack $rackIndex h1: ${describe(plan)}")
+
+            val h3Ms = medianMillis(3, warmUp = 1) {
+                lastPlans = MultiShotPlanner.planRunout(layout, tenBall, profile, horizonShots = 3)
+            }
+            assertTrue(lastPlans.isNotEmpty(), "rack $rackIndex h3 has a plan")
+            for (plan in lastPlans) assertPlanInvariants(plan, layout, tenBall, "rack $rackIndex h3: ${describe(plan)}")
+
+            val h5Ms = medianMillis(3, warmUp = 1) {
+                lastPlans = MultiShotPlanner.planRunout(layout, tenBall, profile, horizonShots = 5)
+            }
+            assertTrue(lastPlans.isNotEmpty(), "rack $rackIndex h5 has a plan")
+            for (plan in lastPlans) assertPlanInvariants(plan, layout, tenBall, "rack $rackIndex h5: ${describe(plan)}")
+
+            val deepMs = medianMillis(3, warmUp = 1) {
+                lastPlans = MultiShotPlanner.planRunout(layout, tenBall, profile, deepAnalysis = true)
+            }
+            assertTrue(lastPlans.isNotEmpty(), "rack $rackIndex deep has a plan")
+            for (plan in lastPlans) assertPlanInvariants(plan, layout, tenBall, "rack $rackIndex deep: ${describe(plan)}")
+
+            // Whole rack: warm-up once, then take the median of 3 runs.
+            runWholeTenBallRack(layout, profile, "rack $rackIndex")
+            val wholeRuns = (1..3).map { runWholeTenBallRack(layout, profile, "rack $rackIndex") }
+            val wholeTotalMs = medianLong(wholeRuns.map { it.totalMs })
+            val wholeMaxAdvanceMs = medianLong(wholeRuns.map { it.maxAdvanceMs })
+            val finalWhole = wholeRuns.last()
+            val objectBallCount = layout.objectBalls().size
+            assertTrue(
+                finalWhole.advances <= objectBallCount,
+                "rack $rackIndex advanced ${finalWhole.advances} times, exceeding $objectBallCount object balls",
+            )
+
+            h1All += h1Ms
+            h3All += h3Ms
+            h5All += h5Ms
+            deepAll += deepMs
+            wholeAll += wholeTotalMs
+            maxAdvanceAll += wholeMaxAdvanceMs
+            if (finalWhole.isRackComplete) completeCount++
+
+            println(
+                "benchmark: ten-ball rack $rackIndex (seed $seed): " +
+                    "h1=${h1Ms}ms h3=${h3Ms}ms h5=${h5Ms}ms deep=${deepMs}ms " +
+                    "whole=${wholeTotalMs}ms (advances=${finalWhole.advances} maxAdvance=${wholeMaxAdvanceMs}ms complete=${finalWhole.isRackComplete})",
+            )
+        }
+
+        val measured = totalRacks - skipped
+        assertTrue(measured > 0, "At least one 10-ball rack had a direct pot on the 1")
+        println(
+            "benchmark: ten-ball summary ($measured/$totalRacks racks, skipped=$skipped): " +
+                "median ms h1=${medianLong(h1All)} h3=${medianLong(h3All)} h5=${medianLong(h5All)} " +
+                "deep=${medianLong(deepAll)} whole=${medianLong(wholeAll)} maxAdvance=${medianLong(maxAdvanceAll)} " +
+                "complete=$completeCount/$measured",
+        )
     }
 }

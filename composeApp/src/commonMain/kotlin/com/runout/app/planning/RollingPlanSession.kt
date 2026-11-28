@@ -328,7 +328,17 @@ internal class RollingPlanSession(
                 val landed = withContext(computeDispatcher) {
                     var current = startState
                     for (command in commands) {
-                        current = runCommand(current, command, shouldStop)
+                        val before = current
+                        current = PlannerTiming.measure(
+                            op = timingOp(command, before),
+                            balls = timingBalls(command, before),
+                            horizon = timingHorizon(command, before),
+                            deepAnalysis = timingDeep(command, before),
+                            fullRack = timingFullRack(command, before),
+                            stopped = { interrupted },
+                        ) {
+                            runCommand(before, command, shouldStop)
+                        }
                         if (interrupted) break
                     }
                     if (!interrupted && current != null) {
@@ -362,6 +372,42 @@ internal class RollingPlanSession(
                 }
             }
         }
+    }
+
+    private fun timingOp(command: PlanCommand, before: RollingPlanState?): String = when (command) {
+        is PlanCommand.Restart -> if (before == null) "start" else "restart"
+        is PlanCommand.Horizon -> "horizon"
+        is PlanCommand.Edit -> "edit"
+        is PlanCommand.ChooseAlternative -> "alternative"
+        PlanCommand.Advance -> "advance"
+        PlanCommand.Back -> "back"
+    }
+
+    private fun timingBalls(command: PlanCommand, before: RollingPlanState?): Int = when (command) {
+        is PlanCommand.Restart -> command.layout.objectBalls().size
+        is PlanCommand.Horizon, is PlanCommand.Edit, is PlanCommand.ChooseAlternative,
+        PlanCommand.Advance, PlanCommand.Back,
+        -> before?.focusLayout?.objectBalls()?.size ?: 0
+    }
+
+    private fun timingHorizon(command: PlanCommand, before: RollingPlanState?): Int = when (command) {
+        is PlanCommand.Restart -> command.horizon.coerceIn(1, RollingRunoutPlanner.MAX_HORIZON)
+        is PlanCommand.Horizon -> command.horizon.coerceIn(1, RollingRunoutPlanner.MAX_HORIZON)
+        is PlanCommand.Edit, is PlanCommand.ChooseAlternative, PlanCommand.Advance, PlanCommand.Back ->
+            before?.horizon ?: 0
+    }
+
+    private fun timingDeep(command: PlanCommand, before: RollingPlanState?): Boolean = when (command) {
+        is PlanCommand.Restart -> command.deepAnalysis
+        is PlanCommand.Horizon -> command.deepAnalysis
+        is PlanCommand.Edit, is PlanCommand.ChooseAlternative, PlanCommand.Advance, PlanCommand.Back ->
+            before?.deepAnalysis ?: false
+    }
+
+    private fun timingFullRack(command: PlanCommand, before: RollingPlanState?): Boolean = when (command) {
+        is PlanCommand.Restart, is PlanCommand.Horizon -> false
+        is PlanCommand.Edit, is PlanCommand.ChooseAlternative, PlanCommand.Advance, PlanCommand.Back ->
+            before?.fullRack ?: false
     }
 
     private fun rank(current: RollingPlanState): List<ShotRecommendation> = OneShotPlanner.rankShots(
