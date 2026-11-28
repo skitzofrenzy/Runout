@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.5] - 2026-11-28
+
+### Improved
+- **Photo Scan Near the Far Rail:** When all four sides of the table are clearly visible in a photo, the scan now works out the camera's height and angle from the table itself, so balls near the far rail land closer to where they really are. Photos where a side cannot be measured are read exactly as before.
+
 ## [0.2.4] - 2026-11-28
 
 ### Changed

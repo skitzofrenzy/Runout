@@ -9,6 +9,7 @@ import com.runout.engine.model.TableSpec
 import com.runout.engine.vision.ArgbImageFrame
 import com.runout.engine.vision.BallIdentificationAndAssignment
 import com.runout.engine.vision.CameraIntrinsicsSpec
+import com.runout.engine.vision.CameraPoseSolver
 import com.runout.engine.vision.ClothHueCategory
 import com.runout.engine.vision.DetectedBallCandidate
 import com.runout.engine.vision.PerspectiveHomography
@@ -37,6 +38,12 @@ data class CaptureQualityReport(
  * [detectedQuadCornersPx] are the cushion-nose corners `[headLeft, footLeft, footRight, headRight]`.
  * [cornersNeedingReview] has one flag per corner, in the same order: true where a neighbouring
  * cushion edge could not be seen and the corner was estimated from the rail (empty when unknown).
+ *
+ * [bedQuadCornersPx], in the same order, are the corners of the playing surface on the bed as the
+ * fitted camera sees them ([RawImageTableDetector.estimateTablePose]); they differ from the detected
+ * corners where a detected side is the nose tip or the cushion back rather than the bed. Empty when
+ * the detected corners are used as they are: the built-in samples, and photos whose camera fit is
+ * not trusted. With bed corners, [intrinsics] and [trueCameraPoseMeters] are the fitted camera's.
  */
 data class CapturedTablePhoto(
     val id: String,
@@ -51,6 +58,7 @@ data class CapturedTablePhoto(
     val sharpnessScore: Double,
     val glareFraction: Double,
     val cornersNeedingReview: List<Boolean> = emptyList(),
+    val bedQuadCornersPx: List<Vec2> = emptyList(),
 )
 
 data class RawPhotoAnalysisBundle(
@@ -125,17 +133,23 @@ object PhotoCaptureEvaluator {
     }
 
     /**
-     * Builds the DLT planar homography from [overriddenQuadCornersPx], resolves the 3D camera pose
-     * (using [CapturedTablePhoto.trueCameraPoseMeters] when corners match the original detection, or
-     * decomposing the adjusted homography against intrinsics when corners were dragged), and runs
-     * Hungarian ball identification with ball-height parallax correction.
+     * Builds the bed homography, resolves the 3D camera pose and runs Hungarian ball identification
+     * with ball-height parallax correction.
+     *
+     * The homography maps [CapturedTablePhoto.bedQuadCornersPx] when the photo has them, each corner
+     * moved by as much as the player moved the matching corner of [overriddenQuadCornersPx] away
+     * from the detected one, and otherwise [overriddenQuadCornersPx] itself. The camera is
+     * [CapturedTablePhoto.trueCameraPoseMeters] while the corners match the original detection, or
+     * decomposed from the adjusted homography against the photo's intrinsics when corners were
+     * dragged.
      */
     fun processCapturedPhoto(
         photo: CapturedTablePhoto,
         overriddenQuadCornersPx: List<Vec2> = photo.detectedQuadCornersPx,
         ballSet: BallSetProfile = BallSetProfile.standardPool(),
     ): VisionRectificationResult {
-        val homography = PerspectiveHomography.fromTableQuad(overriddenQuadCornersPx, photo.tableSpec)
+        val bedCorners = shiftedBedQuad(photo.bedQuadCornersPx, photo.detectedQuadCornersPx, overriddenQuadCornersPx)
+        val homography = PerspectiveHomography.fromTableQuad(bedCorners, photo.tableSpec)
         val cameraPose = if (overriddenQuadCornersPx == photo.detectedQuadCornersPx) {
             photo.trueCameraPoseMeters
         } else {
@@ -151,9 +165,17 @@ object PhotoCaptureEvaluator {
     }
 
     /**
-     * Runs [RawImageTableDetector.analyzeArgbFrame] on a raw [ArgbImageFrame] pixel buffer, builds
-     * the planar homography from [overriddenQuadCornersPx] or the auto-detected cushion-nose corners,
-     * and performs 3D ball-height-corrected Hungarian ball identification.
+     * Runs [RawImageTableDetector.analyzeArgbFrame] on a raw [ArgbImageFrame] pixel buffer, fits the
+     * camera to the detected table ([RawImageTableDetector.estimateTablePose], with [intrinsics] when
+     * the platform reports them) and performs 3D ball-height-corrected Hungarian ball identification
+     * on the fitted bed homography and camera position. When the fit is not
+     * [com.runout.engine.vision.RectifiedTablePose.trusted] (a side came from the cushion-width
+     * fallback), the detected nose quad and the nominal pose of
+     * [RawImageTableDetector.orientQuadForHomography] are used, as before the camera was fitted.
+     *
+     * [overriddenQuadCornersPx] (oriented like [CapturedTablePhoto.detectedQuadCornersPx]) moves each
+     * bed corner by as much as it differs from the detected corner; [cameraPoseMeters] replaces the
+     * fitted camera position for the ball-height correction.
      */
     fun processRawArgbFrame(
         frame: ArgbImageFrame,
@@ -161,6 +183,7 @@ object PhotoCaptureEvaluator {
         ballSet: BallSetProfile = BallSetProfile.standardPool(),
         cameraPoseMeters: Vec3? = null,
         overriddenQuadCornersPx: List<Vec2>? = null,
+        intrinsics: CameraIntrinsicsSpec? = null,
     ): Pair<RawFrameDetectionSummary, VisionRectificationResult> {
         val summary = RawImageTableDetector.analyzeArgbFrame(frame, table = tableSpec)
         val (autoCorners, autoPose) = RawImageTableDetector.orientQuadForHomography(
@@ -168,8 +191,14 @@ object PhotoCaptureEvaluator {
             tableSpec,
             summary.endOnView,
         )
-        val corners = overriddenQuadCornersPx ?: autoCorners
-        val resolvedPose = cameraPoseMeters ?: autoPose
+        val tablePose = RawImageTableDetector.estimateTablePose(frame, summary, tableSpec, intrinsics)
+            .takeIf { it.trusted }
+        val corners = shiftedBedQuad(
+            tablePose?.bedQuadCornersPx(tableSpec).orEmpty(),
+            autoCorners,
+            overriddenQuadCornersPx ?: autoCorners,
+        )
+        val resolvedPose = cameraPoseMeters ?: tablePose?.cameraPositionMeters ?: autoPose
         val resolvedBallSet = BallSetProfile.inferFromDetectedColors(
             summary.detectedCandidates.map { it.dominantColor },
             ballSet,
@@ -207,20 +236,21 @@ object PhotoCaptureEvaluator {
             summary.detectedCandidates.map { it.dominantColor },
             baseBallSet,
         )
-        val intrinsics = CameraIntrinsicsSpec(
-            focalLengthPx = frame.width.toDouble() * 0.9,
-            principalPointPx = Vec2(frame.width * 0.5, frame.height * 0.5),
-            imageWidthPx = frame.width,
-            imageHeightPx = frame.height,
-        )
+        val tablePose = RawImageTableDetector.estimateTablePose(frame, summary, tableSpec).takeIf { it.trusted }
         val photo = CapturedTablePhoto(
             id = id,
             title = title,
             subtitle = subtitle,
             tableSpec = tableSpec,
-            intrinsics = intrinsics,
-            trueCameraPoseMeters = autoPose,
+            intrinsics = tablePose?.pose?.intrinsics ?: CameraIntrinsicsSpec(
+                focalLengthPx = frame.width.toDouble() * 0.9,
+                principalPointPx = Vec2(frame.width * 0.5, frame.height * 0.5),
+                imageWidthPx = frame.width,
+                imageHeightPx = frame.height,
+            ),
+            trueCameraPoseMeters = tablePose?.cameraPositionMeters ?: autoPose,
             detectedQuadCornersPx = orientedCorners,
+            bedQuadCornersPx = tablePose?.bedQuadCornersPx(tableSpec).orEmpty(),
             rawDetections = summary.detectedCandidates,
             groundTruthBallPositionsMeters = emptyMap(),
             sharpnessScore = summary.sharpnessScore,
@@ -232,6 +262,20 @@ object PhotoCaptureEvaluator {
             summary = summary,
             inferredBallSet = inferredBallSet,
         )
+    }
+
+    /**
+     * [bedCorners] each moved by the difference between the matching corners of [adjustedCorners]
+     * and [detectedCorners] (a dragged corner moves its bed corner by as much); [adjustedCorners]
+     * itself when there are no bed corners.
+     */
+    private fun shiftedBedQuad(
+        bedCorners: List<Vec2>,
+        detectedCorners: List<Vec2>,
+        adjustedCorners: List<Vec2>,
+    ): List<Vec2> {
+        if (bedCorners.size != 4 || detectedCorners.size != 4 || adjustedCorners.size != 4) return adjustedCorners
+        return bedCorners.mapIndexed { i, bed -> bed + (adjustedCorners[i] - detectedCorners[i]) }
     }
 
     /**
@@ -641,10 +685,11 @@ object SampleCapturedPhotos {
     )
 
     /**
-     * Renders [preset]'s ground-truth ball layout onto a synthetic 640x360 ARGB pixel frame using
-     * the standard landscape table quad `[TL, TR, BR, BL]` at the cushion noses, cloth-covered
-     * cushions and pockets around it, and a head-end camera pose so
-     * [PhotoCaptureEvaluator.processRawArgbFrame] can decode it directly without corner overrides.
+     * Renders [preset]'s ground-truth ball layout onto a synthetic 640x360 ARGB pixel frame seen by
+     * one pinhole camera: the camera that sees the playing surface on the bed at the standard
+     * landscape table quad `[TL, TR, BR, BL]`, with raised cloth-covered cushions and pockets around
+     * it, so [PhotoCaptureEvaluator.processRawArgbFrame] can decode it directly without corner
+     * overrides.
      */
     fun renderPresetAsRawArgbFrame(
         preset: CapturedTablePhoto = angledNineFootNineBall(),
@@ -664,16 +709,37 @@ object SampleCapturedPhotos {
             table = preset.tableSpec,
             balls = groundTruthBalls,
         )
-        val cameraPoseMeters = Vec3(-0.55, preset.tableSpec.widthMeters * 0.5, 1.55)
+        // The camera that sees the bed at the standard quad; its own image of the bed keeps the
+        // homography and the camera position of the render consistent.
+        val camera = CameraPoseSolver.solveTableQuad(
+            LANDSCAPE_RAW_QUAD_PX,
+            preset.tableSpec,
+            RAW_FRAME_WIDTH_PX,
+            RAW_FRAME_HEIGHT_PX,
+        )?.camera
+        val bedQuad = camera?.bedQuadCornersPx(preset.tableSpec)
+        if (camera == null || bedQuad == null) {
+            return RawImageTableDetector.renderSyntheticTablePhotoArgb(
+                layout = layout,
+                quadCornersPx = LANDSCAPE_RAW_QUAD_PX,
+                cameraPoseMeters = Vec3(0.5 * preset.tableSpec.lengthMeters, preset.tableSpec.widthMeters + 1.0, 1.55),
+                width = RAW_FRAME_WIDTH_PX,
+                height = RAW_FRAME_HEIGHT_PX,
+                clothCategory = clothCategory,
+                ballSet = ballSet,
+                cushions = RawImageTableDetector.SyntheticCushionStyle.SHADED,
+            )
+        }
         return RawImageTableDetector.renderSyntheticTablePhotoArgb(
             layout = layout,
-            quadCornersPx = LANDSCAPE_RAW_QUAD_PX,
-            cameraPoseMeters = cameraPoseMeters,
+            quadCornersPx = bedQuad,
+            cameraPoseMeters = camera.positionMeters,
             width = RAW_FRAME_WIDTH_PX,
             height = RAW_FRAME_HEIGHT_PX,
             clothCategory = clothCategory,
             ballSet = ballSet,
-            cushions = RawImageTableDetector.SyntheticCushionStyle.SHADED,
+            cushions = RawImageTableDetector.SyntheticCushionStyle.RAISED,
+            cushionWidthMeters = RawImageTableDetector.CUSHION_TOP_WIDTH_METERS,
         )
     }
 

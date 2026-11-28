@@ -229,6 +229,24 @@ object RawImageTableDetector {
     /** Upper bound on how far a ball mask is pushed out beyond a nose side, in metres. */
     private const val MAX_MASK_BAND_METERS = 0.20
 
+    /**
+     * Weight, relative to a measured nose line, of the cloth outline of the same side in the
+     * camera fit of [estimateTablePose]. The outline is taken to run along the back of the cushion
+     * top, whose width and height are nominal (a few millimetres either way) and whose line can be
+     * pulled in by a corner pocket, so it checks the nose line's edge rather than placing it.
+     */
+    const val OUTLINE_CHECK_WEIGHT: Double = 0.25
+
+    /**
+     * Shortest gap in the cushion band taken for a side pocket's mouth, in metres. A side-pocket
+     * mouth is about 140 mm between the jaws on a pool table and wider at the cushion back; a ball
+     * lying on the band covers at most a ball diameter (57 mm).
+     */
+    const val MIN_SIDE_POCKET_GAP_METERS: Double = 0.080
+
+    /** Longest gap in the cushion band taken for a side pocket's mouth, in metres. */
+    const val MAX_SIDE_POCKET_GAP_METERS: Double = 0.300
+
     /** Confidence reported for a side that was placed by the cushion-width fallback. */
     const val FALLBACK_EDGE_CONFIDENCE: Double = 0.25
 
@@ -1434,6 +1452,360 @@ object RawImageTableDetector {
         val br = quadCornersPx[2]
         val bl = quadCornersPx[3]
         return listOf(tl, bl, br, tr) to Vec3(table.lengthMeters + 0.65, table.widthMeters * 0.5, 1.55)
+    }
+
+    /**
+     * [estimateTablePose] for an analysed frame, with the backs of the cushion tops measured on the
+     * frame by [measureCushionBacksPx] rather than taken from the cloth outline, and the side
+     * pockets found by [findSidePocketsPx].
+     */
+    fun estimateTablePose(
+        frame: ArgbImageFrame,
+        summary: RawFrameDetectionSummary,
+        table: TableSpec = TableSpec.nineFootPool(),
+        intrinsics: CameraIntrinsicsSpec? = null,
+    ): RectifiedTablePose {
+        val quads = summary.toQuadDetection()
+        val backs = measureCushionBacksPx(frame, summary.clothSurface, quads, table)
+        return estimateTablePose(
+            quads = quads,
+            imageWidthPx = frame.width,
+            imageHeightPx = frame.height,
+            table = table,
+            intrinsics = intrinsics,
+            cushionBacksPx = backs,
+            sidePocketsPx = findSidePocketsPx(frame, summary.clothSurface, quads, backs, table),
+        )
+    }
+
+    /**
+     * Fits the camera of a photo to its table quads and returns the bed homography and camera
+     * position to compute ball positions with.
+     *
+     * Each side is modelled as the cushion edge it physically is (see [CushionEdge]):
+     * - the back of the cushion top, where the cloth family ends, is [cushionBacksPx] (one segment
+     *   per side of the nose quad, or null where it was not measured; see [measureCushionBacksPx]),
+     *   or else the side of the cloth outline ([TableQuadDetection.outerQuadCornersPx]), which
+     *   runs near it;
+     * - a side placed by the cushion-width fallback contributes only its cushion back: the inset
+     *   line itself has no known height;
+     * - a measured side nearest the camera is the nose tip seen from behind (its face is hidden);
+     * - a measured side facing the camera is either where the bed meets the cushion face or the
+     *   nose tip: the detector takes the first step from the bed that is followed by a plausible
+     *   cushion width, which at low camera angles is the tip and at higher angles the foot of the
+     *   face. Where the cushion back of that side was measured, both are fitted, with the back as
+     *   a check of weight [OUTLINE_CHECK_WEIGHT], and the one that fits better is kept; otherwise
+     *   the foot of the face is assumed;
+     * - the middle of a side pocket's mouth ([sidePocketsPx]: points on the cushion top of a long
+     *   side, or null) lies on the line across that cushion top at `x = length / 2`: it fixes how
+     *   far along the table the camera looks. When both side pockets were found and the far short side was
+     *   placed by the fallback, that side is left out of the fit (it only helps start it): beyond
+     *   the far rail the camera looks across the room at a grazing angle, so where the cloth colour
+     *   ends there is the least trustworthy edge in the photo.
+     *
+     * The camera is fitted by [CameraPoseSolver] with [intrinsics] when the platform reports them,
+     * otherwise with the focal length searched. The bed homography is the camera's image of the
+     * bed rectangle. When no camera fits, the planar homography of the nose quad and the nominal
+     * pose of [orientQuadForHomography] are returned with [CameraPoseSource.DEGENERATE_FALLBACK].
+     *
+     * The result is in the table coordinates of [orientQuadForHomography]. For an end-on view those
+     * put the head-left corner at the top left of the image, which a camera behind the foot rail
+     * sees at the top right: the mirror image across the table's long axis. The camera is fitted
+     * in the real (unmirrored) frame and the homography, camera position and rail names are then
+     * mirrored to match ([RectifiedTablePose.mirrored]).
+     */
+    fun estimateTablePose(
+        quads: TableQuadDetection,
+        imageWidthPx: Int,
+        imageHeightPx: Int,
+        table: TableSpec = TableSpec.nineFootPool(),
+        intrinsics: CameraIntrinsicsSpec? = null,
+        cushionBacksPx: List<List<Vec2>?> = emptyList(),
+        sidePocketsPx: List<List<Vec2>?> = emptyList(),
+    ): RectifiedTablePose {
+        val nose = quads.noseQuadCornersPx
+        val outer = quads.outerQuadCornersPx
+        require(nose.size == 4) { "Exactly four table corners are required." }
+        val frameOnTable = tableFrameFor(quads.endOnView, table)
+        val mirrored = quads.endOnView
+        // Rail names in the coordinates of the result, and in the real frame the camera is fitted in.
+        val rails = frameOnTable.outward.map { railFacing(it) }
+        val physicalRails = rails.map { if (mirrored) mirrorRail(it) else it }
+        val hasOutline = outer.size == 4 && outer != nose
+        val measuredBacks = (0 until 4).map { i -> cushionBacksPx.getOrNull(i)?.takeIf { it.size == 2 } }
+        val backs = (0 until 4).map { i ->
+            measuredBacks[i] ?: if (hasOutline) listOf(outer[i], outer[(i + 1) % 4]) else null
+        }
+        val choices = (0 until 4).map { i ->
+            val fallback = quads.edges.getOrNull(i)?.usedFallback == true
+            when {
+                fallback && backs[i] != null -> listOf(CushionEdge.CUSHION_BACK)
+                fallback -> listOf(CushionEdge.BED_FOOT)
+                i == frameOnTable.nearSide -> listOf(CushionEdge.NOSE_TIP)
+                measuredBacks[i] != null -> listOf(CushionEdge.BED_FOOT, CushionEdge.NOSE_TIP)
+                else -> listOf(CushionEdge.BED_FOOT)
+            }
+        }
+
+        val pockets = (0 until 4).map { i ->
+            sidePocketsPx.getOrNull(i)?.takeIf { it.isNotEmpty() && abs(frameOnTable.outward[i].y) > 0.5 }
+        }
+        val farSide = (frameOnTable.nearSide + 2) % 4
+        val dropFar = pockets.count { it != null } == 2 && quads.edges.getOrNull(farSide)?.usedFallback == true
+
+        // The middle of each side pocket lies on the line across its cushion top at x = L / 2.
+        val noseHeight = CushionEdge.noseHeightMeters(table)
+        val top = CushionEdge.CUSHION_BACK.outwardOffsetMeters
+        val pocketObservations = (0 until 4).mapNotNull { i ->
+            val seen = pockets[i] ?: return@mapNotNull null
+            val left = physicalRails[i] == TableRail.LEFT
+            val yNose = if (left) 0.0 else table.widthMeters
+            val yBack = if (left) -top else table.widthMeters + top
+            TableLinePointsObservation(
+                Vec3(0.5 * table.lengthMeters, yNose, noseHeight),
+                Vec3(0.5 * table.lengthMeters, yBack, noseHeight),
+                seen,
+            )
+        }
+
+        fun observationsFor(edges: List<CushionEdge>): List<TableEdgeObservation> = buildList {
+            for (i in 0 until 4) {
+                val back = backs[i]
+                if (edges[i] == CushionEdge.CUSHION_BACK && back != null) {
+                    val weight = if (dropFar && i == farSide) 0.0 else 1.0
+                    add(TableEdgeObservation(physicalRails[i], CushionEdge.CUSHION_BACK, back[0], back[1], weight))
+                    continue
+                }
+                if (dropFar && i == farSide) {
+                    add(TableEdgeObservation(physicalRails[i], edges[i], nose[i], nose[(i + 1) % 4], 0.0))
+                    continue
+                }
+                add(TableEdgeObservation(physicalRails[i], edges[i], nose[i], nose[(i + 1) % 4]))
+                val check = measuredBacks[i]
+                if (check != null) {
+                    add(TableEdgeObservation(physicalRails[i], CushionEdge.CUSHION_BACK, check[0], check[1], OUTLINE_CHECK_WEIGHT))
+                }
+            }
+        }
+
+        var combos = listOf(emptyList<CushionEdge>())
+        for (options in choices) combos = combos.flatMap { prefix -> options.map { prefix + it } }
+        var best: Pair<CameraPoseEstimate, List<CushionEdge>>? = null
+        for (combo in combos) {
+            val estimate = CameraPoseSolver.solve(
+                observationsFor(combo), table, imageWidthPx, imageHeightPx, intrinsics, pocketObservations,
+            ) ?: continue
+            val current = best
+            if (current == null || estimate.reprojectionRmsPx < current.first.reprojectionRmsPx) best = estimate to combo
+        }
+
+        val chosen = best
+        val physicalBed = chosen?.first?.camera?.bedQuadCornersPx(table)
+        val bedQuad = if (physicalBed != null && mirrored) physicalBed.reversed() else physicalBed
+        val bedHomography = bedQuad?.let {
+            try {
+                PerspectiveHomography.fromTableQuad(it, table)
+            } catch (e: IllegalArgumentException) {
+                null
+            }
+        }
+        if (chosen == null || bedHomography == null) {
+            val (oriented, nominalPose) = orientQuadForHomography(nose, table, quads.endOnView)
+            val fallbackIntrinsics = intrinsics ?: CameraIntrinsicsSpec(
+                focalLengthPx = imageWidthPx.toDouble(),
+                principalPointPx = Vec2(0.5 * imageWidthPx, 0.5 * imageHeightPx),
+                imageWidthPx = imageWidthPx,
+                imageHeightPx = imageHeightPx,
+            )
+            return RectifiedTablePose(
+                bedHomography = PerspectiveHomography.fromTableQuad(oriented, table),
+                cameraPositionMeters = nominalPose,
+                pose = CameraPoseEstimate(
+                    camera = null,
+                    cameraPositionMeters = nominalPose,
+                    intrinsics = fallbackIntrinsics,
+                    horizontalFovDegrees = 2.0 * atan2(0.5 * imageWidthPx, fallbackIntrinsics.focalLengthPx) * 180.0 / PI,
+                    reprojectionRmsPx = Double.NaN,
+                    focalLengthRangePx = fallbackIntrinsics.focalLengthPx..fallbackIntrinsics.focalLengthPx,
+                    source = CameraPoseSource.DEGENERATE_FALLBACK,
+                ),
+                edges = TableEdgeAssignment.ALL_BED_FOOT,
+            )
+        }
+        var assignment = TableEdgeAssignment.ALL_BED_FOOT
+        for (i in 0 until 4) assignment = assignment.with(rails[i], chosen.second[i])
+        val real = chosen.first.cameraPositionMeters
+        val position = if (mirrored) Vec3(real.x, table.widthMeters - real.y, real.z) else real
+        val placedByFallback = (0 until 4).any { i ->
+            quads.edges.getOrNull(i)?.usedFallback == true && !(dropFar && i == farSide)
+        }
+        val trusted = !placedByFallback && chosen.first.reprojectionRmsPx <= RectifiedTablePose.MAX_TRUSTED_RMS_PX
+        return RectifiedTablePose(bedHomography, position, chosen.first, assignment, mirrored, trusted)
+    }
+
+    /** The rail on the other long side, for the mirror image across the table's long axis. */
+    private fun mirrorRail(rail: TableRail): TableRail = when (rail) {
+        TableRail.LEFT -> TableRail.RIGHT
+        TableRail.RIGHT -> TableRail.LEFT
+        else -> rail
+    }
+
+    /**
+     * The back of each cushion top in the image: for each side of the nose quad of [quads], a
+     * segment along the line where the cloth family ([isClothFamilyPixel]) ends when walking out
+     * from the nose line, or null when fewer than half of the sections agree on a line.
+     *
+     * Sixty sections are walked from just outside the nose line outwards, up to
+     * [NOSE_BAND_FRACTION] of the way across the table, and the first place where two samples in a
+     * row are not cloth-coloured is the cushion back. The ends of each side (corner pockets) and,
+     * on the long rails, its middle (side pocket) are skipped, and a straight line is fitted with
+     * RANSAC, so balls, hands or a cue lying on the cushion do not move it.
+     */
+    fun measureCushionBacksPx(
+        frame: ArgbImageFrame,
+        cloth: DetectedClothSurface,
+        quads: TableQuadDetection,
+        table: TableSpec = TableSpec.nineFootPool(),
+    ): List<List<Vec2>?> {
+        val nose = quads.noseQuadCornersPx
+        if (nose.size != 4) return listOf(null, null, null, null)
+        val scale = max(1.0, min(frame.width, frame.height) / 1000.0)
+        val centroid = Vec2(nose.sumOf { it.x } / 4.0, nose.sumOf { it.y } / 4.0)
+        val frameOnTable = tableFrameFor(quads.endOnView, table)
+        val hsv = DoubleArray(3)
+        return (0 until 4).map { i ->
+            val side = OuterSide(nose, i, centroid)
+            val longRail = abs(frameOnTable.outward[i].y) > 0.5
+            val step = 0.5 * scale
+            val points = ArrayList<Vec2>(NOSE_PROFILE_SAMPLES)
+            var sampled = 0
+            for (k in 0 until NOSE_PROFILE_SAMPLES) {
+                val t = 0.10 + 0.80 * k / (NOSE_PROFILE_SAMPLES - 1)
+                if (longRail && t in 0.40..0.60) continue
+                val p = side.pointAt(t)
+                val across = side.acrossFrom(p) ?: continue
+                val limit = max(10.0 * scale, NOSE_BAND_FRACTION * across)
+                sampled++
+                var previousOff = false
+                var d = step
+                while (d <= limit) {
+                    val x = (p.x - side.inward.x * d).roundToInt()
+                    val y = (p.y - side.inward.y * d).roundToInt()
+                    if (x !in 0 until frame.width || y !in 0 until frame.height) break
+                    val off = !isClothFamilyPixel(frame.argbPixels[y * frame.width + x], cloth, hsv)
+                    if (off && previousOff) {
+                        val e = d - 1.5 * step
+                        points.add(Vec2(p.x - side.inward.x * e, p.y - side.inward.y * e))
+                        break
+                    }
+                    previousOff = off
+                    d += step
+                }
+            }
+            val scan = fitLineRansac(points, side.length, 1.6 * scale)
+            val line = scan.line
+            val agreeing = scan.confidence * NOSE_PROFILE_SAMPLES
+            if (line == null || sampled == 0 || agreeing < 0.5 * sampled) {
+                null
+            } else {
+                // The segment of the fitted line beside this side of the nose quad.
+                listOf(side.a, side.b).map { c ->
+                    lineIntersection(c, c + side.inward, line.point, line.second) ?: c
+                }
+            }
+        }
+    }
+
+    /**
+     * The middle of each side pocket's mouth: for each long side of the nose quad of [quads], points
+     * on the cushion top at the centre of the gap the pocket cuts in it, or null (always null on the
+     * short sides).
+     *
+     * The cushion top is walked along the middle 40 % of the side on two lines parallel to the
+     * cushion back ([backs], or the cloth outline), a fifth and two fifths of the band in from it,
+     * where the top is seen whatever the camera. On each, the longest run of pixels that are not
+     * cloth-coloured is the mouth if it is between [MIN_SIDE_POCKET_GAP_METERS] and
+     * [MAX_SIDE_POCKET_GAP_METERS] long through the nose quad's own homography (a ball on the band
+     * is shorter, a cue or arm lying across it longer). The pocket is symmetric about the middle of
+     * its rail, so each run's middle lies on the line across the cushion top at the middle of the
+     * rail, whatever the camera.
+     */
+    fun findSidePocketsPx(
+        frame: ArgbImageFrame,
+        cloth: DetectedClothSurface,
+        quads: TableQuadDetection,
+        backs: List<List<Vec2>?> = emptyList(),
+        table: TableSpec = TableSpec.nineFootPool(),
+    ): List<List<Vec2>?> {
+        val nose = quads.noseQuadCornersPx
+        val outer = quads.outerQuadCornersPx
+        if (nose.size != 4) return listOf(null, null, null, null)
+        val frameOnTable = tableFrameFor(quads.endOnView, table)
+        val plane = try {
+            PerspectiveHomography.fromPointCorrespondences(nose, frameOnTable.rect)
+        } catch (e: IllegalArgumentException) {
+            return listOf(null, null, null, null)
+        }
+        val scale = max(1.0, min(frame.width, frame.height) / 1000.0)
+        val centroid = Vec2(nose.sumOf { it.x } / 4.0, nose.sumOf { it.y } / 4.0)
+        val hsv = DoubleArray(3)
+        return (0 until 4).map { i ->
+            if (abs(frameOnTable.outward[i].y) <= 0.5) return@map null
+            val side = OuterSide(nose, i, centroid)
+            val mid = side.pointAt(0.5)
+            val backLine = backs.getOrNull(i)?.takeIf { it.size == 2 }?.let { ImageLine.through(it[0], it[1]) }
+                ?: (if (outer.size == 4) ImageLine.through(outer[i], outer[(i + 1) % 4]) else null)
+                ?: return@map null
+            val bandPx = lineIntersection(mid, mid + side.inward, backLine.point, backLine.second)?.distanceTo(mid)
+                ?: return@map null
+            if (bandPx < 3.0 * scale) return@map null
+            val stepT = 0.5 * scale / max(side.length, 1.0)
+            val found = listOf(0.2, 0.4).mapNotNull { fraction ->
+                // A line parallel to the cushion back, this share of the band in from it.
+                val inset = max(1.0 * scale, fraction * bandPx)
+                fun at(t: Double): Vec2? {
+                    val onNose = side.pointAt(t)
+                    val onBack = lineIntersection(onNose, onNose + side.inward, backLine.point, backLine.second)
+                        ?: return null
+                    val toNose = (onNose - onBack).normalized()
+                    return onBack + toNose * inset
+                }
+                var t = 0.30
+                var runStart = -1.0
+                var best: Pair<Double, Double>? = null
+                fun close(end: Double) {
+                    if (runStart < 0.0) return
+                    val length = plane.imageToTableCloth(side.pointAt(runStart))
+                        .distanceTo(plane.imageToTableCloth(side.pointAt(end)))
+                    val current = best
+                    if (length in MIN_SIDE_POCKET_GAP_METERS..MAX_SIDE_POCKET_GAP_METERS &&
+                        (current == null || end - runStart > current.second - current.first)
+                    ) {
+                        best = runStart to end
+                    }
+                    runStart = -1.0
+                }
+                while (t <= 0.70) {
+                    val p = at(t)
+                    val off = p == null || p.x.roundToInt() !in 0 until frame.width || p.y.roundToInt() !in 0 until frame.height ||
+                        !isClothFamilyPixel(frame.argbPixels[p.y.roundToInt() * frame.width + p.x.roundToInt()], cloth, hsv)
+                    if (off && runStart < 0.0) runStart = t
+                    if (!off) close(t)
+                    t += stepT
+                }
+                close(t)
+                best?.let { run -> at(0.5 * (run.first + run.second)) }
+            }
+            found.ifEmpty { null }
+        }
+    }
+
+    /** The rail whose outward normal in table coordinates is [outward]. */
+    private fun railFacing(outward: Vec2): TableRail = when {
+        outward.x < -0.5 -> TableRail.HEAD
+        outward.x > 0.5 -> TableRail.FOOT
+        outward.y < -0.5 -> TableRail.LEFT
+        else -> TableRail.RIGHT
     }
 
     /**
@@ -2660,6 +3032,17 @@ object RawImageTableDetector {
 
         /** Cloth-covered cushions indistinguishable from the bed. */
         CLOTH_MATCHED,
+
+        /**
+         * Cushions with height, for renders whose quad and camera pose come from one real camera:
+         * the nose tip [CushionEdge.noseHeightMeters] above the bed on the nose line, a vertical
+         * face below it down to the bed (darker), a level top `cushionWidthMeters` wide (lighter)
+         * and the rail behind it at the same height. Each pixel's viewing ray is followed from the
+         * camera, so a cushion facing the camera shows its face, the cushion the camera stands
+         * behind hides it, and the outline of the cloth runs along the cushion backs at nose
+         * height, as in a photo.
+         */
+        RAISED,
     }
 
     /**
@@ -2675,6 +3058,11 @@ object RawImageTableDetector {
      * around it on the table plane and six pocket holes cut them, so the cloth region reaches the
      * cushion backs as it does in photos. [cushionContrast] scales how far the cushion top and face
      * differ from the bed (`1` is the default look, smaller is flatter).
+     *
+     * With [SyntheticCushionStyle.RAISED], [quadCornersPx] and [cameraPoseMeters] must come from
+     * one pinhole camera (for example [PinholeCamera.bedQuadCornersPx] and its position), and
+     * [cushionWidthMeters] is the width of the cushion top ([CUSHION_TOP_WIDTH_METERS] for a
+     * regulation cushion).
      */
     fun renderSyntheticTablePhotoArgb(
         layout: TableLayout,
@@ -2713,6 +3101,11 @@ object RawImageTableDetector {
                     }
                 }
             }
+        } else if (cushions == SyntheticCushionStyle.RAISED) {
+            drawRaisedCushionTable(
+                pixels, width, height, layout.table, homography, cameraPoseMeters, clothBase, railBase,
+                cushionWidthMeters, cushionContrast,
+            )
         } else {
             drawCushionedTable(
                 pixels, width, height, layout.table, homography, cameraPoseMeters, clothBase, railBase,
@@ -2803,6 +3196,78 @@ object RawImageTableDetector {
                     style == SyntheticCushionStyle.CLOTH_MATCHED -> shade(clothBase, textureNoise(x, y, 4) + gradient)
                     inFace -> shade(clothBase, textureNoise(x, y, 3) + gradient + faceShade)
                     else -> shade(clothBase, textureNoise(x, y, 3) + gradient + topShade)
+                }
+            }
+        }
+    }
+
+    /**
+     * Draws the bed, raised cushions, rail and pocket holes of [SyntheticCushionStyle.RAISED].
+     * [bedHomography] and [cameraPoseMeters] must describe one camera: each pixel's ray runs from the
+     * camera through the pixel's bed point, so its point at the nose height is found on the way.
+     */
+    private fun drawRaisedCushionTable(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        table: TableSpec,
+        bedHomography: PerspectiveHomography,
+        cameraPoseMeters: Vec3,
+        clothBase: Int,
+        railBase: Int,
+        cushionWidthMeters: Double,
+        contrast: Double,
+    ) {
+        val l = table.lengthMeters
+        val w = table.widthMeters
+        val noseHeight = CushionEdge.noseHeightMeters(table)
+        require(cameraPoseMeters.z > noseHeight) { "The camera must be above the cushions." }
+        val topShade = (24.0 * contrast).roundToInt()
+        val faceShade = (-18.0 * contrast).roundToInt()
+        val m = bedHomography.matrix
+        val centre = bedHomography.tableClothToImage(Vec2(0.5 * l, 0.5 * w))
+        val frontSign = sign(m[6] * centre.x + m[7] * centre.y + m[8])
+        val camera = Vec2(cameraPoseMeters.x, cameraPoseMeters.y)
+        val toNoseHeight = noseHeight / cameraPoseMeters.z
+        val corner = 0.45 * cushionWidthMeters
+        val pockets = listOf(
+            Vec2(-corner, -corner) to 0.062,
+            Vec2(l + corner, -corner) to 0.062,
+            Vec2(l + corner, w + corner) to 0.062,
+            Vec2(-corner, w + corner) to 0.062,
+            Vec2(0.5 * l, -0.6 * cushionWidthMeters) to 0.056,
+            Vec2(0.5 * l, w + 0.6 * cushionWidthMeters) to 0.056,
+        )
+        fun beyond(p: Vec2) = max(max(-p.x, p.x - l), max(-p.y, p.y - w))
+        fun inPocket(p: Vec2) = pockets.any { (c, r) -> p.distanceTo(c) <= r }
+        val pocketArgb = POCKET_ARGB.toInt()
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val i = y * width + x
+                val gradient = (x * 6) / width - 3
+                if (sign(m[6] * x + m[7] * y + m[8]) != frontSign) {
+                    pixels[i] = shade(railBase, textureNoise(x, y, 2))
+                    continue
+                }
+                val bed = bedHomography.imageToTableCloth(Vec2(x.toDouble(), y.toDouble()))
+                if (!bed.x.isFinite() || !bed.y.isFinite()) {
+                    pixels[i] = shade(railBase, textureNoise(x, y, 2))
+                    continue
+                }
+                val atNose = bed + (camera - bed) * toNoseHeight
+                val reachAtNose = beyond(atNose)
+                pixels[i] = when {
+                    // The ray meets the level cushion top or rail before it gets below the nose.
+                    reachAtNose >= 0.0 -> when {
+                        inPocket(atNose) -> shade(pocketArgb, textureNoise(x, y, 2))
+                        reachAtNose <= cushionWidthMeters ->
+                            shade(clothBase, textureNoise(x, y, 3) + gradient + topShade)
+                        else -> shade(railBase, textureNoise(x, y, 2))
+                    }
+                    // Below the nose height inside the nose line: it reaches the bed or the face.
+                    beyond(bed) < 0.0 -> shade(clothBase, textureNoise(x, y, 4) + gradient)
+                    inPocket(bed) -> shade(pocketArgb, textureNoise(x, y, 2))
+                    else -> shade(clothBase, textureNoise(x, y, 3) + gradient + faceShade)
                 }
             }
         }
