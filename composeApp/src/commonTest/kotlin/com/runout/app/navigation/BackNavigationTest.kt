@@ -19,6 +19,7 @@ class BackNavigationTest {
         ActiveRoute.ScorekeeperAndClock,
         ActiveRoute.PlayerProfileAndBallSet,
         ActiveRoute.AboutLegal,
+        ActiveRoute.Defaults,
         ActiveRoute.WhatsNew(fromAbout = false),
         ActiveRoute.DrillGuide(DrillGuideSource.CurrentPlan),
     )
@@ -103,6 +104,19 @@ class BackNavigationTest {
             BackAction.Navigate(ActiveRoute.MainTab(PrimaryTab.LEARN)),
             back(ActiveRoute.AboutLegal, from = PrimaryTab.LEARN),
         )
+    }
+
+    @Test
+    fun backFromDefaultsReturnsToTheTabItWasOpenedFromAndASheetOrDrawerClosesFirst() {
+        for (opener in PrimaryTab.entries) {
+            assertEquals(
+                BackAction.Navigate(ActiveRoute.MainTab(opener)),
+                back(ActiveRoute.Defaults, from = opener),
+                "Back from Defaults opened from $opener",
+            )
+        }
+        assertEquals(BackAction.CloseDrawer, back(ActiveRoute.Defaults, from = PrimaryTab.PLAN, drawer = true))
+        assertEquals(BackAction.CloseSheet, back(ActiveRoute.Defaults, from = PrimaryTab.PLAN, sheet = true))
     }
 
     @Test

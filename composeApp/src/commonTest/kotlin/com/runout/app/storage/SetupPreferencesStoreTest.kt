@@ -65,6 +65,148 @@ class SetupPreferencesStoreTest {
     }
 
     @Test
+    fun theDefaultsViewKeysRoundTripAndDefaultToTheDocumentedValues() {
+        val fresh = SavedSetupPreferences(hasCompletedSetup = true)
+        assertNull(fresh.defaultPlanLength)
+        assertEquals(NextButtonMode.PREVIEW, fresh.nextButtonMode)
+        assertTrue(fresh.showRunoutChance)
+        assertTrue(fresh.showSafetyChance)
+        assertFalse(fresh.useMyStats)
+        assertTrue(fresh.speedAdvice)
+
+        for (length in DefaultPlanLength.entries) {
+            val changed = SavedSetupPreferences(
+                hasCompletedSetup = true,
+                defaultPlanLength = length,
+                nextButtonMode = NextButtonMode.RECORD,
+                showRunoutChance = false,
+                showSafetyChance = false,
+                useMyStats = true,
+                speedAdvice = false,
+            )
+            val encoded = changed.toKeyValueMap()
+            assertEquals(length.storageKey, encoded[SavedSetupPreferences.KEY_DEFAULT_PLAN_LENGTH])
+            assertEquals(changed, SavedSetupPreferences.fromKeyValueMap(encoded), length.name)
+        }
+    }
+
+    @Test
+    fun theDefaultsKeysAreTheDocumentedStringsAndAreAllStored() {
+        assertEquals(
+            listOf("1", "2", "3", "5", "FULL"),
+            DefaultPlanLength.entries.map { it.storageKey },
+        )
+        val keys = listOf(
+            SavedSetupPreferences.KEY_DEFAULT_PLAN_LENGTH,
+            SavedSetupPreferences.KEY_NEXT_BUTTON_MODE,
+            SavedSetupPreferences.KEY_SHOW_RUNOUT_CHANCE,
+            SavedSetupPreferences.KEY_SHOW_SAFETY_CHANCE,
+            SavedSetupPreferences.KEY_USE_MY_STATS,
+            SavedSetupPreferences.KEY_SPEED_ADVICE,
+        )
+        assertEquals(
+            listOf(
+                "default_plan_length", "next_button_mode", "show_runout_chance",
+                "show_safety_chance", "use_my_stats", "speed_advice",
+            ),
+            keys,
+        )
+        // The platform stores read and clear exactly ALL_KEYS, so every key a save writes must be listed.
+        assertTrue(SavedSetupPreferences.ALL_KEYS.containsAll(keys))
+        val everything = SavedSetupPreferences(defaultPlanLength = DefaultPlanLength.FIVE, preferredSpeedUnits = 5.0)
+        assertTrue(SavedSetupPreferences.ALL_KEYS.containsAll(everything.toKeyValueMap().keys))
+    }
+
+    @Test
+    fun storedDataWithoutTheDefaultsKeysLoadsWithTheirDefaultsAndKeepsTheOtherValues() {
+        val old = mapOf(
+            SavedSetupPreferences.KEY_SETUP_COMPLETED to "true",
+            SavedSetupPreferences.KEY_EXPERIENCE_LEVEL to ExperienceLevel.ADVANCED.name,
+            SavedSetupPreferences.KEY_GAME_TYPE to GameType.NINE_BALL.name,
+            SavedSetupPreferences.KEY_SPEED_SCALE_VERSION to SavedSetupPreferences.SPEED_SCALE_VERSION_GEOMETRIC.toString(),
+            SavedSetupPreferences.KEY_PREFERRED_SPEED_UNITS to "6.5",
+        )
+        val (loaded, didMigrate) = assertNotNull(SavedSetupPreferences.migrateIfNeeded(old))
+        assertFalse(didMigrate, "missing optional keys need no rewrite")
+        assertEquals(ExperienceLevel.ADVANCED, loaded.experienceLevel)
+        assertEquals(GameType.NINE_BALL, loaded.gameType)
+        assertEquals(6.5, loaded.preferredSpeedUnits)
+        assertNull(loaded.defaultPlanLength)
+        assertEquals(NextButtonMode.PREVIEW, loaded.nextButtonMode)
+        assertTrue(loaded.showRunoutChance)
+        assertTrue(loaded.showSafetyChance)
+        assertFalse(loaded.useMyStats)
+        assertTrue(loaded.speedAdvice)
+    }
+
+    @Test
+    fun unreadableDefaultsValuesFallBackToTheirDefaults() {
+        val map = mapOf(
+            SavedSetupPreferences.KEY_SETUP_COMPLETED to "true",
+            SavedSetupPreferences.KEY_SPEED_SCALE_VERSION to SavedSetupPreferences.SPEED_SCALE_VERSION_GEOMETRIC.toString(),
+            SavedSetupPreferences.KEY_DEFAULT_PLAN_LENGTH to "4",
+            SavedSetupPreferences.KEY_NEXT_BUTTON_MODE to "SOMETIMES",
+            SavedSetupPreferences.KEY_SHOW_RUNOUT_CHANCE to "maybe",
+            SavedSetupPreferences.KEY_SHOW_SAFETY_CHANCE to "",
+            SavedSetupPreferences.KEY_USE_MY_STATS to "yes",
+            SavedSetupPreferences.KEY_SPEED_ADVICE to "1",
+        )
+        val loaded = assertNotNull(SavedSetupPreferences.fromKeyValueMap(map))
+        assertEquals(SavedSetupPreferences(hasCompletedSetup = true), loaded)
+    }
+
+    @Test
+    fun migrationOfTheLegacySpeedScaleKeepsTheDefaultsKeys() {
+        val map = legacyMap(ExperienceLevel.INTERMEDIATE, speedUnits = "5") + mapOf(
+            SavedSetupPreferences.KEY_DEFAULT_PLAN_LENGTH to "FULL",
+            SavedSetupPreferences.KEY_USE_MY_STATS to "true",
+        )
+        val (prefs, didMigrate) = assertNotNull(SavedSetupPreferences.migrateIfNeeded(map))
+        assertTrue(didMigrate)
+        assertEquals(DefaultPlanLength.FULL, prefs.defaultPlanLength)
+        assertTrue(prefs.useMyStats)
+        assertEquals(SavedSetupPreferences.SPEED_SCALE_VERSION_GEOMETRIC, prefs.speedScaleVersion)
+    }
+
+    @Test
+    fun theStartingPlanLengthIsTheStoredDefaultOrElseChosenBySkill() {
+        val beginner = SavedSetupPreferences(experienceLevel = ExperienceLevel.BEGINNER)
+        val advanced = SavedSetupPreferences(experienceLevel = ExperienceLevel.ADVANCED)
+        assertEquals(PlanningHorizonOption.TWO_BALL, beginner.toPlanningHorizon())
+        assertEquals(PlanningHorizonOption.THREE_BALL, advanced.toPlanningHorizon())
+        assertEquals(
+            PlanningHorizonOption.FULL_RACK,
+            beginner.copy(defaultPlanLength = DefaultPlanLength.FULL).toPlanningHorizon(),
+        )
+        assertEquals(
+            PlanningHorizonOption.ONE_SHOT,
+            advanced.copy(defaultPlanLength = DefaultPlanLength.ONE).toPlanningHorizon(),
+        )
+        // Full rack is never the starting value unless the person chose it.
+        for (level in ExperienceLevel.entries) {
+            assertFalse(SavedSetupPreferences(experienceLevel = level).toPlanningHorizon().fullRack, level.name)
+        }
+    }
+
+    @Test
+    fun defaultPlanLengthMapsToAndFromTheHorizonOptions() {
+        for (length in DefaultPlanLength.entries) {
+            assertEquals(length, DefaultPlanLength.fromOption(length.option))
+        }
+        assertNull(DefaultPlanLength.fromOption(PlanningHorizonOption.FOUR_BALL))
+        assertNull(DefaultPlanLength.fromOption(PlanningHorizonOption.DEEP_RUNOUT))
+        assertNull(DefaultPlanLength.fromStorageKey("4"))
+        assertNull(DefaultPlanLength.fromStorageKey(null))
+        assertTrue(PlanningHorizonOption.FULL_RACK.fullRack)
+        assertEquals(5, PlanningHorizonOption.FULL_RACK.horizonShots)
+        assertEquals(
+            PlanningHorizonOption.FIVE_BALL.ordinal + 1,
+            PlanningHorizonOption.FULL_RACK.ordinal,
+            "Full rack is listed straight after 5-Ball",
+        )
+    }
+
+    @Test
     fun missingCompletedFlagReturnsNull() {
         assertNull(SavedSetupPreferences.fromKeyValueMap(emptyMap()))
         assertNull(

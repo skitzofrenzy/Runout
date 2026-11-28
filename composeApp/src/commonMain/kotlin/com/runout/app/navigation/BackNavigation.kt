@@ -88,6 +88,7 @@ internal fun backActionFor(context: BackContext): BackAction {
         ActiveRoute.ScorekeeperAndClock,
         ActiveRoute.PlayerProfileAndBallSet,
         ActiveRoute.AboutLegal,
+        ActiveRoute.Defaults,
         -> BackAction.Navigate(ActiveRoute.MainTab(context.lastPrimaryTab))
     }
 }

@@ -27,6 +27,7 @@ internal sealed interface ActiveRoute {
     data object ScorekeeperAndClock : ActiveRoute
     data object PlayerProfileAndBallSet : ActiveRoute
     data object AboutLegal : ActiveRoute
+    data object Defaults : ActiveRoute
     data class LegalDocumentView(val document: LegalDocument) : ActiveRoute
     data class WhatsNew(val fromAbout: Boolean = false) : ActiveRoute
     data class DrillGuide(val source: DrillGuideSource) : ActiveRoute

@@ -97,6 +97,7 @@ import com.runout.app.planning.RollingPlanSession
 import com.runout.app.planning.TableSession
 import com.runout.app.planning.showsFocusEdit
 import com.runout.app.storage.LocalRunoutStorage
+import com.runout.app.storage.DefaultPlanLength
 import com.runout.app.storage.SavedSetupPreferences
 import com.runout.app.storage.TableSizePreset
 import com.runout.app.storage.isTermsAcceptanceCurrent
@@ -113,6 +114,7 @@ import com.runout.app.ui.CollapsibleSectionCard
 import com.runout.app.ui.CueBallHitGuide
 import com.runout.app.ui.CueBallSandboxPanel
 import com.runout.app.ui.CueTipSelectorCanvas
+import com.runout.app.ui.DefaultsScreen
 import com.runout.app.ui.DrillGuidePickerDialog
 import com.runout.app.ui.DrillGuideScreen
 import com.runout.app.ui.DrillGuideState
@@ -244,6 +246,8 @@ fun App() {
     val setupStore = rememberSetupPreferencesStore()
     val runoutStorage = rememberRunoutStorage()
     val initialSavedSetup = remember(setupStore) { setupStore.load() }
+    // The stored preferences as last saved; each save changes the fields it owns and keeps the rest.
+    var storedPrefs by remember { mutableStateOf(initialSavedSetup ?: SavedSetupPreferences()) }
     val initialRulesState = initialSavedSetup?.toRulesState() ?: scenarios[0].rulesState
     val initialPresetIdx = initialSavedSetup?.let { saved ->
         scenarios.indexOfFirst { it.rulesState.gameType == saved.gameType }.takeIf { it >= 0 }
@@ -368,12 +372,13 @@ fun App() {
                 profile = playerProfile,
                 horizon = selectedHorizon.horizonShots,
                 deepAnalysis = selectedHorizon.deepAnalysis,
+                fullRack = selectedHorizon.fullRack,
             ),
         )
     }
 
     LaunchedEffect(selectedHorizon) {
-        planSession.setHorizon(selectedHorizon.horizonShots, selectedHorizon.deepAnalysis)
+        planSession.setHorizon(selectedHorizon.horizonShots, selectedHorizon.deepAnalysis, selectedHorizon.fullRack)
     }
 
     // The plan on screen. After the table or the rules change it is hidden until the planner has caught up, so
@@ -544,18 +549,20 @@ fun App() {
         rules: GameRulesState = rulesState,
         tableSpec: TableSpec = currentLayout.table,
         mode: AppDisplayMode = displayMode,
+        planLength: DefaultPlanLength? = storedPrefs.defaultPlanLength,
     ) {
-        setupStore.save(
-            SavedSetupPreferences(
-                hasCompletedSetup = hasCompletedSetup,
-                experienceLevel = profile.experienceLevel,
-                shaftType = profile.shaftType,
-                gameType = rules.gameType,
-                useUkBlackball = ballSet.isUkBlackball,
-                tableSizePreset = TableSizePreset.fromTableSpec(tableSpec),
-                displayMode = mode,
-            ),
+        val next = storedPrefs.copy(
+            hasCompletedSetup = hasCompletedSetup,
+            experienceLevel = profile.experienceLevel,
+            shaftType = profile.shaftType,
+            gameType = rules.gameType,
+            useUkBlackball = ballSet.isUkBlackball,
+            tableSizePreset = TableSizePreset.fromTableSpec(tableSpec),
+            displayMode = mode,
+            defaultPlanLength = planLength,
         )
+        storedPrefs = next
+        setupStore.save(next)
     }
 
     CompositionLocalProvider(LocalRunoutStorage provides runoutStorage) {
@@ -598,11 +605,7 @@ fun App() {
                     playerProfile = nextProfile
                     ballSetProfile = nextBallSet
                     displayMode = preferredMode
-                    selectedHorizon = if (level == ExperienceLevel.BEGINNER) {
-                        PlanningHorizonOption.TWO_BALL
-                    } else {
-                        PlanningHorizonOption.THREE_BALL
-                    }
+                    selectedHorizon = storedPrefs.copy(experienceLevel = level).toPlanningHorizon()
                     tableSession = tableSession.startSetup(
                         index = matchingPresetIdx,
                         scenario = scenarios[matchingPresetIdx],
@@ -878,6 +881,15 @@ fun App() {
                             },
                         )
                         DrawerNavItem(
+                            label = "Defaults",
+                            icon = RunoutIcon.TUNE,
+                            selected = activeRoute == ActiveRoute.Defaults,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                navigateToSubRoute(ActiveRoute.Defaults)
+                            },
+                        )
+                        DrawerNavItem(
                             label = "Replay Welcome Tour",
                             icon = RunoutIcon.RESET,
                             selected = false,
@@ -961,6 +973,7 @@ fun App() {
                         ActiveRoute.ScorekeeperAndClock -> "Scorekeeper & Clock"
                         ActiveRoute.PlayerProfileAndBallSet -> "Profile & Ball Set"
                         ActiveRoute.AboutLegal -> "About & Legal"
+                        ActiveRoute.Defaults -> "Defaults"
                         is ActiveRoute.LegalDocumentView -> r.document.title
                         is ActiveRoute.WhatsNew -> "What's New"
                         is ActiveRoute.DrillGuide -> "Drill Guide"
@@ -1418,6 +1431,17 @@ fun App() {
                             playerProfile = playerProfile,
                             focusedDestination = ToolFocusDestination.SCOREKEEPER_AND_CLOCK,
                             onLoadLayoutIntoPlanner = { _, _ -> navigateToTab(PrimaryTab.PLAN) },
+                        )
+
+                        ActiveRoute.Defaults -> DefaultsScreen(
+                            planLength = storedPrefs.defaultPlanLength
+                                ?: DefaultPlanLength.fromOption(storedPrefs.toPlanningHorizon())
+                                ?: DefaultPlanLength.THREE,
+                            onPlanLengthChange = { choice ->
+                                // The new value starts the current plan too; Shot Options can still change it per session.
+                                selectedHorizon = choice.option
+                                persistSetupPreferences(planLength = choice)
+                            },
                         )
 
                         ActiveRoute.AboutLegal -> AboutLegalScreen(

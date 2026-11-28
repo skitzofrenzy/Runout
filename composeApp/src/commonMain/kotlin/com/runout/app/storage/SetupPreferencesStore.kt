@@ -46,6 +46,35 @@ enum class TableSizePreset(val storageKey: String) {
 }
 
 /**
+ * The plan length a person can make their starting value in Defaults. `null` in [SavedSetupPreferences] means
+ * "by skill level".
+ */
+enum class DefaultPlanLength(val storageKey: String, val option: PlanningHorizonOption) {
+    ONE("1", PlanningHorizonOption.ONE_SHOT),
+    TWO("2", PlanningHorizonOption.TWO_BALL),
+    THREE("3", PlanningHorizonOption.THREE_BALL),
+    FIVE("5", PlanningHorizonOption.FIVE_BALL),
+    FULL("FULL", PlanningHorizonOption.FULL_RACK),
+    ;
+
+    companion object {
+        fun fromStorageKey(key: String?): DefaultPlanLength? = entries.firstOrNull { it.storageKey == key }
+
+        /** The default that starts a plan at [option], or `null` for an option Defaults does not offer. */
+        fun fromOption(option: PlanningHorizonOption): DefaultPlanLength? = entries.firstOrNull { it.option == option }
+    }
+}
+
+/** What the Plan screen's Next button does. */
+enum class NextButtonMode {
+    /** Accept the planned outcome and move on. */
+    PREVIEW,
+
+    /** Record what really happened. */
+    RECORD,
+}
+
+/**
  * User selections collected across the 3-step onboarding setup and subsequent setting updates.
  */
 data class SavedSetupPreferences(
@@ -58,6 +87,13 @@ data class SavedSetupPreferences(
     val displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     val preferredSpeedUnits: Double? = null,
     val speedScaleVersion: Int = SPEED_SCALE_VERSION_GEOMETRIC,
+    /** The plan length a new plan starts with; `null` picks one by skill level. */
+    val defaultPlanLength: DefaultPlanLength? = null,
+    val nextButtonMode: NextButtonMode = NextButtonMode.PREVIEW,
+    val showRunoutChance: Boolean = true,
+    val showSafetyChance: Boolean = true,
+    val useMyStats: Boolean = false,
+    val speedAdvice: Boolean = true,
 ) {
     fun toKeyValueMap(): Map<String, String> = buildMap {
         put(KEY_SETUP_COMPLETED, hasCompletedSetup.toString())
@@ -71,6 +107,12 @@ data class SavedSetupPreferences(
         preferredSpeedUnits?.let { units ->
             put(KEY_PREFERRED_SPEED_UNITS, PlayerProfile.formatSpeedUnits(units))
         }
+        defaultPlanLength?.let { put(KEY_DEFAULT_PLAN_LENGTH, it.storageKey) }
+        put(KEY_NEXT_BUTTON_MODE, nextButtonMode.name)
+        put(KEY_SHOW_RUNOUT_CHANCE, showRunoutChance.toString())
+        put(KEY_SHOW_SAFETY_CHANCE, showSafetyChance.toString())
+        put(KEY_USE_MY_STATS, useMyStats.toString())
+        put(KEY_SPEED_ADVICE, speedAdvice.toString())
     }
 
     /**
@@ -96,13 +138,14 @@ data class SavedSetupPreferences(
         GameRulesState(gameType)
     }
 
-    fun toPlanningHorizon(): PlanningHorizonOption = if (experienceLevel == ExperienceLevel.BEGINNER) {
-        PlanningHorizonOption.TWO_BALL
-    } else {
-        PlanningHorizonOption.THREE_BALL
-    }
+    /** The plan length a new plan starts with: the stored default, or else one chosen by skill level. */
+    fun toPlanningHorizon(): PlanningHorizonOption = defaultPlanLength?.option ?: skillPlanningHorizon(experienceLevel)
 
     companion object {
+        /** The plan length used when none is stored: shorter for beginners. */
+        fun skillPlanningHorizon(level: ExperienceLevel): PlanningHorizonOption =
+            if (level == ExperienceLevel.BEGINNER) PlanningHorizonOption.TWO_BALL else PlanningHorizonOption.THREE_BALL
+
         const val KEY_SETUP_COMPLETED: String = "setup_completed"
         const val KEY_EXPERIENCE_LEVEL: String = "experience_level"
         const val KEY_SHAFT_TYPE: String = "shaft_type"
@@ -112,6 +155,12 @@ data class SavedSetupPreferences(
         const val KEY_DISPLAY_MODE: String = "display_mode"
         const val KEY_SPEED_SCALE_VERSION: String = "speed_scale_version"
         const val KEY_PREFERRED_SPEED_UNITS: String = "preferred_speed_units"
+        const val KEY_DEFAULT_PLAN_LENGTH: String = "default_plan_length"
+        const val KEY_NEXT_BUTTON_MODE: String = "next_button_mode"
+        const val KEY_SHOW_RUNOUT_CHANCE: String = "show_runout_chance"
+        const val KEY_SHOW_SAFETY_CHANCE: String = "show_safety_chance"
+        const val KEY_USE_MY_STATS: String = "use_my_stats"
+        const val KEY_SPEED_ADVICE: String = "speed_advice"
 
         /** Legacy key from the previous per-player linear speed scale; read once during migration and then dropped. */
         const val KEY_SPEED_CONTROL_RATING: String = "speed_control_rating"
@@ -135,6 +184,12 @@ data class SavedSetupPreferences(
             KEY_DISPLAY_MODE,
             KEY_SPEED_SCALE_VERSION,
             KEY_PREFERRED_SPEED_UNITS,
+            KEY_DEFAULT_PLAN_LENGTH,
+            KEY_NEXT_BUTTON_MODE,
+            KEY_SHOW_RUNOUT_CHANCE,
+            KEY_SHOW_SAFETY_CHANCE,
+            KEY_USE_MY_STATS,
+            KEY_SPEED_ADVICE,
         )
 
         val LEGACY_KEYS: List<String> = listOf(
@@ -225,6 +280,13 @@ data class SavedSetupPreferences(
                 displayMode = mode,
                 preferredSpeedUnits = resolvedSpeedUnits,
                 speedScaleVersion = SPEED_SCALE_VERSION_GEOMETRIC,
+                defaultPlanLength = DefaultPlanLength.fromStorageKey(map[KEY_DEFAULT_PLAN_LENGTH]),
+                nextButtonMode = NextButtonMode.entries.firstOrNull { it.name == map[KEY_NEXT_BUTTON_MODE] }
+                    ?: NextButtonMode.PREVIEW,
+                showRunoutChance = map[KEY_SHOW_RUNOUT_CHANCE]?.toBooleanStrictOrNull() ?: true,
+                showSafetyChance = map[KEY_SHOW_SAFETY_CHANCE]?.toBooleanStrictOrNull() ?: true,
+                useMyStats = map[KEY_USE_MY_STATS]?.toBooleanStrictOrNull() ?: false,
+                speedAdvice = map[KEY_SPEED_ADVICE]?.toBooleanStrictOrNull() ?: true,
             )
             return prefs to needsMigration
         }

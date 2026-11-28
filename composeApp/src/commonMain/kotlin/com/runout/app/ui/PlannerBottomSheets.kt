@@ -65,16 +65,22 @@ import com.runout.engine.physics.TipOffset
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/**
+ * How far ahead the plan looks. [FULL_RACK] starts with five shots and then keeps planning, one shot at a time,
+ * to the end of the rack ([fullRack]).
+ */
 enum class PlanningHorizonOption(
     val label: String,
     val horizonShots: Int,
     val deepAnalysis: Boolean,
+    val fullRack: Boolean = false,
 ) {
     ONE_SHOT("1-Shot", 1, false),
     TWO_BALL("2-Ball", 2, false),
     THREE_BALL("3-Ball", 3, false),
     FOUR_BALL("4-Ball", 4, false),
     FIVE_BALL("5-Ball", 5, false),
+    FULL_RACK("Full rack", 5, false, fullRack = true),
     DEEP_RUNOUT("Deep Run-Out", 5, true),
 }
 

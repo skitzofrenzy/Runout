@@ -2,6 +2,15 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.9] - 2026-11-28
+
+### Added
+- **Defaults Screen:** A new Defaults screen in the side menu sets the plan length you start with: 1, 2, 3 or 5 shots, or Full rack. The Shot Options sheet still changes it for the table in front of you.
+- **Full Rack Plans:** Choose Full rack to plan to the end of the rack. The first five shots appear at once and the rest fill in one by one, with a small "Planning the rest of the rack…" line until it is done; moving a ball or pressing Next never waits for it.
+
+### Fixed
+- **Saved Settings:** Saving your setup no longer drops other stored choices.
+
 ## [0.2.8] - 2026-11-28
 
 ### Improved

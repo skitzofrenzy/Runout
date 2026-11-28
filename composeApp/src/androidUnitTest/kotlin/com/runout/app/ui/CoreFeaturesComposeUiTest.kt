@@ -1,11 +1,21 @@
 package com.runout.app.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -21,6 +31,11 @@ import com.runout.app.App
 import com.runout.app.legal.AboutLegalScreen
 import com.runout.app.legal.LegalCopy
 import com.runout.app.navigation.DrillGuideSource
+import com.runout.app.planning.PlanCommand
+import com.runout.app.planning.RollingPlanSession
+import com.runout.app.planning.nineBallRackLayout
+import com.runout.app.planning.nineBallRackRules
+import com.runout.app.storage.DefaultPlanLength
 import com.runout.app.navigation.DrillGuideStep
 import com.runout.app.tools.TutorialsAndDrillsCatalog
 import com.runout.app.version.AppVersion
@@ -345,6 +360,92 @@ class CoreFeaturesComposeUiTest {
 
         composeRule.onNodeWithText("Runout v${AppVersion.versionName}").assertIsDisplayed()
         composeRule.onNodeWithText("Build ${AppVersion.versionCode}").assertIsDisplayed()
+    }
+
+    private fun newPlanSession(): RollingPlanSession = RollingPlanSession()
+
+    @Test
+    fun defaultsFullRackGrowsThePlanPastFiveStepsOnANineBallRack() {
+        val layout = nineBallRackLayout()
+        val isShotChip = SemanticsMatcher("a step chip in the strip") { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("Shot ") } == true
+        }
+        composeRule.setContent {
+            MaterialTheme(colorScheme = RunoutDarkColorScheme) {
+                val session = remember { newPlanSession() }
+                var length by remember { mutableStateOf(DefaultPlanLength.THREE) }
+                LaunchedEffect(session) { session.run() }
+                LaunchedEffect(length) {
+                    session.submit(
+                        PlanCommand.Restart(
+                            layout = layout,
+                            rules = nineBallRackRules,
+                            profile = PlayerProfile(),
+                            horizon = length.option.horizonShots,
+                            deepAnalysis = length.option.deepAnalysis,
+                            fullRack = length.option.fullRack,
+                        ),
+                    )
+                }
+                Column(modifier = Modifier.width(384.dp)) {
+                    DefaultsScreen(
+                        planLength = length,
+                        onPlanLengthChange = { length = it },
+                        modifier = Modifier.height(260.dp),
+                    )
+                    StepPlaybackControlBar(
+                        rollingPlan = session.state,
+                        selectedShot = null,
+                        ballSetProfile = BallSetProfile.standardPool(),
+                        tableSpec = layout.table,
+                        showAllStepsOverlay = false,
+                        isPlanning = session.isBusy,
+                        onPrevStep = {},
+                        onNextStep = {},
+                        onToggleAllSteps = {},
+                        onResetStep = {},
+                    )
+                }
+            }
+        }
+
+        // Three shots to start with.
+        composeRule.waitUntil(timeoutMillis = 60_000L) {
+            composeRule.onAllNodes(isShotChip).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(composeRule.onAllNodes(isShotChip).fetchSemanticsNodes().size <= 3)
+        composeRule.onNodeWithText("Full rack").assertIsNotSelected()
+
+        composeRule.onNodeWithText("Full rack").performClick()
+        composeRule.onNodeWithText("Full rack").assertIsSelected()
+        composeRule.waitUntil(timeoutMillis = 120_000L) {
+            composeRule.onAllNodes(isShotChip).fetchSemanticsNodes().size > 5
+        }
+        // The line under the strip goes away once the whole rack is planned.
+        composeRule.waitUntil(timeoutMillis = 120_000L) {
+            composeRule.onAllNodesWithText("Planning the rest of the rack…").fetchSemanticsNodes().isEmpty()
+        }
+        assertTrue(composeRule.onAllNodes(isShotChip).fetchSemanticsNodes().size > 5)
+    }
+
+    @Test
+    fun defaultsPlanLengthSegmentsFitA384dpScreenAndMeetTheTouchTargetSize() {
+        composeRule.setContent {
+            MaterialTheme(colorScheme = RunoutDarkColorScheme) {
+                var length by remember { mutableStateOf(DefaultPlanLength.THREE) }
+                Box(modifier = Modifier.width(384.dp).height(300.dp)) {
+                    DefaultsScreen(planLength = length, onPlanLengthChange = { length = it })
+                }
+            }
+        }
+        composeRule.onNodeWithText("Plan length").assertIsDisplayed()
+        composeRule.onNodeWithText("3").assertIsSelected()
+        for (label in listOf("1", "2", "3", "5", "Full rack")) {
+            composeRule.onNodeWithText(label).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        }
+        composeRule.onNodeWithText("5").performClick()
+        composeRule.onNodeWithText("5").assertIsSelected()
+        composeRule.onNodeWithText("3").assertIsNotSelected()
     }
 
     @Test

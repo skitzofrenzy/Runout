@@ -34,10 +34,14 @@ internal sealed interface PlanCommand {
         val profile: PlayerProfile,
         val horizon: Int,
         val deepAnalysis: Boolean,
+        val fullRack: Boolean = false,
     ) : PlanCommand
 
-    /** Show [horizon] shots, or the deep analysis, from the current focus; accepted shots are kept. */
-    data class Horizon(val horizon: Int, val deepAnalysis: Boolean) : PlanCommand
+    /**
+     * Show [horizon] shots, the deep analysis or, with [fullRack], a five-shot window that the session then extends
+     * to the end of the rack, from the current focus; accepted shots are kept.
+     */
+    data class Horizon(val horizon: Int, val deepAnalysis: Boolean, val fullRack: Boolean = false) : PlanCommand
 
     /** Override the focused step (`null` returns it to the planner's own choice). */
     data class Edit(val override: StepOverride?) : PlanCommand
@@ -51,6 +55,17 @@ internal sealed interface PlanCommand {
     /** Reopen the previously accepted step. */
     data object Back : PlanCommand
 }
+
+/** Adds the next shot to an incomplete full-rack window; see [extendPlanWindow]. */
+internal typealias PlanExtender = (RollingPlanState, () -> Boolean) -> RollingPlanState
+
+/**
+ * Adds one more shot to the full-rack window of [state] ([RollingRunoutPlanner.extendWindow] with one step). When
+ * [shouldStop] trips the search is abandoned and [state] comes back as it was. Blocking: call from a background
+ * dispatcher.
+ */
+internal fun extendPlanWindow(state: RollingPlanState, shouldStop: () -> Boolean): RollingPlanState =
+    RollingRunoutPlanner.extendWindow(state, 1, shouldStop)
 
 /** Runs one [PlanCommand]; see [applyPlanCommand]. */
 internal typealias PlanCommandRunner = (RollingPlanState?, PlanCommand, () -> Boolean) -> RollingPlanState?
@@ -70,8 +85,11 @@ internal fun applyPlanCommand(
     is PlanCommand.Restart -> {
         val horizon = command.horizon.coerceIn(1, RollingRunoutPlanner.MAX_HORIZON)
         if (state != null && state.profile == command.profile) {
-            val resized = if (state.horizon != horizon || state.deepAnalysis != command.deepAnalysis) {
-                state.copy(horizon = horizon, deepAnalysis = command.deepAnalysis)
+            val deep = command.deepAnalysis && !command.fullRack
+            val resized = if (
+                state.horizon != horizon || state.deepAnalysis != deep || state.fullRack != command.fullRack
+            ) {
+                state.copy(horizon = horizon, deepAnalysis = deep, fullRack = command.fullRack)
             } else {
                 state
             }
@@ -85,12 +103,17 @@ internal fun applyPlanCommand(
                 profile = command.profile,
                 horizon = horizon,
                 deepAnalysis = command.deepAnalysis,
+                fullRack = command.fullRack,
                 shouldStop = shouldStop,
             )
         }
     }
     is PlanCommand.Horizon -> state?.let {
-        RollingRunoutPlanner.withHorizon(it, command.horizon, command.deepAnalysis, shouldStop)
+        if (command.fullRack) {
+            RollingRunoutPlanner.withFullRack(it, true, shouldStop)
+        } else {
+            RollingRunoutPlanner.withHorizon(it, command.horizon, command.deepAnalysis, shouldStop)
+        }
     }
     is PlanCommand.Edit -> state?.let { RollingRunoutPlanner.setOverride(it, command.override, shouldStop) }
     is PlanCommand.ChooseAlternative -> state?.let { RollingRunoutPlanner.chooseAlternative(it, command.plan) }
@@ -152,6 +175,11 @@ internal data class PendingEdit(val override: StepOverride?)
  * are merged (see [coalescePlanCommands]) so dragging a slider or a ball plans once, not on every frame. While any
  * command is outstanding [isBusy] is true and the screens keep Next and Prev disabled.
  *
+ * In full-rack mode a command leaves a five-shot window that may stop short of the end of the rack. [run] then
+ * publishes that window at once and keeps adding one shot at a time (see [isExtending]), publishing after each, until
+ * the window is complete. A command submitted meanwhile trips the stop hook of the extension step in progress and is
+ * handled next, so an extension never holds up a newer command.
+ *
  * A search never outlives the request that started it: [clear], a newer restart and, for a batch of edits (or of
  * horizon changes) alone, a newer edit (or horizon change) trip the stop hook of the search in progress, which gives up
  * at its next check; its result is thrown away. A failure in the planner is caught: the previous plan stays on screen,
@@ -161,6 +189,7 @@ internal data class PendingEdit(val override: StepOverride?)
  */
 internal class RollingPlanSession(
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val extendStep: PlanExtender = ::extendPlanWindow,
     private val runCommand: PlanCommandRunner = ::applyPlanCommand,
 ) {
     private class Queued(val generation: Int, val command: PlanCommand)
@@ -179,6 +208,12 @@ internal class RollingPlanSession(
 
     @Volatile
     private var horizonEpoch = 0
+
+    // Counts every submit and clear; a window extension gives way as soon as it changes.
+    @Volatile
+    private var submissions = 0
+
+    private var extending by mutableStateOf(false)
 
     private var outstanding by mutableIntStateOf(0)
 
@@ -200,6 +235,13 @@ internal class RollingPlanSession(
 
     private var pendingEdit: PendingEdit? by mutableStateOf(null)
 
+    /**
+     * True while the session is adding later shots to a full-rack window that has not reached the end of the rack yet.
+     * The plan on screen is valid meanwhile; it only grows.
+     */
+    val isExtending: Boolean
+        get() = extending
+
     /** True from [submit] until the planner has caught up with every command. */
     val isBusy: Boolean
         get() = outstanding > 0
@@ -219,6 +261,7 @@ internal class RollingPlanSession(
 
     /** Queues [command]. */
     fun submit(command: PlanCommand) {
+        submissions += 1
         when (command) {
             is PlanCommand.Restart -> {
                 restartEpoch += 1
@@ -258,11 +301,14 @@ internal class RollingPlanSession(
     fun chooseAlternative(plan: RunoutPlan) = submit(PlanCommand.ChooseAlternative(plan))
 
     /** Shows [horizon] shots (or the deep analysis) from the focus, keeping the accepted shots. */
-    fun setHorizon(horizon: Int, deepAnalysis: Boolean) = submit(PlanCommand.Horizon(horizon, deepAnalysis))
+    fun setHorizon(horizon: Int, deepAnalysis: Boolean, fullRack: Boolean = false) =
+        submit(PlanCommand.Horizon(horizon, deepAnalysis, fullRack))
 
     /** Forgets the plan and everything queued; a search in progress is stopped and its result discarded. */
     fun clear() {
         generation += 1
+        submissions += 1
+        extending = false
         while (queue.tryReceive().isSuccess) {
             // Drained: these commands belong to the discarded plan.
         }
@@ -303,6 +349,7 @@ internal class RollingPlanSession(
                 batch += queue.tryReceive().getOrNull() ?: break
             }
             val batchGeneration = generation
+            val submissionsAtStart = submissions
             val live = batch.filter { it.generation == batchGeneration }.map { it.command }
             if (live.isEmpty()) continue
 
@@ -371,6 +418,48 @@ internal class RollingPlanSession(
                     if (outstanding == 0) pendingEdit = null
                 }
             }
+            extendPublishedWindow(batchGeneration, submissionsAtStart)
+        }
+    }
+
+    /**
+     * Extends the full-rack window of the published [state] one shot at a time, publishing each, until it is complete
+     * or anything has been submitted since [submissionsAtStart] (a command, or [clear]), which always wins: the step
+     * in progress is stopped and its result thrown away. A failure leaves the shorter plan on screen as it is.
+     */
+    private suspend fun extendPublishedWindow(batchGeneration: Int, submissionsAtStart: Int) {
+        val shouldStop = { generation != batchGeneration || submissions != submissionsAtStart }
+        try {
+            while (!shouldStop()) {
+                val current = state ?: break
+                if (!current.fullRack || current.windowComplete) break
+                extending = true
+                var interrupted = false
+                val extended = withContext(computeDispatcher) {
+                    PlannerTiming.measure(
+                        op = "extend",
+                        balls = current.focusLayout.objectBalls().size,
+                        horizon = current.horizon,
+                        fullRack = true,
+                        stopped = { interrupted },
+                    ) {
+                        extendStep(current) { shouldStop().also { if (it) interrupted = true } }
+                    }
+                }
+                if (interrupted || shouldStop()) break
+                // A search that gives up hands back the state it was given; without progress the loop must end.
+                if (extended === current) break
+                state = extended
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            // The window so far is a valid plan: keep it and stop growing it (marked complete so the screens stop
+            // saying the rest of the rack is being planned).
+            val current = state
+            if (current != null && !shouldStop()) state = current.copy(windowComplete = true)
+        } finally {
+            extending = false
         }
     }
 
@@ -405,7 +494,8 @@ internal class RollingPlanSession(
     }
 
     private fun timingFullRack(command: PlanCommand, before: RollingPlanState?): Boolean = when (command) {
-        is PlanCommand.Restart, is PlanCommand.Horizon -> false
+        is PlanCommand.Restart -> command.fullRack
+        is PlanCommand.Horizon -> command.fullRack
         is PlanCommand.Edit, is PlanCommand.ChooseAlternative, PlanCommand.Advance, PlanCommand.Back ->
             before?.fullRack ?: false
     }

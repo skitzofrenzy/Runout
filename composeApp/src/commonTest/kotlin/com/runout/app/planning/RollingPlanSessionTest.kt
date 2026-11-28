@@ -1,17 +1,37 @@
 package com.runout.app.planning
 
 import com.runout.app.ui.SampleLayouts
+import com.runout.engine.math.Vec2
+import com.runout.engine.model.Ball
 import com.runout.engine.model.GameRulesState
+import com.runout.engine.model.GameType
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.TableLayout
+import com.runout.engine.model.TableSpec
 import com.runout.engine.planner.RollingPlanState
 import com.runout.engine.planner.StepOverride
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+
+/** The cue ball and balls 1 to 9 spread over a 9 ft table with open pots: a rack long enough to need extending. */
+internal fun nineBallRackLayout(): TableLayout {
+    val table = TableSpec.nineFootPool()
+    val xy = doubleArrayOf(
+        1.28, 1.02, 1.59, 1.02, 1.13, 0.77, 1.44, 0.38, 2.28, 0.99,
+        2.14, 0.35, 2.27, 0.60, 0.78, 0.76, 0.41, 0.30, 1.76, 0.39,
+    )
+    return TableLayout(
+        table,
+        (0..9).map { n -> Ball(number = n, position = Vec2(xy[2 * n], xy[2 * n + 1]), radiusMeters = table.ballRadiusMeters) },
+    )
+}
+
+internal val nineBallRackRules = GameRulesState(GameType.NINE_BALL)
 
 class RollingPlanSessionTest {
     private val scenario = SampleLayouts.all.first()
@@ -182,6 +202,74 @@ class RollingPlanSessionTest {
         val started = assertNotNull(applyPlanCommand(null, restart(horizon = 2)))
         val stopped = applyPlanCommand(started, restart(layout = moved(), horizon = 2), shouldStop = { true })
         assertSame(started, stopped)
+    }
+
+    private fun fullRackRestart(layout: TableLayout = nineBallRackLayout()) =
+        PlanCommand.Restart(layout, nineBallRackRules, profile, horizon = 5, deepAnalysis = false, fullRack = true)
+
+    @Test
+    fun aFullRackRestartStartsWithAFiveShotWindowThatIsNotYetComplete() {
+        val started = assertNotNull(applyPlanCommand(null, fullRackRestart()))
+        assertTrue(started.fullRack)
+        assertFalse(started.deepAnalysis)
+        assertEquals(5, assertNotNull(started.window).steps.size)
+        assertFalse(started.windowComplete, "the window stops short of the end of the rack until it is extended")
+    }
+
+    @Test
+    fun extendingAFullRackWindowAddsOneShotAtATimeAndEndsComplete() {
+        var state = assertNotNull(applyPlanCommand(null, fullRackRestart()))
+        var size = assertNotNull(state.window).steps.size
+        var calls = 0
+        while (!state.windowComplete && calls < 20) {
+            val next = extendPlanWindow(state) { false }
+            calls++
+            val grown = assertNotNull(next.window).steps.size
+            assertTrue(grown in size..(size + 1), "one shot at most per call: $size to $grown")
+            size = grown
+            state = next
+        }
+        assertTrue(state.windowComplete, "the window reached the end of the rack")
+        assertTrue(size > 5, "the window grew past five shots: $size")
+    }
+
+    @Test
+    fun aStoppedExtensionHandsBackTheStateItWasGiven() {
+        val started = assertNotNull(applyPlanCommand(null, fullRackRestart()))
+        assertSame(started, extendPlanWindow(started) { true })
+    }
+
+    @Test
+    fun aHorizonCommandSwitchesFullRackOnAndOffKeepingAcceptedShots() {
+        val started = assertNotNull(applyPlanCommand(null, restart(horizon = 3)))
+        assertFalse(started.fullRack)
+        val advanced = assertNotNull(applyPlanCommand(started, PlanCommand.Advance))
+        val full = assertNotNull(applyPlanCommand(advanced, PlanCommand.Horizon(5, false, fullRack = true)))
+        assertTrue(full.fullRack)
+        assertEquals(advanced.acceptedSteps, full.acceptedSteps)
+        val shorter = assertNotNull(applyPlanCommand(full, PlanCommand.Horizon(2, false)))
+        assertFalse(shorter.fullRack)
+        assertTrue(shorter.windowComplete)
+        assertEquals(2, shorter.horizon)
+        assertEquals(advanced.acceptedSteps, shorter.acceptedSteps)
+    }
+
+    @Test
+    fun aRestartThatTurnsFullRackOnOrOffRebasesTheRunningSession() {
+        val plain = assertNotNull(applyPlanCommand(null, restart(horizon = 3)))
+        val full = assertNotNull(applyPlanCommand(plain, fullRackRestart(scenario.layout).copy(rules = scenario.rulesState)))
+        assertTrue(full.fullRack)
+        val back = assertNotNull(applyPlanCommand(full, restart(horizon = 3)))
+        assertFalse(back.fullRack)
+        assertEquals(3, back.horizon)
+    }
+
+    @Test
+    fun horizonCommandsThatDifferOnlyInFullRackAreNotMerged() {
+        val a = PlanCommand.Horizon(5, false, fullRack = true)
+        val b = PlanCommand.Horizon(5, false, fullRack = false)
+        assertEquals(listOf<PlanCommand>(b), coalescePlanCommands(listOf(a, b)))
+        assertEquals(listOf<PlanCommand>(a), coalescePlanCommands(listOf(b, a)))
     }
 
     private fun moved(): TableLayout {

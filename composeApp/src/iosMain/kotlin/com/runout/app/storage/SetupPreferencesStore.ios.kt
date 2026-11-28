@@ -34,8 +34,9 @@ actual fun rememberSetupPreferencesStore(): SetupPreferencesStore = remember {
             for (key in SavedSetupPreferences.LEGACY_KEYS) {
                 defaults.removeObjectForKey("$SETUP_KEY_PREFIX$key")
             }
-            if (SavedSetupPreferences.KEY_PREFERRED_SPEED_UNITS !in encoded) {
-                defaults.removeObjectForKey("$SETUP_KEY_PREFIX${SavedSetupPreferences.KEY_PREFERRED_SPEED_UNITS}")
+            // Optional values left out of the map (no speed preference, plan length by skill) are cleared.
+            for (key in SavedSetupPreferences.ALL_KEYS) {
+                if (key !in encoded) defaults.removeObjectForKey("$SETUP_KEY_PREFIX$key")
             }
         }
 

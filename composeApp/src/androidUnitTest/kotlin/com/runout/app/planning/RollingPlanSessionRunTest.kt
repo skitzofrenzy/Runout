@@ -11,6 +11,7 @@ import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
 import com.runout.engine.planner.RollingPlanState
 import com.runout.engine.planner.StepOverride
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -231,6 +232,175 @@ class RollingPlanSessionRunTest {
         assertEquals(scenario.layout, assertNotNull(session.state).baseLayout)
         assertFalse(session.hasFailed)
         consumer.cancel()
+    }
+
+    private fun fullRackRestart(layout: TableLayout = nineBallRackLayout()) =
+        PlanCommand.Restart(layout, nineBallRackRules, profile, horizon = 5, deepAnalysis = false, fullRack = true)
+
+    private suspend fun RollingPlanSession.awaitExtensionDone() = withTimeout(TIMEOUT_MILLIS) {
+        while (isBusy || isExtending) delay(10)
+    }
+
+    private fun sessionWith(extend: PlanExtender) =
+        RollingPlanSession(Dispatchers.Default, extend) { state, command, stop -> applyPlanCommand(state, command, stop) }
+
+    @Test
+    fun aFullRackRestartPublishesFiveStepsThenGrowsOneShotAtATimeToTheEndOfTheRack() = runBlocking {
+        val inputSizes = CopyOnWriteArrayList<Int>()
+        val session = sessionWith { state, stop ->
+            inputSizes += assertNotNull(state.window).steps.size
+            extendPlanWindow(state, stop)
+        }
+        val consumer = launch { session.run() }
+        try {
+            session.submit(fullRackRestart())
+            session.awaitExtensionDone()
+
+            val state = assertNotNull(session.state)
+            assertTrue(state.fullRack)
+            assertTrue(state.windowComplete, "the window reached the end of the rack")
+            val finalSize = assertNotNull(state.window).steps.size
+            assertTrue(finalSize > 5, "the window grew past five shots: $finalSize")
+            assertEquals(5, inputSizes.first(), "the first extension step starts from the five-shot window")
+            assertEquals((5 until finalSize).toList(), inputSizes.toList(), "one shot added per step")
+            assertFalse(session.isExtending)
+            assertFalse(session.hasFailed)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun aBallMovedDuringAnExtensionAbandonsItAndTheNewPlanStartsAtFiveStepsAgain() = runBlocking {
+        val original = nineBallRackLayout()
+        val ball = original.balls.first { it.number == 3 }
+        val moved = original.withBallPosition(3, ball.position.copy(y = ball.position.y + 0.03))
+        val entered = CompletableDeferred<Unit>()
+        val firstWasStopped = AtomicBoolean(false)
+        val inputs = CopyOnWriteArrayList<Pair<TableLayout, Int>>()
+        val first = AtomicBoolean(true)
+        val session = sessionWith { state, stop ->
+            inputs += state.baseLayout to assertNotNull(state.window).steps.size
+            if (first.getAndSet(false)) {
+                entered.complete(Unit)
+                // A slow search: it only ends when the session tells it to stop.
+                while (!stop()) Thread.sleep(5)
+                firstWasStopped.set(true)
+                state
+            } else {
+                extendPlanWindow(state, stop)
+            }
+        }
+        val consumer = launch { session.run() }
+        try {
+            session.submit(fullRackRestart(original))
+            withTimeout(TIMEOUT_MILLIS) { entered.await() }
+            assertEquals(5, assertNotNull(session.state).window?.steps?.size, "the five-shot window is on screen at once")
+            assertTrue(session.isExtending)
+
+            session.submit(fullRackRestart(moved))
+            session.awaitExtensionDone()
+
+            assertTrue(firstWasStopped.get(), "the extension in progress was told to stop")
+            val afterMove = inputs.first { it.first == moved }
+            assertEquals(5, afterMove.second, "the new plan starts again at five steps")
+            val state = assertNotNull(session.state)
+            assertEquals(moved, state.baseLayout)
+            assertTrue(state.windowComplete)
+            assertTrue(assertNotNull(state.window).steps.size > 5)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun anExtensionNeverBlocksANewerCommand() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val first = AtomicBoolean(true)
+        val session = sessionWith { state, stop ->
+            // The first search never finishes by itself; later ones give up at once.
+            if (first.getAndSet(false)) {
+                entered.complete(Unit)
+                while (!stop()) Thread.sleep(5)
+            }
+            state
+        }
+        val consumer = launch { session.run() }
+        try {
+            session.submit(fullRackRestart())
+            withTimeout(TIMEOUT_MILLIS) { entered.await() }
+            assertTrue(session.isExtending)
+
+            session.submit(PlanCommand.Advance)
+            session.awaitIdle()
+
+            val state = assertNotNull(session.state)
+            assertEquals(1, state.acceptedSteps.size, "Next was applied while the rest of the rack was still being planned")
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun clearStopsAnExtensionAndNothingFromItLands() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val stopped = AtomicBoolean(false)
+        val session = sessionWith { state, stop ->
+            entered.complete(Unit)
+            while (!stop()) Thread.sleep(5)
+            stopped.set(true)
+            state
+        }
+        val consumer = launch { session.run() }
+        try {
+            session.submit(fullRackRestart())
+            withTimeout(TIMEOUT_MILLIS) { entered.await() }
+            session.clear()
+            session.awaitExtensionDone()
+
+            withTimeout(TIMEOUT_MILLIS) { while (!stopped.get()) delay(10) }
+            assertNull(session.state)
+            assertFalse(session.isExtending)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun anExtensionThatFailsKeepsTheShorterPlanAndStopsSayingItIsPlanning() = runBlocking {
+        val session = sessionWith { _, _ -> throw IllegalStateException("planner failed") }
+        val consumer = launch { session.run() }
+        try {
+            session.submit(fullRackRestart())
+            session.awaitExtensionDone()
+
+            val state = assertNotNull(session.state)
+            assertEquals(5, assertNotNull(state.window).steps.size)
+            assertTrue(state.windowComplete, "marked complete so the screens stop showing the planning line")
+            assertFalse(session.hasFailed, "the plan on screen is a good one")
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun aPlanThatIsNotFullRackIsNeverExtended() = runBlocking {
+        val calls = AtomicLong(0L)
+        val session = sessionWith { state, _ ->
+            calls.incrementAndGet()
+            state
+        }
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart(horizon = 3))
+            session.awaitIdle()
+            delay(100)
+
+            assertEquals(0L, calls.get())
+            assertFalse(session.isExtending)
+        } finally {
+            consumer.cancel()
+        }
     }
 
     /** Fifteen balls and the cue ball spread over a 9 ft table, nothing touching: plenty of pots to search. */

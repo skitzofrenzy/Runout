@@ -748,6 +748,16 @@ fun StepPlaybackControlBar(
 
             if (rollingPlan != null) {
                 RollingStepStrip(rollingPlan = rollingPlan, ballSetProfile = ballSetProfile)
+                if (rollingPlan.fullRack && !rollingPlan.windowComplete && !rollingPlan.isRackComplete) {
+                    Text(
+                        text = "Planning the rest of the rack…",
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             if (refusal != null || (isEdited && !resetInMainRow)) {
