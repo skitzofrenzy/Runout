@@ -4,6 +4,7 @@ import com.runout.engine.math.Vec2
 import com.runout.engine.model.Ball
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.PocketSpec
+import com.runout.engine.model.ShaftType
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.AimGeometry
@@ -42,6 +43,12 @@ data class ShotUncertaintyResult(
     val targetBallPotted: Boolean = true,
     val landingCloudScratched: List<Boolean> = emptyList(),
 )
+
+/**
+ * A closed interval `[lo, hi]` of cue-line angles in radians, measured from the aim direction of a shot: the cue lines in
+ * it send the object ball into the pocket (see [ExecutionErrorModel.directionalCueLineIntervals]).
+ */
+data class CueLineInterval(val lo: Double, val hi: Double)
 
 /**
  * The player's execution error and what it does to a shot.
@@ -133,9 +140,8 @@ object ExecutionErrorModel {
     /**
      * Standard deviation, in radians, of the cue line for a stroke with [tip] at [cueSpeedMps] along [aim]: the
      * player's spread at that speed ([PlayerProfile.cueLineSpreadAt]) and, with side spin,
-     * [SIDE_SPIN_JUDGEMENT_ERROR_FRACTION] of the allowance he has to make for it (squirt and swerve, which turn the
-     * cue ball's path, and the spin part of the throw, which turns the object ball's and is converted to the cue-line
-     * angle that has the same effect).
+     * [SIDE_SPIN_JUDGEMENT_ERROR_FRACTION] of the allowance he has to make for it ([sideSpinJudgementRad]), added in
+     * quadrature ([combineCueLineError]).
      */
     fun cueLineErrorStdRad(
         profile: PlayerProfile,
@@ -143,10 +149,26 @@ object ExecutionErrorModel {
         cueSpeedMps: Double,
         tip: TipOffset,
         table: TableSpec,
+    ): Double = combineCueLineError(
+        base = profile.cueLineSpreadAt(cueSpeedMps),
+        judgement = sideSpinJudgementRad(profile.shaftType, aim, cueSpeedMps, tip, table),
+    )
+
+    /**
+     * Standard deviation, in radians, of the player's misjudgement of the side-spin allowance of a stroke:
+     * [SIDE_SPIN_JUDGEMENT_ERROR_FRACTION] of the allowance (squirt and swerve, which turn the cue ball's path, and the
+     * spin part of the throw, which turns the object ball's and is converted to the cue-line angle that has the same
+     * effect). It depends on the stroke and the shaft, not on the player's aim error, and is `0` without side spin.
+     */
+    fun sideSpinJudgementRad(
+        shaftType: ShaftType,
+        aim: AimGeometry,
+        cueSpeedMps: Double,
+        tip: TipOffset,
+        table: TableSpec,
     ): Double {
-        val base = profile.cueLineSpreadAt(cueSpeedMps)
-        if (abs(tip.clampedSideRatio) < 1e-9) return base
-        val squirt = SpinPhysics.computeSquirtAngleRadians(tip, profile.shaftType)
+        if (abs(tip.clampedSideRatio) < 1e-9) return 0.0
+        val squirt = SpinPhysics.computeSquirtAngleRadians(tip, shaftType)
         val swerve = SpinPhysics.computeSwerveAngleRadians(tip, cueSpeedMps, aim.cueToGhostDistanceMeters)
         val pre = SpinPhysics.computePreImpactCueState(cueSpeedMps, tip, aim.cueToGhostDistanceMeters, table)
         val sideSpin = SpinPhysics.sideSpinSurfaceSpeedAtImpactMps(tip, cueSpeedMps, aim.cueToGhostDistanceMeters, table)
@@ -157,9 +179,12 @@ object ExecutionErrorModel {
         val throwAsCueLine = abs(spinThrow) * contact * cos(aim.cutAngleRadians) /
             aim.cueToGhostDistanceMeters.coerceAtLeast(contact)
         val allowance = abs(squirt) + abs(swerve) + throwAsCueLine
-        val judgement = SIDE_SPIN_JUDGEMENT_ERROR_FRACTION * allowance
-        return sqrt(base * base + judgement * judgement)
+        return SIDE_SPIN_JUDGEMENT_ERROR_FRACTION * allowance
     }
+
+    /** The cue-line error from the player's spread [base] and the side-spin [judgement], added in quadrature. */
+    fun combineCueLineError(base: Double, judgement: Double): Double =
+        if (judgement == 0.0) base else sqrt(base * base + judgement * judgement)
 
     /** Smallest cue-line error used, so that a zero-error profile still gives finite numbers, rad. */
     private const val MIN_AIM_ERROR_STD_RAD: Double = PlayerProfile.MIN_CUE_LINE_SPREAD_RAD
@@ -230,6 +255,9 @@ object ExecutionErrorModel {
      * ([Ball.isCueBall]) and balls centred on [AimGeometry.cueBallPos] or [AimGeometry.objectBallPos] are ignored. With
      * no other ball near either path the result is the mass between the two window edges. `0` when the window is
      * closed.
+     *
+     * Steps 1 to 3 do not depend on the cue-line error: they are [directionalCueLineIntervals], which a caller that tries
+     * many errors on one shot computes once; step 4 is [cueLineIntervalMass].
      */
     fun directionalMakeProbability(
         aim: AimGeometry,
@@ -239,12 +267,31 @@ object ExecutionErrorModel {
         jawTolerance: Double,
         cueLineErrorStdRad: Double,
         otherBalls: List<Ball> = emptyList(),
-    ): Double {
-        if (aim.cueToGhostDistanceMeters <= 1e-6) return 0.0
+    ): Double = cueLineIntervalMass(
+        directionalCueLineIntervals(
+            aim, pocket, objectBallRadiusMeters, cueBallRadiusMeters, jawTolerance, otherBalls,
+        ),
+        cueLineErrorStdRad,
+    )
+
+    /**
+     * The cue-line angles, as sorted disjoint intervals relative to [aim]'s aim direction, that pot the object ball of
+     * [aim] into [pocket] at [jawTolerance] with both paths clear of [otherBalls]: steps 1 to 3 of
+     * [directionalMakeProbability]. They do not depend on the player's error; empty when the window is closed or
+     * every angle is blocked. The probability of a pot under a normal cue-line error is [cueLineIntervalMass] of them.
+     */
+    fun directionalCueLineIntervals(
+        aim: AimGeometry,
+        pocket: PocketSpec,
+        objectBallRadiusMeters: Double,
+        cueBallRadiusMeters: Double,
+        jawTolerance: Double,
+        otherBalls: List<Ball> = emptyList(),
+    ): List<CueLineInterval> {
+        if (aim.cueToGhostDistanceMeters <= 1e-6) return emptyList()
         val window = PocketGeometry.entryWindow(aim.objectBallPos, pocket, objectBallRadiusMeters, jawTolerance)
-        if (!window.isOpen) return 0.0
+        if (!window.isOpen) return emptyList()
         val contact = cueBallRadiusMeters + objectBallRadiusMeters
-        val sigma = cueLineErrorStdRad.coerceAtLeast(MIN_AIM_ERROR_STD_RAD)
         val obstacles = otherBalls.filter {
             !it.isCueBall &&
                 it.position.distanceSquaredTo(aim.objectBallPos) > SAME_BALL_DISTANCE_SQ &&
@@ -253,7 +300,7 @@ object ExecutionErrorModel {
         if (obstacles.isEmpty()) {
             val a = cueLineOffsetFor(aim, window.limitA, contact)
             val b = cueLineOffsetFor(aim, window.limitB, contact)
-            return abs(normalCdf(b / sigma) - normalCdf(a / sigma)).coerceIn(0.0, 1.0)
+            return listOf(CueLineInterval(minOf(a, b), maxOf(a, b)))
         }
 
         // 1. Object-ball directions, as angles from limitA turning toward limitB.
@@ -284,7 +331,7 @@ object ExecutionErrorModel {
                 limitUpperBound = farthestLine,
             )
             arcs = subtract(arcs, shadow)
-            if (arcs.isEmpty()) return 0.0
+            if (arcs.isEmpty()) return emptyList()
         }
 
         // 2. Cue-line angles, relative to the aim line.
@@ -303,7 +350,7 @@ object ExecutionErrorModel {
                 ?: Double.POSITIVE_INFINITY
         }
         for (ball in obstacles) {
-            if (lines.isEmpty()) return 0.0
+            if (lines.isEmpty()) return emptyList()
             val reach = cueBallRadiusMeters + ball.radiusMeters
             val toBall = ball.position - cueOrigin
             if (toBall.length() - reach >= toObject.length()) continue
@@ -320,9 +367,17 @@ object ExecutionErrorModel {
             lines = subtract(lines, shadow)
         }
 
-        // 4. Normal mass of what is left.
+        return lines.map { CueLineInterval(it.lo, it.hi) }
+    }
+
+    /**
+     * The probability that a normal cue-line error with standard deviation [cueLineErrorStdRad] (at least
+     * [MIN_AIM_ERROR_STD_RAD]) falls in [intervals] (sorted, disjoint): step 4 of [directionalMakeProbability].
+     */
+    fun cueLineIntervalMass(intervals: List<CueLineInterval>, cueLineErrorStdRad: Double): Double {
+        val sigma = cueLineErrorStdRad.coerceAtLeast(MIN_AIM_ERROR_STD_RAD)
         var total = 0.0
-        for (span in lines) total += normalCdf(span.hi / sigma) - normalCdf(span.lo / sigma)
+        for (interval in intervals) total += normalCdf(interval.hi / sigma) - normalCdf(interval.lo / sigma)
         return total.coerceIn(0.0, 1.0)
     }
 
@@ -482,6 +537,9 @@ object ExecutionErrorModel {
      * rule) with each speed's reach (the object ball must get to the pocket's capture line) and its arrival speed's jaw
      * tolerance. [otherBalls] are the balls on the table, passed on to [directionalMakeProbability] so that a ball beside
      * either path narrows the window.
+     *
+     * It is [makeProbabilityOfNodes] of [makeSpeedNodes] at the cue-line error of [cueLineErrorStdRad]; a caller that
+     * tries many cue-line errors on one stroke builds the nodes once.
      */
     fun makeProbability(
         table: TableSpec,
@@ -495,35 +553,124 @@ object ExecutionErrorModel {
         otherBalls: List<Ball> = emptyList(),
     ): Double {
         if (!aim.isShotPlayable) return 0.0
+        val nodes = makeSpeedNodes(
+            table = table,
+            targetBall = targetBall,
+            cueBallRadiusMeters = cueBallRadiusMeters,
+            pocket = pocket,
+            aim = aim,
+            cueSpeedMps = cueSpeedMps,
+            tip = tip,
+            speedErrorFraction = speedErrorFraction(playerProfile),
+            otherBalls = otherBalls,
+        )
+        return makeProbabilityOfNodes(nodes, cueLineErrorStdRad(playerProfile, aim, cueSpeedMps, tip, table))
+    }
+
+    /**
+     * One speed of the speed-error integral of [makeProbability]: the [weight] of the Gauss-Hermite node, the stroke
+     * speed [speedMps] it stands for, the [arrivalSpeedMps] at which the object ball reaches the pocket's capture line
+     * and the [jawTolerance] of that speed, and the cue-line angle [intervals] that pot the ball at that tolerance.
+     */
+    class MakeSpeedNode(
+        val weight: Double,
+        val speedMps: Double,
+        val arrivalSpeedMps: Double,
+        val jawTolerance: Double,
+        val intervals: List<CueLineInterval>,
+    )
+
+    /** Number of nodes of the speed-error integral. */
+    const val SPEED_NODE_COUNT: Int = 3
+
+    /** Weight of node [index] (`0 until` [SPEED_NODE_COUNT]) of the speed-error integral. */
+    fun speedNodeWeight(index: Int): Double = SPEED_WEIGHTS[index]
+
+    /**
+     * Speed of node [index] of the speed-error integral for a stroke at [cueSpeedMps] whose speed has the standard
+     * deviation [speedErrorFraction] of it: `v (1 + z sigma)` at the node's `z`, at least `0.05` m/s.
+     */
+    fun speedNodeSpeedMps(cueSpeedMps: Double, index: Int, speedErrorFraction: Double): Double =
+        (cueSpeedMps * (1.0 + SPEED_NODES[index] * speedErrorFraction)).coerceAtLeast(0.05)
+
+    /**
+     * Distance, in metres, the object ball of [aim] has to roll to reach [pocket]'s capture line (at least `0.02`).
+     */
+    fun captureDropDistanceMeters(aim: AimGeometry, pocket: PocketSpec, objectBallRadiusMeters: Double): Double =
+        (
+            PocketGeometry.distanceToCaptureLine(aim.objectBallPos, aim.objectBallDirection, pocket, objectBallRadiusMeters)
+                ?: aim.objectToPocketDistanceMeters
+            ).coerceAtLeast(0.02)
+
+    /**
+     * Speed, in m/s, at which the object ball of [aim] reaches the pocket's capture line ([dropDistanceMeters] from it)
+     * after a stroke at [speedMps] with [tip], or `null` when the cue ball stops short of the object ball, meets it
+     * too softly (`0.03` m/s or less) or the object ball would stop before the line.
+     */
+    fun potArrivalSpeedMps(
+        table: TableSpec,
+        aim: AimGeometry,
+        speedMps: Double,
+        tip: TipOffset,
+        dropDistanceMeters: Double,
+    ): Double? {
         val muR = table.cloth.rollingResistanceMuR.coerceAtLeast(1e-4)
         val muS = table.cloth.slidingFrictionMuS.coerceAtLeast(1e-4)
         val g = MotionPhysics.GRAVITY_M_S2
-        val dropDist = (
-            PocketGeometry.distanceToCaptureLine(aim.objectBallPos, aim.objectBallDirection, pocket, targetBall.radiusMeters)
-                ?: aim.objectToPocketDistanceMeters
-            ).coerceAtLeast(0.02)
-        val sigmaCue = cueLineErrorStdRad(playerProfile, aim, cueSpeedMps, tip, table)
-        val sigmaSpeed = speedErrorFraction(playerProfile)
-        var total = 0.0
-        for (i in SPEED_NODES.indices) {
-            val speed = (cueSpeedMps * (1.0 + SPEED_NODES[i] * sigmaSpeed)).coerceAtLeast(0.05)
-            val pre = SpinPhysics.computePreImpactCueState(speed, tip, aim.cueToGhostDistanceMeters, table)
-            if (pre.state == SpinPhysics.ImpactSpinState.STOPPED_SHORT || pre.impactSpeedMps <= 0.03) continue
-            val vObject = MotionPhysics.transferredObjectBallInitialSpeedMps(
-                pre.impactSpeedMps, aim.cutAngleRadians, table.ballContact.restitution,
-            )
-            if (MotionPhysics.objectBallStoppingDistanceMeters(vObject, muS, muR, g) < dropDist) continue
-            val arrival = MotionPhysics.slideThenRollSpeedAfterDistanceMps(vObject, dropDist, muS, muR, g = g)
-            total += SPEED_WEIGHTS[i] * directionalMakeProbability(
-                aim = aim,
-                pocket = pocket,
-                objectBallRadiusMeters = targetBall.radiusMeters,
-                cueBallRadiusMeters = cueBallRadiusMeters,
-                jawTolerance = PocketGeometry.jawTolerance(pocket, arrival),
-                cueLineErrorStdRad = sigmaCue,
-                otherBalls = otherBalls,
+        val pre = SpinPhysics.computePreImpactCueState(speedMps, tip, aim.cueToGhostDistanceMeters, table)
+        if (pre.state == SpinPhysics.ImpactSpinState.STOPPED_SHORT || pre.impactSpeedMps <= 0.03) return null
+        val vObject = MotionPhysics.transferredObjectBallInitialSpeedMps(
+            pre.impactSpeedMps, aim.cutAngleRadians, table.ballContact.restitution,
+        )
+        if (MotionPhysics.objectBallStoppingDistanceMeters(vObject, muS, muR, g) < dropDistanceMeters) return null
+        return MotionPhysics.slideThenRollSpeedAfterDistanceMps(vObject, dropDistanceMeters, muS, muR, g = g)
+    }
+
+    /**
+     * The nodes of the speed-error integral of [makeProbability] for [aim] into [pocket] at [cueSpeedMps] with [tip]
+     * when the player's speed has the standard deviation [speedErrorFraction] of the intended speed
+     * ([speedErrorFraction] of a profile): one [MakeSpeedNode] for each of the three speeds that reaches the pocket (a
+     * speed that does not is left out and adds nothing). The cue-line angle intervals of a node do not depend on the
+     * cue-line error, so the probability under any error is [makeProbabilityOfNodes]. Empty when [aim] is not playable.
+     */
+    fun makeSpeedNodes(
+        table: TableSpec,
+        targetBall: Ball,
+        cueBallRadiusMeters: Double,
+        pocket: PocketSpec,
+        aim: AimGeometry,
+        cueSpeedMps: Double,
+        tip: TipOffset,
+        speedErrorFraction: Double,
+        otherBalls: List<Ball> = emptyList(),
+    ): List<MakeSpeedNode> {
+        if (!aim.isShotPlayable) return emptyList()
+        val dropDist = captureDropDistanceMeters(aim, pocket, targetBall.radiusMeters)
+        val nodes = ArrayList<MakeSpeedNode>(SPEED_NODE_COUNT)
+        for (i in 0 until SPEED_NODE_COUNT) {
+            val speed = speedNodeSpeedMps(cueSpeedMps, i, speedErrorFraction)
+            val arrival = potArrivalSpeedMps(table, aim, speed, tip, dropDist) ?: continue
+            val jaw = PocketGeometry.jawTolerance(pocket, arrival)
+            nodes += MakeSpeedNode(
+                weight = SPEED_WEIGHTS[i],
+                speedMps = speed,
+                arrivalSpeedMps = arrival,
+                jawTolerance = jaw,
+                intervals = directionalCueLineIntervals(
+                    aim, pocket, targetBall.radiusMeters, cueBallRadiusMeters, jaw, otherBalls,
+                ),
             )
         }
+        return nodes
+    }
+
+    /**
+     * The make probability of a stroke whose [makeSpeedNodes] are [nodes] under the cue-line error
+     * [cueLineErrorStdRad]: the sum, over the nodes, of the weight times [cueLineIntervalMass], in `0..1`.
+     */
+    fun makeProbabilityOfNodes(nodes: List<MakeSpeedNode>, cueLineErrorStdRad: Double): Double {
+        var total = 0.0
+        for (node in nodes) total += node.weight * cueLineIntervalMass(node.intervals, cueLineErrorStdRad)
         return total.coerceIn(0.0, 1.0)
     }
 
