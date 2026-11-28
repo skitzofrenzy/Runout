@@ -80,7 +80,149 @@ data class PostShotTableSimulation(
     val cueBallStoppedBeforeImpact: Boolean = false,
     val cueBallEvents: List<CueBallPathEvent> = emptyList(),
     val truncated: Boolean = false,
+    val motion: ShotMotion? = null,
 )
+
+/** Kind of an event of a simulated shot, see [ShotMotionEvent]. */
+enum class ShotMotionEventKind {
+    /** Two balls meet; [ShotMotionEvent.otherBallNumber] is the second. */
+    CONTACT,
+
+    /** A ball strikes a cushion (or a jaw of a pocket, which acts as one). */
+    CUSHION,
+
+    /** A ball drops into a pocket and leaves the table. */
+    POCKET,
+
+    /** A sliding ball stops slipping on the cloth and starts to roll. */
+    SLIDE_ENDS,
+
+    /** A ball comes to rest. */
+    STOPPED,
+}
+
+/** One event of a simulated shot at [timeSeconds] after the cue ball met the object ball. */
+data class ShotMotionEvent(
+    val timeSeconds: Double,
+    val kind: ShotMotionEventKind,
+    val ballNumber: Int,
+    val otherBallNumber: Int? = null,
+)
+
+/**
+ * One ball at an instant of a simulated shot ([ShotMotion.stateOf]). [state] is the ball's full motion state then;
+ * a ball that has dropped into a pocket has [onTable] false, [pocketedIn] set and [state] at rest at the hole centre.
+ */
+data class BallStateAtTime(
+    val ballNumber: Int,
+    val radiusMeters: Double,
+    val state: BallState,
+    val onTable: Boolean = true,
+    val pocketedIn: PocketId? = null,
+)
+
+/** A ball follows [state] under [BallMotion] from [startSeconds] until the next segment of its timeline starts. */
+internal class MotionSegment(val startSeconds: Double, val state: BallState)
+
+/** Everything recorded about one ball over a simulated shot. */
+internal class BallMotionTimeline(
+    val ballNumber: Int,
+    val radiusMeters: Double,
+    val segments: List<MotionSegment>,
+    val pocketedAtSeconds: Double?,
+    val pocketedIn: PocketId?,
+    val pocketState: BallState?,
+)
+
+/**
+ * The motion of every ball of a simulated shot, kept as it was simulated: for each ball a list of closed-form
+ * stretches ([BallMotion]), each starting at an event with the state the event left the ball in. The state of any ball
+ * at any time is then found by evaluating that ball's stretch at the time (a binary search and the closed form of
+ * [BallMotion.advance], no stepping), so what an animation shows is exactly what the simulation computed: its speeds,
+ * the change from slide to roll, the loss at a cushion, a miss.
+ *
+ * Time zero is the moment the cue ball meets the object ball. After [durationSeconds] every ball is at rest.
+ * Recorded by [TableCollisionSimulator.simulatePostImpact] with `recordMotion = true`.
+ */
+class ShotMotion internal constructor(
+    private val motion: BallMotion,
+    private val timelines: List<BallMotionTimeline>,
+    val durationSeconds: Double,
+    val events: List<ShotMotionEvent>,
+) {
+    /** Numbers of the balls recorded: the cue ball, the object ball and every other ball that was on the table. */
+    val ballNumbers: List<Int> get() = timelines.map { it.ballNumber }
+
+    private fun timelineOf(ballNumber: Int): BallMotionTimeline? = timelines.firstOrNull { it.ballNumber == ballNumber }
+
+    /**
+     * State of ball [ballNumber] at [timeSeconds] (before zero the state at zero, after [durationSeconds] the state at
+     * the end), or `null` for a ball that was not simulated.
+     */
+    fun stateOf(ballNumber: Int, timeSeconds: Double): BallStateAtTime? {
+        val timeline = timelineOf(ballNumber) ?: return null
+        val time = timeSeconds.coerceIn(0.0, durationSeconds)
+        val pocketedAt = timeline.pocketedAtSeconds
+        val pocketState = timeline.pocketState
+        if (pocketedAt != null && pocketState != null && time >= pocketedAt) {
+            return BallStateAtTime(ballNumber, timeline.radiusMeters, pocketState, onTable = false, pocketedIn = timeline.pocketedIn)
+        }
+        val segment = segmentAt(timeline, time) ?: return null
+        val state = motion.advance(segment.state, time - segment.startSeconds)
+        return BallStateAtTime(ballNumber, timeline.radiusMeters, state)
+    }
+
+    /** [stateOf] for every ball recorded. */
+    fun statesAt(timeSeconds: Double): List<BallStateAtTime> = timelines.mapNotNull { stateOf(it.ballNumber, timeSeconds) }
+
+    /**
+     * Path of ball [ballNumber] from time zero to [timeSeconds] (to its drop into a pocket if that comes first): the
+     * position at each event and, while the ball slides on a curve, enough points between them that every chord stays
+     * within [BallMotion.PATH_SAMPLE_TOLERANCE_METERS] of the curve; the last point is the position at [timeSeconds].
+     */
+    fun pathUntil(ballNumber: Int, timeSeconds: Double): List<Vec2> {
+        val timeline = timelineOf(ballNumber) ?: return emptyList()
+        val until = minOf(timeSeconds.coerceIn(0.0, durationSeconds), timeline.pocketedAtSeconds ?: Double.POSITIVE_INFINITY)
+        val points = ArrayList<Vec2>()
+        fun add(p: Vec2) {
+            if (points.isEmpty() || points.last().distanceTo(p) > 1e-4) points += p
+        }
+        for ((index, segment) in timeline.segments.withIndex()) {
+            if (segment.startSeconds > until) break
+            val end = minOf(timeline.segments.getOrNull(index + 1)?.startSeconds ?: until, until)
+            val span = end - segment.startSeconds
+            add(segment.state.position)
+            if (span <= 0.0) continue
+            val slideEnd = motion.phaseDuration(segment.state)
+            if (motion.phaseOf(segment.state) == BallMotionPhase.SLIDING) {
+                val slideSpan = minOf(span, slideEnd)
+                val pieces = motion.chordPieces(segment.state, slideSpan)
+                for (k in 1 until pieces) add(motion.advance(segment.state, slideSpan * k / pieces).position)
+                if (span > slideEnd) add(motion.advance(segment.state, slideEnd).position)
+            }
+            add(motion.advance(segment.state, span).position)
+        }
+        if (points.isEmpty()) timeline.segments.firstOrNull()?.let { add(it.state.position) }
+        return points
+    }
+
+    private fun segmentAt(timeline: BallMotionTimeline, time: Double): MotionSegment? {
+        val segments = timeline.segments
+        var low = 0
+        var high = segments.lastIndex
+        var found = -1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (segments[mid].startSeconds <= time) {
+                found = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        return if (found >= 0) segments[found] else segments.firstOrNull()
+    }
+}
 
 /**
  * Event-based simulation of every ball on the table after the cue ball meets the object ball.
@@ -132,8 +274,65 @@ object TableCollisionSimulator {
         val vertices: MutableList<Vec2> = mutableListOf(initialPos)
     }
 
+    /**
+     * Records the motion of a simulation: after every event the balls whose motion changed start a new stretch of their
+     * timeline with the state the event left them in. Balls that did not move are not recorded again.
+     */
+    private class MotionRecorder(private val balls: List<SimBall>) {
+        private val segments = List(balls.size) { ArrayList<MotionSegment>() }
+        private val pocketedAt = arrayOfNulls<Double>(balls.size)
+        private val pocketState = arrayOfNulls<BallState>(balls.size)
+        val events = ArrayList<ShotMotionEvent>()
+
+        fun event(time: Double, kind: ShotMotionEventKind, ballNumber: Int, otherBallNumber: Int? = null) {
+            events += ShotMotionEvent(time, kind, ballNumber, otherBallNumber)
+        }
+
+        fun snapshot(time: Double) {
+            for (index in balls.indices) {
+                val ball = balls[index]
+                if (!ball.active) {
+                    if (pocketedAt[index] == null) {
+                        pocketedAt[index] = time
+                        pocketState[index] = ball.state
+                    }
+                    continue
+                }
+                val last = segments[index].lastOrNull()?.state
+                val state = ball.state
+                if (last == null || state.position != last.position || state.velocity != last.velocity ||
+                    state.spinVelocity != last.spinVelocity
+                ) {
+                    segments[index] += MotionSegment(time, state)
+                }
+            }
+        }
+
+        /** Ends the recording at [time]: a ball still on the table is held where the simulation left it. */
+        fun finish(time: Double, motion: BallMotion): ShotMotion {
+            for (index in balls.indices) {
+                val ball = balls[index]
+                if (!ball.active) continue
+                val last = segments[index].lastOrNull()
+                val atRest = last != null && last.state.velocity == Vec2.ZERO && last.state.position.distanceTo(ball.state.position) < 1e-12
+                if (!atRest) segments[index] += MotionSegment(time, BallState(ball.state.position))
+            }
+            val timelines = balls.indices.map { index ->
+                BallMotionTimeline(
+                    ballNumber = balls[index].number,
+                    radiusMeters = balls[index].radius,
+                    segments = segments[index],
+                    pocketedAtSeconds = pocketedAt[index],
+                    pocketedIn = balls[index].pocketedIn,
+                    pocketState = pocketState[index],
+                )
+            }
+            return ShotMotion(motion, timelines, time, events.sortedBy { it.timeSeconds })
+        }
+    }
+
     /** What the event loop reports besides the balls' own states. */
-    private class RunOutcome(val cueScratchPocket: PocketId?, val truncated: Boolean)
+    private class RunOutcome(val cueScratchPocket: PocketId?, val truncated: Boolean, val endSeconds: Double)
 
     private sealed interface SimEvent {
         val time: Double
@@ -174,6 +373,10 @@ object TableCollisionSimulator {
      * [AimGeometry.objectBallDirection] and sends the cue ball off from [AimGeometry.ghostBallCenter] with its speed and
      * spin, and every ball left on [layout] then moves, collides and comes to rest. An object ball that already lies in
      * a pocket ([PocketGeometry.containsRestingBall]) drops at the start, as the cue ball does.
+     *
+     * With [recordMotion] the result carries [PostShotTableSimulation.motion], the state of every ball at any time
+     * (recorded as the simulation runs; a shot whose cue ball stops short of the object ball has none). It costs a list
+     * entry per ball per event, so planners leave it off.
      */
     fun simulatePostImpact(
         layout: TableLayout,
@@ -182,6 +385,7 @@ object TableCollisionSimulator {
         cueSpeedMps: Double,
         tip: TipOffset,
         maxEvents: Int = defaultMaxEvents(layout.balls.size),
+        recordMotion: Boolean = false,
     ): PostShotTableSimulation {
         val table = layout.table
         val preset = tip.toSpinPreset()
@@ -258,6 +462,8 @@ object TableCollisionSimulator {
         val cueEvents = ArrayList<CueBallPathEvent>()
         var cueScratchPocket: PocketId? = detectPocketAtPoint(startCuePos, table.pockets, cueRadius)?.id
         var truncated = false
+        val recorder = if (recordMotion) MotionRecorder(simBalls) else null
+        var endSeconds = 0.0
         if (cueScratchPocket == null) {
             val outcome = run(
                 table = table,
@@ -265,13 +471,16 @@ object TableCollisionSimulator {
                 maxCueCushions = Int.MAX_VALUE,
                 maxEvents = maxEvents,
                 cueEvents = cueEvents,
+                recorder = recorder,
             )
             cueScratchPocket = outcome.cueScratchPocket
             truncated = outcome.truncated
+            endSeconds = outcome.endSeconds
         }
 
         val surviving = simBalls.filter { it.number == 0 || it.active }
         separateRestingBalls(surviving, table)
+        recorder?.snapshot(endSeconds)
 
         val cueSim = simBalls[0]
         val targetSim = simBalls[1]
@@ -330,6 +539,7 @@ object TableCollisionSimulator {
             cueBallStoppedBeforeImpact = false,
             cueBallEvents = cueEvents.toList(),
             truncated = truncated,
+            motion = recorder?.finish(endSeconds, BallMotion(table.cloth)),
         )
     }
 
@@ -418,8 +628,10 @@ object TableCollisionSimulator {
         maxCueCushions: Int,
         maxEvents: Int,
         cueEvents: MutableList<CueBallPathEvent>,
+        recorder: MotionRecorder? = null,
     ): RunOutcome {
         val motion = BallMotion(table.cloth)
+        var clock = 0.0
         var cueScratchPocket: PocketId? = null
         val n = simBalls.size
         val phaseEnd = DoubleArray(n)
@@ -432,6 +644,7 @@ object TableCollisionSimulator {
         var finishEventsLeft = 0
 
         while (true) {
+            recorder?.snapshot(clock)
             var movingCount = 0
             for (idx in 0 until n) {
                 val sb = simBalls[idx]
@@ -513,6 +726,7 @@ object TableCollisionSimulator {
             val event = earliest ?: break
             val dt = event.time
             if (!dt.isFinite()) break
+            clock += dt
 
             // Balls at rest keep spinning down about the vertical axis.
             for (idx in 0 until n) {
@@ -538,9 +752,11 @@ object TableCollisionSimulator {
                     val nowStopped = motion.phaseOf(sb.state) == BallMotionPhase.STATIONARY
                     if (nowStopped) {
                         closePath(sb, sb.state.position)
+                        recorder?.event(clock, ShotMotionEventKind.STOPPED, sb.number)
                     } else {
                         addSample(sb, sb.state.position)
                     }
+                    if (wasSliding) recorder?.event(clock, ShotMotionEventKind.SLIDE_ENDS, sb.number)
                     if (idx == 0 && wasSliding) {
                         val speed = sb.state.velocity.length()
                         cueEvents += CueBallPathEvent(
@@ -582,6 +798,7 @@ object TableCollisionSimulator {
                         sb.pocketedIn = pocket.id
                         sb.state = BallState(pocket.holeCenter)
                         closePath(sb, pocket.holeCenter)
+                        recorder?.event(clock, ShotMotionEventKind.POCKET, sb.number)
                         if (event.ballIndex == 0) {
                             cueScratchPocket = pocket.id
                             cueEvents += CueBallPathEvent(
@@ -600,6 +817,7 @@ object TableCollisionSimulator {
                     sb.state = CushionContact.rebound(arriving, jaw, table.cloth)
                     if (motion.phaseOf(sb.state) == BallMotionPhase.STATIONARY) continue
                     sb.railBounces++
+                    recorder?.event(clock, ShotMotionEventKind.CUSHION, sb.number)
                     if (event.ballIndex == 0) {
                         cueEvents += CueBallPathEvent(
                             kind = CueBallEventKind.CUSHION,
@@ -645,6 +863,7 @@ object TableCollisionSimulator {
                     sb.state = leaving
                     if (motion.phaseOf(sb.state) == BallMotionPhase.STATIONARY) continue
                     sb.railBounces++
+                    recorder?.event(clock, ShotMotionEventKind.CUSHION, sb.number)
                     if (event.ballIndex == 0) {
                         cueEvents += CueBallPathEvent(
                             kind = CueBallEventKind.CUSHION,
@@ -691,6 +910,7 @@ object TableCollisionSimulator {
                     ballB.state = outcome.struck
                     ballA.ballCollisions++
                     ballB.ballCollisions++
+                    recorder?.event(clock, ShotMotionEventKind.CONTACT, ballA.number, ballB.number)
                     if (cueInvolved) {
                         val other = if (event.indexA == 0) ballB else ballA
                         val cueAfter = simBalls[0].state
@@ -714,7 +934,7 @@ object TableCollisionSimulator {
         for (sb in simBalls) {
             if (sb.active) closePath(sb, sb.state.position)
         }
-        return RunOutcome(cueScratchPocket, truncated = !ballContacts)
+        return RunOutcome(cueScratchPocket, truncated = !ballContacts, endSeconds = clock)
     }
 
     /**

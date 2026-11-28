@@ -1,6 +1,7 @@
 package com.runout.app.tools
 
 import com.runout.app.rules.RulesRepository
+import com.runout.app.ui.stageMomentSeconds
 import com.runout.engine.model.EightBallGroup
 import com.runout.engine.model.GameRulesState
 import com.runout.engine.model.GameType
@@ -401,6 +402,9 @@ class PracticeToolsAndTutorialsTest {
         }
     }
 
+    /** Scenarios whose simulated object ball does not drop into the pocket aimed at (a safety, not a pot). */
+    private val scenariosWhereTheSimulatedTargetDoesNotDrop = setOf("walkthrough-8ball-legal-safety-rail-rule")
+
     @Test
     fun walkthroughsAndTutorialsHaveVisualStagesAndValid3DTimelines() {
         val walkthroughs = TutorialsAndDrillsCatalog.eightBallWalkthroughs()
@@ -446,7 +450,8 @@ class PracticeToolsAndTutorialsTest {
             val behindCue = Camera3DOrbitSpec.behindCueView(timeline.compensatedAim.geometricAim.aimDirection)
             val allCameras = cameras + behindCue
 
-            val sampleProgresses = stages.map { it.frameProgress } + timeline.impactProgressFraction
+            val sampleProgresses = stages.map { timeline.progressAtTime(stageMomentSeconds(timeline, it)) } +
+                stages.map { it.frameProgress } + timeline.impactProgressFraction
             for (progress in sampleProgresses) {
                 val frame = timeline.sampleAtProgress(progress)
                 assertTrue(frame.timestampSeconds.isFinite())
@@ -497,10 +502,18 @@ class PracticeToolsAndTutorialsTest {
             val startFrame = timeline.sampleAtProgress(0.0)
             assertTrue(startFrame.cueStickVisible, "$id frame 0.0 should show cue stick")
             val endFrame = timeline.sampleAtProgress(1.0)
-            assertTrue(
+            // The animation shows what the simulation computes: the target drops exactly when the simulation drops it.
+            assertEquals(
+                timeline.targetPocketedIn != null,
                 targetBallNumber in endFrame.pocketedBallNumbers,
-                "$id frame 1.0 should pocket target ball #$targetBallNumber",
+                "$id frame 1.0 should show the simulated fate of target ball #$targetBallNumber",
             )
+            if (id !in scenariosWhereTheSimulatedTargetDoesNotDrop) {
+                assertTrue(
+                    timeline.targetPottedInAimedPocket,
+                    "$id frame 1.0 should pocket target ball #$targetBallNumber in the pocket aimed at",
+                )
+            }
             assertEquals(0.0, endFrame.cueBallSpeedMps, 1e-6)
         }
 

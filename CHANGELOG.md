@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.12] - 2026-11-28
+
+### Improved
+- **Tutorials Play the Real Shot:** The 3D tutorial and walkthrough player now replays the shot exactly as the physics computes it, in real time: true speeds, the slide turning into roll, cushion losses, and misses shown as misses. Play at 1×, 2× or 4×, scrub the timeline, or jump to the next contact with Next event. A line under the player says what happened to the shot.
+
 ## [0.2.11] - 2026-11-28
 
 ### Added

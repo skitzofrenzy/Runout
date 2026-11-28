@@ -17,6 +17,9 @@ enum class ShotAnimationPhase {
 
 /**
  * Sampled kinematic snapshot of the table, balls, cue stick, and path trails at [progressFraction].
+ *
+ * [balls] holds the balls still on the table; [pocketedBallNumbers] those that have dropped into a pocket. Speeds are
+ * the balls' speeds over the cloth at that moment.
  */
 data class ShotTimelineFrame(
     val progressFraction: Double,
@@ -37,30 +40,89 @@ data class ShotTimelineFrame(
 )
 
 /**
- * Precomputed kinematic timeline for a single shot from cue address through ball rest.
+ * Timeline of a single shot from cue address through ball rest, in real time.
  *
- * All distances are in SI metres, durations in seconds, and angles in radians.
+ * The cue stick's stroke takes [strikeDurationSeconds]. The cue ball then leaves the tip and runs to the object
+ * ball for [approachDurationSeconds], sliding and then rolling under [BallMotion], the time the simulation
+ * ([SpinPhysics.computePreImpactCueState] describes the same law) assumes for its speed and spin on arrival. From
+ * the contact on, every ball's position at a time comes from the simulation of the shot ([ShotMotion]): its
+ * closed-form stretches between events, so the speeds, the change from slide to roll, the losses at cushions and a
+ * miss are what the simulator computed. Nothing is eased or clamped; [totalDurationSeconds] is when the last ball
+ * stops.
+ *
+ * Progress `0.0..1.0` is linear in time. A shot whose cue ball stops short of the object ball ends there
+ * ([reachesObjectBall] is false). All distances are in SI metres, durations in seconds, and angles in radians.
  */
-class ShotAnimationTimeline(
+class ShotAnimationTimeline internal constructor(
     val initialLayout: TableLayout,
     val targetBall: Ball,
     val pocket: PocketSpec,
     val compensatedAim: SpinCompensatedAim,
-    val cueBallTrajectory: CueBallTrajectory,
+    val simulation: PostShotTableSimulation,
     val cueSpeedMps: Double,
     val tip: TipOffset,
     val strikeDurationSeconds: Double,
+    private val cueLaunchState: BallState,
+    private val approachMotion: BallMotion,
     val approachDurationSeconds: Double,
-    val objectPocketDurationSeconds: Double,
-    val cueLeaveDurationSeconds: Double,
-    val totalDurationSeconds: Double,
 ) {
-    /**
-     * Normalized progress fraction `[0.05, 0.85]` at which the cue ball reaches ghost-ball impact.
-     */
+    /** The cue ball's path from the contact on, as simulated. */
+    val cueBallTrajectory: CueBallTrajectory get() = simulation.cueBallTrajectory
+
+    private val shotMotion: ShotMotion? = simulation.motion
+
+    /** Seconds from the contact until the last ball stops; `0.0` when the cue ball stops short. */
+    val postImpactDurationSeconds: Double = shotMotion?.durationSeconds ?: 0.0
+
+    /** Time of the cue ball's contact with the object ball (the end of its run), seconds from the start. */
+    val impactTimeSeconds: Double = strikeDurationSeconds + approachDurationSeconds
+
+    val totalDurationSeconds: Double = impactTimeSeconds + postImpactDurationSeconds
+
+    /** Whether the cue ball gets to the object ball; false when it stops short of it. */
+    val reachesObjectBall: Boolean get() = shotMotion != null
+
+    /** True when the simulation ran out of events and ran the later part without contacts between balls. */
+    val truncated: Boolean get() = simulation.truncated
+
+    /** Pocket the simulation drops the object ball into (not necessarily the one aimed at), or `null`. */
+    val targetPocketedIn: PocketId? get() = simulation.targetBallTrajectory?.pocketedIn
+
+    /** True when the simulation drops the object ball into the pocket aimed at. */
+    val targetPottedInAimedPocket: Boolean get() = targetPocketedIn == pocket.id
+
+    /** True when the simulation drops the cue ball into a pocket. */
+    val cueBallScratches: Boolean get() = simulation.cueBallTrajectory.hitsScratchPocket != null
+
+    /** Progress fraction `0.0..1.0` of the cue ball's contact with the object ball. */
     val impactProgressFraction: Double =
-        ((strikeDurationSeconds + approachDurationSeconds) / totalDurationSeconds.coerceAtLeast(1e-6))
-            .coerceIn(0.05, 0.85)
+        (impactTimeSeconds / totalDurationSeconds.coerceAtLeast(1e-6)).coerceIn(0.0, 1.0)
+
+    /**
+     * Times, in seconds from the start and in order, at which something happens: the cue ball leaves the tip, meets the
+     * object ball, every later event of the simulation (a ball slides to a roll, meets a ball or a cushion, drops into
+     * a pocket, stops; events less than 0.03 s apart count once) and the end. A player skips from one to the next.
+     */
+    val eventTimesSeconds: List<Double> = buildList {
+        add(strikeDurationSeconds)
+        if (reachesObjectBall) add(impactTimeSeconds)
+        for (event in shotMotion?.events.orEmpty()) {
+            val time = impactTimeSeconds + event.timeSeconds
+            if (time - last() >= MIN_EVENT_SPACING_SECONDS && time < totalDurationSeconds) add(time)
+        }
+        if (totalDurationSeconds - last() >= MIN_EVENT_SPACING_SECONDS || size == 1) add(totalDurationSeconds)
+    }
+
+    /** First event time later than [timeSeconds], or `null` at or after the last. */
+    fun nextEventTimeAfter(timeSeconds: Double): Double? =
+        eventTimesSeconds.firstOrNull { it > timeSeconds + 1e-6 }
+
+    /** Time in seconds of progress [progressFraction] (`0.0..1.0`; progress is linear in time). */
+    fun timeAtProgress(progressFraction: Double): Double = progressFraction.coerceIn(0.0, 1.0) * totalDurationSeconds
+
+    /** Progress fraction of [timeSeconds]. */
+    fun progressAtTime(timeSeconds: Double): Double =
+        (timeSeconds / totalDurationSeconds.coerceAtLeast(1e-6)).coerceIn(0.0, 1.0)
 
     private val initialCuePos: Vec2 =
         initialLayout.cueBall()?.position ?: compensatedAim.geometricAim.cueBallPos
@@ -68,33 +130,26 @@ class ShotAnimationTimeline(
     private val cueBallRadius: Double =
         initialLayout.cueBall()?.radiusMeters ?: initialLayout.table.ballRadiusMeters
 
-    private val ghostPos: Vec2 = compensatedAim.compensatedGhostBallCenter
-
     private val aimDir: Vec2 = run {
-        val delta = ghostPos - initialCuePos
+        val delta = compensatedAim.compensatedGhostBallCenter - initialCuePos
         if (delta.lengthSquared() > 1e-12) delta.normalized() else compensatedAim.geometricAim.aimDirection
     }
 
-    private val postPolyline: List<Vec2> = buildList {
-        add(ghostPos)
-        if (cueBallTrajectory.sampledPoints.size >= 2) {
-            for (pt in cueBallTrajectory.sampledPoints.drop(1)) {
-                if (last().distanceTo(pt) > 1e-9) {
-                    add(pt)
-                }
-            }
-        }
-    }
-
-    private val postPolylineLengthMeters: Double = computePolylineLength(postPolyline)
-
     /**
-     * Samples the shot animation state at normalized progress [progressFraction] (clamped to `0.0..1.0`).
+     * Samples the shot animation state at normalized progress [progressFraction] (clamped to `0.0..1.0`), see
+     * [sampleAtTime].
      */
     fun sampleAtProgress(progressFraction: Double): ShotTimelineFrame {
         val p = progressFraction.coerceIn(0.0, 1.0)
-        val t = p * totalDurationSeconds
-        val impactTime = strikeDurationSeconds + approachDurationSeconds
+        return sampleAtTime(p * totalDurationSeconds)
+    }
+
+    /**
+     * Samples the shot at [timeSeconds] after the start of the cue stroke (clamped to `0.0..totalDurationSeconds`).
+     */
+    fun sampleAtTime(timeSeconds: Double): ShotTimelineFrame {
+        val t = timeSeconds.coerceIn(0.0, totalDurationSeconds)
+        val p = progressAtTime(t)
         val defaultTip = initialCuePos - aimDir * cueBallRadius
         val defaultButt = defaultTip - aimDir * CUE_STICK_LENGTH_METERS
 
@@ -123,99 +178,57 @@ class ShotAnimationTimeline(
             )
         }
 
-        if (t <= impactTime) {
-            val alpha = ((t - strikeDurationSeconds) / approachDurationSeconds.coerceAtLeast(1e-6))
-                .coerceIn(0.0, 1.0)
-            val currentCuePos = initialCuePos.lerp(ghostPos, alpha)
+        val motion = shotMotion
+        if (motion == null || t <= impactTimeSeconds) {
+            val run = approachMotion.advance(cueLaunchState, t - strikeDurationSeconds)
+            val atRest = motion == null && t >= totalDurationSeconds - 1e-9
             val updatedBalls = initialLayout.balls.map { ball ->
-                if (ball.isCueBall) ball.copy(position = currentCuePos) else ball
+                if (ball.isCueBall) ball.copy(position = run.position) else ball
             }
-
             return ShotTimelineFrame(
                 progressFraction = p,
                 timestampSeconds = t,
                 totalDurationSeconds = totalDurationSeconds,
-                phase = ShotAnimationPhase.CUE_BALL_APPROACH,
+                phase = if (atRest) ShotAnimationPhase.BALLS_AT_REST else ShotAnimationPhase.CUE_BALL_APPROACH,
                 balls = updatedBalls,
                 pocketedBallNumbers = emptySet(),
-                cueBallPositionMeters = currentCuePos,
+                cueBallPositionMeters = run.position,
                 targetBallPositionMeters = targetBall.position,
-                cueBallSpeedMps = cueSpeedMps,
+                cueBallSpeedMps = run.velocity.length(),
                 targetBallSpeedMps = 0.0,
                 cueStickVisible = false,
                 cueStickTipMeters = defaultTip,
                 cueStickButtMeters = defaultButt,
-                traveledCuePathPoints = listOf(initialCuePos, currentCuePos),
+                traveledCuePathPoints = listOf(initialCuePos, run.position),
                 traveledObjectPathPoints = listOf(targetBall.position),
             )
         }
 
-        val tPost = (t - impactTime).coerceAtLeast(0.0)
+        // The last instant is the simulation's own last instant, whatever rounding the subtraction gives.
+        val tPost = if (t >= totalDurationSeconds) motion.durationSeconds else t - impactTimeSeconds
         val phase = when {
             tPost <= CONTACT_THROW_WINDOW_SECONDS -> ShotAnimationPhase.CONTACT_AND_THROW
-            p >= 0.999 -> ShotAnimationPhase.BALLS_AT_REST
+            t >= totalDurationSeconds - 1e-9 -> ShotAnimationPhase.BALLS_AT_REST
             else -> ShotAnimationPhase.POST_IMPACT_ROLL
         }
-
-        val pocketed = mutableSetOf<Int>()
-        val safeObjDuration = objectPocketDurationSeconds.coerceAtLeast(1e-6)
-        val isTargetPocketed = tPost >= safeObjDuration - 1e-9
-        // The object ball runs to the pocket's aim point on the mouth line and drops into the hole behind it.
-        val objectTarget = compensatedAim.geometricAim.pocketAimPos
-        val objDist = targetBall.position.distanceTo(objectTarget)
-        val targetPos: Vec2?
-        val targetSpeed: Double
-        val traveledObjectPoints: List<Vec2>
-
-        if (isTargetPocketed) {
-            pocketed += targetBall.number
-            targetPos = null
-            targetSpeed = 0.0
-            traveledObjectPoints = listOf(targetBall.position, objectTarget, pocket.holeCenter)
-        } else {
-            val vObj = (tPost / safeObjDuration).coerceIn(0.0, 1.0)
-            val sObj = (1.12 * vObj - 0.12 * vObj * vObj).coerceIn(0.0, 1.0)
-            val objPos = targetBall.position.lerp(objectTarget, sObj)
-            targetPos = objPos
-            targetSpeed = if (phase == ShotAnimationPhase.BALLS_AT_REST) {
-                0.0
-            } else {
-                (objDist / safeObjDuration) * (1.12 - 0.24 * vObj)
-            }
-            traveledObjectPoints = listOf(targetBall.position, objPos)
-        }
-
-        val safeCueLeaveDuration = cueLeaveDurationSeconds.coerceAtLeast(1e-6)
-        val uCue = (tPost / safeCueLeaveDuration).coerceIn(0.0, 1.0)
-        val sCue = 1.0 - (1.0 - uCue).pow(2)
-        val (currentCuePos, postTraveled) = samplePolylineAtFraction(postPolyline, postPolylineLengthMeters, sCue)
-
-        if (cueBallTrajectory.hitsScratchPocket != null && uCue >= 1.0 - 1e-9) {
-            pocketed += 0
-        }
-
-        val cueSpeed = if (phase == ShotAnimationPhase.BALLS_AT_REST || postPolylineLengthMeters <= 1e-6) {
-            0.0
-        } else {
-            (2.0 * postPolylineLengthMeters / safeCueLeaveDuration) * (1.0 - uCue)
-        }
-
-        val traveledCue = buildList {
-            add(initialCuePos)
-            for (pt in postTraveled) {
-                if (last().distanceTo(pt) > 1e-9) {
-                    add(pt)
-                }
-            }
-        }
+        val states = motion.statesAt(tPost).associateBy { it.ballNumber }
+        val pocketed = states.values.filter { !it.onTable }.map { it.ballNumber }.toSet()
+        val cue = states[0]
+        val target = states[targetBall.number]
 
         val updatedBalls = initialLayout.balls.mapNotNull { ball ->
+            val state = states[ball.number]
             when {
-                ball.number in pocketed -> null
-                ball.isCueBall -> ball.copy(position = currentCuePos)
-                ball.number == targetBall.number && targetPos != null -> ball.copy(position = targetPos)
-                else -> ball
+                state == null -> ball
+                !state.onTable -> null
+                else -> ball.copy(position = state.state.position)
             }
+        }
+
+        fun trail(ballNumber: Int, start: Vec2, state: BallStateAtTime?): List<Vec2> = buildList {
+            add(start)
+            for (point in motion.pathUntil(ballNumber, tPost)) if (last().distanceTo(point) > 1e-9) add(point)
+            if (state != null && !state.onTable && last().distanceTo(state.state.position) > 1e-9) add(state.state.position)
         }
 
         return ShotTimelineFrame(
@@ -225,15 +238,15 @@ class ShotAnimationTimeline(
             phase = phase,
             balls = updatedBalls,
             pocketedBallNumbers = pocketed,
-            cueBallPositionMeters = currentCuePos,
-            targetBallPositionMeters = targetPos,
-            cueBallSpeedMps = cueSpeed,
-            targetBallSpeedMps = targetSpeed,
+            cueBallPositionMeters = cue?.state?.position ?: initialCuePos,
+            targetBallPositionMeters = if (target == null) targetBall.position else if (target.onTable) target.state.position else null,
+            cueBallSpeedMps = if (cue != null && cue.onTable) cue.state.velocity.length() else 0.0,
+            targetBallSpeedMps = if (target != null && target.onTable) target.state.velocity.length() else 0.0,
             cueStickVisible = false,
             cueStickTipMeters = defaultTip,
             cueStickButtMeters = defaultButt,
-            traveledCuePathPoints = traveledCue,
-            traveledObjectPathPoints = traveledObjectPoints,
+            traveledCuePathPoints = trail(0, initialCuePos, cue),
+            traveledObjectPathPoints = trail(targetBall.number, targetBall.position, target),
         )
     }
 
@@ -254,6 +267,7 @@ class ShotAnimationTimeline(
         private const val CUE_STICK_LENGTH_METERS: Double = 1.45
         private const val MAX_CUE_PULLBACK_METERS: Double = 0.18
         private const val CONTACT_THROW_WINDOW_SECONDS: Double = 0.04
+        private const val MIN_EVENT_SPACING_SECONDS: Double = 0.03
 
         private fun computeCuePullbackMeters(uStrike: Double, cueRadius: Double): Double {
             val contactDist = cueRadius.coerceIn(0.01, MAX_CUE_PULLBACK_METERS)
@@ -268,54 +282,6 @@ class ShotAnimationTimeline(
                 val accelF = f * f
                 MAX_CUE_PULLBACK_METERS + (contactDist - MAX_CUE_PULLBACK_METERS) * accelF
             }
-        }
-
-        private fun computePolylineLength(points: List<Vec2>): Double {
-            if (points.size < 2) return 0.0
-            var total = 0.0
-            for (i in 0 until points.lastIndex) {
-                total += points[i].distanceTo(points[i + 1])
-            }
-            return total
-        }
-
-        private fun samplePolylineAtFraction(
-            points: List<Vec2>,
-            totalLength: Double,
-            fraction: Double,
-        ): Pair<Vec2, List<Vec2>> {
-            if (points.isEmpty()) return Vec2.ZERO to emptyList()
-            if (points.size == 1 || totalLength <= 1e-9) {
-                return points.first() to listOf(points.first())
-            }
-            val clampedFraction = fraction.coerceIn(0.0, 1.0)
-            val targetDist = clampedFraction * totalLength
-            val traveled = mutableListOf(points.first())
-            var accumulated = 0.0
-
-            for (i in 0 until points.lastIndex) {
-                val segStart = points[i]
-                val segEnd = points[i + 1]
-                val segLen = segStart.distanceTo(segEnd)
-                if (accumulated + segLen >= targetDist - 1e-9) {
-                    val tSeg = if (segLen > 1e-12) {
-                        ((targetDist - accumulated) / segLen).coerceIn(0.0, 1.0)
-                    } else {
-                        1.0
-                    }
-                    val pos = segStart.lerp(segEnd, tSeg)
-                    if (traveled.last().distanceTo(pos) > 1e-9) {
-                        traveled += pos
-                    }
-                    return pos to traveled
-                }
-                accumulated += segLen
-                if (traveled.last().distanceTo(segEnd) > 1e-9) {
-                    traveled += segEnd
-                }
-            }
-
-            return points.last() to traveled
         }
     }
 }
@@ -383,8 +349,13 @@ object ShotTimelineAnimator {
     private const val DEFAULT_STRIKE_DURATION_SECONDS: Double = 0.22
 
     /**
-     * Builds a complete [ShotAnimationTimeline] for potting [targetBallNumber] into [pocketId],
-     * or returns `null` if required balls/pockets are missing or the cut is impossible.
+     * Builds a complete [ShotAnimationTimeline] for aiming at [targetBallNumber] to pot it in [pocketId], or returns
+     * `null` if required balls/pockets are missing or the cut is impossible.
+     *
+     * The shot is simulated once, with every ball of [layout], from the cue ball's arrival at the compensated ghost
+     * ball ([SpinPhysics.solveCompensatedAim]) to rest ([TableCollisionSimulator.simulatePostImpact]), and the timeline
+     * replays that simulation. Whether the ball drops is therefore the simulation's answer: see
+     * [ShotAnimationTimeline.targetPottedInAimedPocket].
      */
     fun buildTimeline(
         layout: TableLayout,
@@ -418,50 +389,76 @@ object ShotTimelineAnimator {
             table = layout.table,
         ) ?: return null
 
-        val traj = SpinPhysics.traceCueBallPathWithSpin(
-            aim = geom,
+        // The shooter aims at the compensated ghost ball: the cue ball arrives there along the line from where it stands,
+        // and the contact there sends the object ball along the pot line.
+        val toGhost = comp.compensatedGhostBallCenter - cueBall.position
+        val ghostDistance = toGhost.length()
+        val aim = if (ghostDistance > 1e-9) {
+            geom.copy(
+                ghostBallCenter = comp.compensatedGhostBallCenter,
+                aimDirection = toGhost / ghostDistance,
+                cueToGhostDistanceMeters = ghostDistance,
+            )
+        } else {
+            geom
+        }
+        val simulation = TableCollisionSimulator.simulatePostImpact(
+            layout = layout,
+            targetBall = targetBall,
+            aim = aim,
             cueSpeedMps = safeSpeed,
             tip = tip,
-            table = layout.table,
-            ballRadiusMeters = cueBall.radiusMeters,
+            recordMotion = true,
         )
+        if (simulation.motion == null && !simulation.cueBallStoppedBeforeImpact) return null
 
-        val strikeDurationSeconds = DEFAULT_STRIKE_DURATION_SECONDS
-        val approachDurationSeconds =
-            (geom.cueToGhostDistanceMeters / safeSpeed.coerceAtLeast(0.4)).coerceIn(0.12, 1.8)
-        val objLaunchSpeed = (safeSpeed * cos(geom.cutAngleRadians).coerceAtLeast(0.25)).coerceAtLeast(0.35)
-        val objectPocketDurationSeconds =
-            (geom.objectToPocketDistanceMeters / objLaunchSpeed).coerceIn(0.15, 2.2)
-
-        val cueLeaveLength = computeCueLeaveLength(comp.compensatedGhostBallCenter, traj.sampledPoints)
-        val cueLeaveDurationSeconds = if (cueLeaveLength <= 1e-4) {
-            0.20
+        val approachMotion = BallMotion(layout.table.cloth)
+        val launchSpeed = safeSpeed
+        val cueLaunchState = BallState(
+            position = cueBall.position,
+            velocity = aim.aimDirection * launchSpeed,
+            spinVelocity = aim.aimDirection * (SpinPhysics.initialSpinFactorForTip(tip) * launchSpeed),
+        )
+        val approachDurationSeconds = if (simulation.cueBallStoppedBeforeImpact) {
+            approachMotion.timeToStop(cueLaunchState)
         } else {
-            (cueLeaveLength / (safeSpeed * 0.42).coerceAtLeast(0.45)).coerceIn(0.20, 2.6)
+            timeToCover(approachMotion, cueLaunchState, ghostDistance) ?: approachMotion.timeToStop(cueLaunchState)
         }
-
-        val preImpactDuration = strikeDurationSeconds + approachDurationSeconds
-        val postImpactDuration = maxOf(
-            objectPocketDurationSeconds,
-            cueLeaveDurationSeconds,
-            preImpactDuration * 0.22,
-        )
-        val totalDurationSeconds = preImpactDuration + postImpactDuration
 
         return ShotAnimationTimeline(
             initialLayout = layout,
             targetBall = targetBall,
             pocket = pocket,
             compensatedAim = comp,
-            cueBallTrajectory = traj,
+            simulation = simulation,
             cueSpeedMps = safeSpeed,
             tip = tip,
-            strikeDurationSeconds = strikeDurationSeconds,
+            strikeDurationSeconds = DEFAULT_STRIKE_DURATION_SECONDS,
+            cueLaunchState = cueLaunchState,
+            approachMotion = approachMotion,
             approachDurationSeconds = approachDurationSeconds,
-            objectPocketDurationSeconds = objectPocketDurationSeconds,
-            cueLeaveDurationSeconds = cueLeaveDurationSeconds,
-            totalDurationSeconds = totalDurationSeconds,
         )
+    }
+
+    /**
+     * Time a ball launched in [state] along a straight line takes to cover [distanceMeters] on open cloth, through its
+     * slide and roll; `null` if it stops first. A ball whose slip is along its velocity (the cue ball struck on its
+     * vertical axis) moves straight in both.
+     */
+    private fun timeToCover(motion: BallMotion, state: BallState, distanceMeters: Double): Double? {
+        if (distanceMeters <= 1e-9) return 0.0
+        var current = state
+        var remaining = distanceMeters
+        var elapsed = 0.0
+        repeat(3) {
+            motion.timeToTravelStraight(current, remaining)?.let { return elapsed + it }
+            val phase = motion.phaseDuration(current)
+            if (!phase.isFinite()) return null
+            remaining -= motion.positionAt(current, phase).distanceTo(current.position)
+            elapsed += phase
+            current = motion.endOfPhase(current)
+        }
+        return null
     }
 
     /**
@@ -525,14 +522,5 @@ object ShotTimelineAnimator {
             depthMeters = depth,
             apparentRadiusNormalized = apparentRadiusNormalized,
         )
-    }
-
-    private fun computeCueLeaveLength(ghostPos: Vec2, points: List<Vec2>): Double {
-        if (points.size < 2) return 0.0
-        var total = ghostPos.distanceTo(points[1])
-        for (i in 1 until points.lastIndex) {
-            total += points[i].distanceTo(points[i + 1])
-        }
-        return total
     }
 }
