@@ -130,6 +130,7 @@ data class TableSpecDto(
     val kind: String,
     val pocketPreset: String? = null,
     val ballContact: BallContactParamsDto,
+    val hardShotLimitMps: Double? = null,
 ) {
     fun toDomain(): TableSpec = TableSpec(
         lengthMeters = lengthMeters,
@@ -141,6 +142,7 @@ data class TableSpecDto(
         kind = TableKind.valueOf(kind),
         pocketPreset = pocketPreset?.let { raw -> PocketPreset.entries.firstOrNull { it.name == raw } },
         ballContact = ballContact.toDomain(),
+        hardShotLimitMps = hardShotLimitMps,
     )
 
     companion object {
@@ -154,6 +156,7 @@ data class TableSpecDto(
             kind = t.kind.name,
             pocketPreset = t.pocketPreset?.name,
             ballContact = BallContactParamsDto.fromDomain(t.ballContact),
+            hardShotLimitMps = t.hardShotLimitMps,
         )
     }
 }

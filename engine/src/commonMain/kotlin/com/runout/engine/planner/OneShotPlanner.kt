@@ -12,6 +12,7 @@ import com.runout.engine.physics.CueBallPath
 import com.runout.engine.physics.CueBallSpinPreset
 import com.runout.engine.physics.GhostBallAiming
 import com.runout.engine.physics.SpinPhysics
+import com.runout.engine.physics.TableCollisionSimulator
 import com.runout.engine.physics.TrajectoryPath
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -39,6 +40,9 @@ import kotlin.math.roundToInt
  * - **scratch** is [ALL_SCRATCH_PENALTY_FACTOR] when the cue ball's path scratches; **draw** is
  *   `1 - `[LOW_DRAW_SCORE_PENALTY] for a draw stroke by a player with little draw; **reach** is `1 - 0.35` when the
  *   cue ball would stop short of the object ball.
+ *
+ * A table with a hard-shot limit ([TableSpec.hardShotLimitMps]) drops every stroke whose simulation has a ball meet a
+ * cushion faster than the limit, so a pot with no stroke under it is not recommended.
  */
 object OneShotPlanner {
     private val SPIN_CANDIDATES: List<CueBallSpinPreset> = listOf(
@@ -263,6 +267,11 @@ object OneShotPlanner {
                     cueToGhostDistanceMeters = aim.cueToGhostDistanceMeters,
                     table = table,
                 ) ?: continue
+                // A table with a hard-shot limit: a stroke that sends any ball into a cushion faster than it is dropped.
+                if (table.hardShotLimitMps != null) {
+                    val simulation = TableCollisionSimulator.simulatePostImpact(layout, targetBall, aim, speedMps, tip)
+                    if (table.ballLeavesTable(simulation)) continue
+                }
                 val chosenPath = paths.getValue(spin)
                 val scratches = chosenPath.hitsScratchPocket != null
                 val cueStop = chosenPath.points.lastOrNull() ?: aim.ghostBallCenter

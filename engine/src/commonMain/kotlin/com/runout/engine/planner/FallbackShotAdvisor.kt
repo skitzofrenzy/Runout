@@ -311,6 +311,7 @@ object FallbackShotAdvisor {
         for (speedUnits in speeds) {
             val speed = profile.speedForUnits(speedUnits)
             val compensated = compensateThrow(table, cue, first, second, geometry, speed) ?: continue
+            if (table.hardShotLimitMps != null && strokeExceedsHardShotLimit(layout, cue, first, compensated, speed)) continue
             val sigma = profile.cueLineSpreadAt(speed)
             val p = combinationProbability(table, profile, cue, first, second, pocket, geometry, compensated, speed, sigma)
             // Equal chances (within 0.2 %): the pace closer to medium.
@@ -341,6 +342,28 @@ object FallbackShotAdvisor {
             reason = "${lead("No direct pot", weakPotPercent)}: play ball #${first.number} into ball #${second.number} " +
                 "and send #${second.number} into the ${pocket.id.displayName} pocket ($pct% to make).",
         )
+    }
+
+    /**
+     * True when the centre-ball stroke of [geometry] at [speedMps], simulated over the whole of [layout], sends a ball
+     * into a cushion faster than the table's hard-shot limit.
+     */
+    private fun strokeExceedsHardShotLimit(
+        layout: TableLayout,
+        cue: Ball,
+        first: Ball,
+        geometry: CombinationGeometry,
+        speedMps: Double,
+    ): Boolean {
+        val table = layout.table
+        val aim = GhostBallAiming.computeAimGeometryToPoint(
+            cueBall = cue,
+            objectBall = first,
+            targetPoint = first.position + geometry.firstDirection,
+            otherBalls = layout.balls,
+            table = table,
+        )
+        return table.ballLeavesTable(TableCollisionSimulator.simulatePostImpact(layout, first, aim, speedMps, TipOffset()))
     }
 
     /** The combination advice for one choice of balls and pocket, or `null` when it cannot be played (clear legs, cuts). */
@@ -592,7 +615,7 @@ object FallbackShotAdvisor {
         direction: Vec2,
         speedMps: Double,
     ): KickTrace? {
-        val path = TableCollisionSimulator.traceCueBall(
+        val measured = TableCollisionSimulator.traceCueBallMeasured(
             table = layout.table,
             cueState = BallState(cue.position, direction * speedMps),
             cueRadius = cue.radiusMeters,
@@ -602,6 +625,9 @@ object FallbackShotAdvisor {
             obstacleBalls = listOf(target),
             maxCushions = 1,
         )
+        // A kick that sends a ball into a cushion faster than the table's hard-shot limit is not offered.
+        if (layout.table.exceedsHardShotLimit(measured.maxCushionImpactSpeedMps)) return null
+        val path = measured.trajectory
         if (path.hitsScratchPocket != null || path.ballContacts < 1 || path.cushionContacts < 1) return null
         val vertices = path.points
         val contactIndex = vertices.indexOfFirst {
@@ -762,7 +788,10 @@ object FallbackShotAdvisor {
         return hidden.toDouble() / total
     }
 
-    /** The table a safety stroke leaves, or `null` when the stroke is not a legal safety. */
+    /**
+     * The table a safety stroke leaves, or `null` when the stroke is not a legal safety (a scratch, a ball dropped, no
+     * ball reaching a cushion) or sends a ball into a cushion faster than the table's hard-shot limit.
+     */
     private fun safetyResult(
         layout: TableLayout,
         target: Ball,
@@ -772,6 +801,7 @@ object FallbackShotAdvisor {
     ): TableLayout? {
         val sim = TableCollisionSimulator.simulatePostImpact(layout, target, aim, speedMps, tip)
         if (sim.cueBallStoppedBeforeImpact || sim.cueBallTrajectory.hitsScratchPocket != null) return null
+        if (layout.table.ballLeavesTable(sim)) return null
         if (sim.targetBallPotted || sim.disturbedBalls.any { it.pocketedIn != null }) return null
         // After the contact some ball must reach a cushion.
         val r = layout.table.ballRadiusMeters

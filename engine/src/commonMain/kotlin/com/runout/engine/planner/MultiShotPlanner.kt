@@ -9,6 +9,7 @@ import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.PocketId
 import com.runout.engine.model.PocketSpec
 import com.runout.engine.model.TableLayout
+import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.AimGeometry
 import com.runout.engine.physics.DisplacedBallPath
 import com.runout.engine.physics.GhostBallAiming
@@ -52,8 +53,9 @@ enum class ShotDifficultyTier(val label: String) {
  * that ends the rack or has no next shot. [RunoutPlan.cumulativeRunoutProbability] multiplies it in for every step but
  * the last.
  *
- * [legalAsPlanned] is true when the nominal simulation pots the target in the intended pocket, drops no other ball and
- * does not scratch. The planner only returns such steps unless the caller asked for a first shot that need not be
+ * [legalAsPlanned] is true when the nominal simulation pots the target in the intended pocket, drops no other ball,
+ * does not scratch and has no ball meet a cushion faster than the table's hard-shot limit
+ * ([TableSpec.hardShotLimitMps]). The planner only returns such steps unless the caller asked for a first shot that need not be
  * ([MultiShotPlanner.planRunout]'s `allowHighScratchFirstShot`).
  */
 data class PlannedShotStep(
@@ -1199,7 +1201,8 @@ object MultiShotPlanner {
     /**
      * Simulates one candidate stroke. Unless [allowHighScratch] is set, a shot is only kept when the nominal
      * simulation pots the target in the intended pocket, drops no other ball (no plan counts on a carom, and in 8-ball
-     * an early 8 loses), the nominal cue ball does not scratch ([legalAsPlanned]), and the scratch probability stays
+     * an early 8 loses), the nominal cue ball does not scratch and no ball meets a cushion faster than the table's
+     * hard-shot limit ([legalAsPlanned]), and the scratch probability stays
      * below [MAX_SCRATCH_PROBABILITY]; the simulations stop as soon as one of these fails. When [excludesMake] says the
      * stroke's make probability (computed before any simulation) cannot reach the search's bound, the stroke is
      * returned [ShotEvaluation.pruned] without being simulated.
@@ -1253,22 +1256,24 @@ object MultiShotPlanner {
             cueSpeedMps = cueSpeed,
             tip = tip,
             playerProfile = profile,
-            keepNominal = { simulation -> allowHighScratch || legalAsPlanned(simulation, pocket) },
+            keepNominal = { simulation -> allowHighScratch || legalAsPlanned(simulation, pocket, layout.table) },
             maxScratchProbability = if (allowHighScratch) Double.POSITIVE_INFINITY else MAX_SCRATCH_PROBABILITY,
         ) ?: return null
-        val legal = uncertainty.postShotSimulation?.let { legalAsPlanned(it, pocket) } ?: false
+        val legal = uncertainty.postShotSimulation?.let { legalAsPlanned(it, pocket, layout.table) } ?: false
         if (!allowHighScratch && !legal) return null
         return ShotEvaluation(compensated, uncertainty, cueSpeed, legal)
     }
 
     /**
-     * Whether the nominal [simulation] plays the shot as planned: the target drops in [pocket], no other ball drops and
-     * the cue ball does not scratch.
+     * Whether the nominal [simulation] plays the shot as planned: the target drops in [pocket], no other ball drops, the
+     * cue ball does not scratch and no ball meets a cushion faster than the table's hard-shot limit
+     * ([TableSpec.ballLeavesTable]; a table with no limit never rejects a stroke for it).
      */
-    private fun legalAsPlanned(simulation: PostShotTableSimulation, pocket: PocketSpec): Boolean =
+    private fun legalAsPlanned(simulation: PostShotTableSimulation, pocket: PocketSpec, table: TableSpec): Boolean =
         ExecutionErrorModel.pottedAsIntended(simulation, pocket) &&
             simulation.cueBallTrajectory.hitsScratchPocket == null &&
-            simulation.disturbedBalls.none { it.pocketedIn != null }
+            simulation.disturbedBalls.none { it.pocketedIn != null } &&
+            !table.ballLeavesTable(simulation)
 
     // ---------------------------------------------------------------------------------------------
     // Rules and layout advance

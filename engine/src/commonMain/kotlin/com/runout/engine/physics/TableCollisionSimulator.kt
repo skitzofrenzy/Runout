@@ -8,6 +8,7 @@ import com.runout.engine.model.PocketSpec
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -70,6 +71,12 @@ data class CueBallPathEvent(
  * [truncated] is true when the event budget ran out with balls still moving. The balls were then each run on to rest
  * against the cushions and pockets alone, without further contacts between balls, so [resultingLayout] holds rest
  * positions, but the later part of the shot is not the full simulation.
+ *
+ * [maxCushionImpactSpeedMps] is the fastest any ball (the cue ball, the object ball or any other ball that moves) met a
+ * cushion in this simulation, measured as the full speed of the ball's centre (normal and tangential parts together)
+ * just before the contact, `0` when no ball touched a cushion. A contact counts when it presses on the ball, as a bounce
+ * does (see [CushionContact.MIN_APPROACH_SPEED_MPS]); a ball drifting along a rail does not. A pocket jaw that turns a
+ * ball away counts as a cushion. See [com.runout.engine.model.TableSpec.ballLeavesTable].
  */
 data class PostShotTableSimulation(
     val cueBallTrajectory: CueBallTrajectory,
@@ -81,6 +88,7 @@ data class PostShotTableSimulation(
     val cueBallEvents: List<CueBallPathEvent> = emptyList(),
     val truncated: Boolean = false,
     val motion: ShotMotion? = null,
+    val maxCushionImpactSpeedMps: Double = 0.0,
 )
 
 /** Kind of an event of a simulated shot, see [ShotMotionEvent]. */
@@ -332,7 +340,12 @@ object TableCollisionSimulator {
     }
 
     /** What the event loop reports besides the balls' own states. */
-    private class RunOutcome(val cueScratchPocket: PocketId?, val truncated: Boolean, val endSeconds: Double)
+    private class RunOutcome(
+        val cueScratchPocket: PocketId?,
+        val truncated: Boolean,
+        val endSeconds: Double,
+        val maxCushionImpactSpeedMps: Double,
+    )
 
     private sealed interface SimEvent {
         val time: Double
@@ -464,6 +477,7 @@ object TableCollisionSimulator {
         var truncated = false
         val recorder = if (recordMotion) MotionRecorder(simBalls) else null
         var endSeconds = 0.0
+        var maxCushionImpactSpeed = 0.0
         if (cueScratchPocket == null) {
             val outcome = run(
                 table = table,
@@ -476,6 +490,7 @@ object TableCollisionSimulator {
             cueScratchPocket = outcome.cueScratchPocket
             truncated = outcome.truncated
             endSeconds = outcome.endSeconds
+            maxCushionImpactSpeed = outcome.maxCushionImpactSpeedMps
         }
 
         val surviving = simBalls.filter { it.number == 0 || it.active }
@@ -540,6 +555,7 @@ object TableCollisionSimulator {
             cueBallEvents = cueEvents.toList(),
             truncated = truncated,
             motion = recorder?.finish(endSeconds, BallMotion(table.cloth)),
+            maxCushionImpactSpeedMps = maxCushionImpactSpeed,
         )
     }
 
@@ -559,7 +575,27 @@ object TableCollisionSimulator {
         maxCushions: Int = Int.MAX_VALUE,
         maxEvents: Int = defaultMaxEvents(obstacleBalls.size + 1),
         cueMassKg: Double = Ball.DEFAULT_POOL_BALL_MASS_KG,
-    ): CueBallTrajectory {
+    ): CueBallTrajectory = traceCueBallMeasured(
+        table, cueState, cueRadius, spin, initialDeflectionAngleRad, rollingDeflectionAngleRad,
+        obstacleBalls, maxCushions, maxEvents, cueMassKg,
+    ).trajectory
+
+    /** A cue-ball trace and the fastest any ball in it met a cushion ([PostShotTableSimulation.maxCushionImpactSpeedMps]). */
+    internal class MeasuredCueTrace(val trajectory: CueBallTrajectory, val maxCushionImpactSpeedMps: Double)
+
+    /** [traceCueBall], with the fastest cushion contact of the cue ball and of the [obstacleBalls] it sets moving. */
+    internal fun traceCueBallMeasured(
+        table: TableSpec,
+        cueState: BallState,
+        cueRadius: Double,
+        spin: CueBallSpinPreset,
+        initialDeflectionAngleRad: Double,
+        rollingDeflectionAngleRad: Double,
+        obstacleBalls: List<Ball> = emptyList(),
+        maxCushions: Int = Int.MAX_VALUE,
+        maxEvents: Int = defaultMaxEvents(obstacleBalls.size + 1),
+        cueMassKg: Double = Ball.DEFAULT_POOL_BALL_MASS_KG,
+    ): MeasuredCueTrace {
         val start = cueState.position
         val cue = SimBall(0, cueRadius, start, cueState, cueMassKg)
         val balls = ArrayList<SimBall>(obstacleBalls.size + 1)
@@ -571,6 +607,7 @@ object TableCollisionSimulator {
         }
         var scratch = detectPocketAtPoint(start, table.pockets, cueRadius)?.id
         var truncated = false
+        var maxCushionImpactSpeed = 0.0
         if (scratch == null) {
             val outcome = run(
                 table = table,
@@ -581,9 +618,10 @@ object TableCollisionSimulator {
             )
             scratch = outcome.cueScratchPocket
             truncated = outcome.truncated
+            maxCushionImpactSpeed = outcome.maxCushionImpactSpeedMps
         }
         if (cue.active) closePath(cue, cue.state.position)
-        return CueBallTrajectory(
+        val trajectory = CueBallTrajectory(
             spin = spin,
             points = cue.vertices.toList(),
             initialDeflectionAngleRad = initialDeflectionAngleRad,
@@ -594,6 +632,7 @@ object TableCollisionSimulator {
             ballContacts = cue.ballCollisions,
             truncated = truncated,
         )
+        return MeasuredCueTrace(trajectory, maxCushionImpactSpeed)
     }
 
     /** Events allowed for a shot with no balls; [defaultMaxEvents] adds [MAX_EVENTS_PER_BALL] per ball. */
@@ -642,6 +681,7 @@ object TableCollisionSimulator {
         var eventsUsed = 0
         var ballContacts = true
         var finishEventsLeft = 0
+        var maxCushionImpactSpeed = 0.0
 
         while (true) {
             recorder?.snapshot(clock)
@@ -810,6 +850,7 @@ object TableCollisionSimulator {
                         }
                         continue
                     }
+                    maxCushionImpactSpeed = max(maxCushionImpactSpeed, speed)
                     if (event.ballIndex == 0 && sb.railBounces >= maxCueCushions) {
                         sb.state = BallState(arriving.position, sideSpinSurfaceSpeedMps = arriving.sideSpinSurfaceSpeedMps)
                         continue
@@ -854,6 +895,7 @@ object TableCollisionSimulator {
                         continue
                     }
                     addVertex(sb, arriving.position)
+                    maxCushionImpactSpeed = max(maxCushionImpactSpeed, arriving.velocity.length())
                     if (event.ballIndex == 0 && sb.railBounces >= maxCueCushions) {
                         sb.state = BallState(arriving.position, sideSpinSurfaceSpeedMps = arriving.sideSpinSurfaceSpeedMps)
                         continue
@@ -934,7 +976,7 @@ object TableCollisionSimulator {
         for (sb in simBalls) {
             if (sb.active) closePath(sb, sb.state.position)
         }
-        return RunOutcome(cueScratchPocket, truncated = !ballContacts, endSeconds = clock)
+        return RunOutcome(cueScratchPocket, truncated = !ballContacts, endSeconds = clock, maxCushionImpactSpeedMps = maxCushionImpactSpeed)
     }
 
     /**

@@ -2,6 +2,7 @@ package com.runout.engine.model
 
 import com.runout.engine.math.Vec2
 import com.runout.engine.physics.MotionPhysics
+import com.runout.engine.physics.PostShotTableSimulation
 import com.runout.engine.physics.SpinPhysics
 import kotlin.math.PI
 import kotlin.math.sqrt
@@ -309,6 +310,15 @@ data class BallContactParams(
  * - [name] is for display only; nothing should decide behaviour from it.
  *
  * [ballContact] holds the ball-ball friction and restitution used by every contact on this table.
+ *
+ * [hardShotLimitMps] is the speed above which a ball meeting a cushion is taken to jump off this table, or `null` when
+ * the table has no such limit. A ball rolling on the cloth meets a standard cushion at a nose height of about 63.5 % of
+ * the ball's diameter, above its centre, so the cushion presses it into the bed and it does not hop; balls leave the
+ * table when they are already airborne (a hard, elevated stroke) or the cushions are low or worn, and neither is
+ * simulated, which is why the limit comes from the player's report of how this table behaves. It is a property of the
+ * physical table, like [cloth], so [withSize], [withPocketPreset], [withClothParams] and [withBallContact] keep it,
+ * and it is in `0.3 m/s` and above ([MIN_HARD_SHOT_LIMIT_MPS]). Planners reject a stroke whose simulation has a ball
+ * meet a cushion faster than it ([ballLeavesTable]).
  */
 data class TableSpec(
     val lengthMeters: Double,
@@ -322,7 +332,14 @@ data class TableSpec(
         pockets == defaultPockets(lengthMeters, widthMeters, ballRadiusMeters, preset)
     },
     val ballContact: BallContactParams = BallContactParams(),
+    val hardShotLimitMps: Double? = null,
 ) {
+    init {
+        require(hardShotLimitMps == null || hardShotLimitMps > MIN_HARD_SHOT_LIMIT_MPS) {
+            "hardShotLimitMps must be null or above $MIN_HARD_SHOT_LIMIT_MPS m/s, was $hardShotLimitMps."
+        }
+    }
+
     /**
      * Returns true if a ball of [radius] centred at [pos] lies strictly on the playing surface
      * without overlapping the cushion noses.
@@ -372,7 +389,27 @@ data class TableSpec(
     /** This table with ball-ball contact parameters [newContact]. */
     fun withBallContact(newContact: BallContactParams): TableSpec = copy(ballContact = newContact)
 
+    /** This table with its hard-shot limit set to [limit] in m/s (above [MIN_HARD_SHOT_LIMIT_MPS]), or removed with `null`. */
+    fun withHardShotLimit(limit: Double?): TableSpec = copy(hardShotLimitMps = limit)
+
+    /**
+     * True when [simulation], played on this table, has a ball meet a cushion faster than [hardShotLimitMps]: on a real
+     * table such a ball can jump off it. Always false on a table with no limit. A pure function of the simulation's
+     * [PostShotTableSimulation.maxCushionImpactSpeedMps], so a sampler of executed strokes can count the shots that fail.
+     */
+    fun ballLeavesTable(simulation: PostShotTableSimulation): Boolean =
+        exceedsHardShotLimit(simulation.maxCushionImpactSpeedMps)
+
+    /** True when a ball meeting a cushion at [speedMps] is faster than [hardShotLimitMps]; false with no limit. */
+    fun exceedsHardShotLimit(speedMps: Double): Boolean {
+        val limit = hardShotLimitMps ?: return false
+        return speedMps > limit
+    }
+
     companion object {
+        /** A [hardShotLimitMps] must be above this, in m/s: a limit at or below it would reject almost every stroke. */
+        const val MIN_HARD_SHOT_LIMIT_MPS: Double = 0.3
+
         const val POOL_BALL_RADIUS_METERS: Double = 0.028575
         const val SNOOKER_BALL_RADIUS_METERS: Double = 0.02625
 

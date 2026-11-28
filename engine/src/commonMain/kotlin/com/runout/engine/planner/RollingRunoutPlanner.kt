@@ -301,7 +301,8 @@ object RollingRunoutPlanner {
     /**
      * Why the focused step cannot be accepted, or `null` when it can: the rack is complete, there is no planned
      * shot, the simulation does not pot the ball, the ball drops in a pocket other than the planned one, the cue
-     * ball scratches, or another ball drops that makes the shot a foul or a loss.
+     * ball scratches, a ball meets a cushion faster than the table's hard-shot limit
+     * ([com.runout.engine.model.TableSpec.hardShotLimitMps]), or another ball drops that makes the shot a foul or a loss.
      *
      * A forced shot (an override the planner found no clean plan for) is shown so that the user can see what it
      * does. It is accepted when the nominal simulation plays as planned, or in rotation games (9-ball and 10-ball)
@@ -328,6 +329,8 @@ object RollingRunoutPlanner {
             step.uncertainty.nominalTrajectory.hitsScratchPocket != null ||
                 simulation?.cueBallTrajectory?.hitsScratchPocket != null ->
                 "The cue ball scratches on this shot. Change the shot before moving on."
+            simulation != null && simulation.resultingLayout.table.ballLeavesTable(simulation) ->
+                "A ball hits a cushion faster than this table allows. Change the shot before moving on."
             else -> forcedShotRefusal(step, rules)
                 ?: if (step.resultingLayout == null) "This shot has no resulting table to continue from." else null
         }
