@@ -16,9 +16,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,7 +85,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -124,7 +121,6 @@ import com.runout.engine.vision.GameTypeSuggester
 import com.runout.engine.vision.GameTypeSuggestion
 import com.runout.engine.vision.IdentifiedBallResult
 import com.runout.engine.vision.LocalTapRescanResult
-import com.runout.engine.vision.PerspectiveHomography
 import com.runout.engine.vision.RawFrameDetectionSummary
 import com.runout.engine.vision.RawImageTableDetector
 import com.runout.engine.vision.TableQuadDetection
@@ -155,7 +151,6 @@ private val PHOTO_SURFACE_PRESET_LABELS: Map<AssumedSurfacePreset, String> = map
     AssumedSurfacePreset.SNOOKER_DIRECTIONAL to "Snooker Directional",
 )
 
-private val CORNER_LABELS = listOf("HL", "FL", "FR", "HR")
 private val EIGHT_BALL_CONFIRM_GROUPS = listOf(
     EightBallGroup.SOLIDS,
     EightBallGroup.STRIPES,
@@ -164,10 +159,10 @@ private val EIGHT_BALL_CONFIRM_GROUPS = listOf(
 )
 
 private val SuccessGreenColor = Color(0xFF4ADE80)
-private val WarningAmberColor = Color(0xFFFBBF24)
-private val ErrorRedColor = Color(0xFFF87171)
-private val ViewfinderBackdropColor = Color(0xFF070D17)
-private val GuideCyanColor = Color(0xFF38BDF8)
+internal val WarningAmberColor = Color(0xFFFBBF24)
+internal val ErrorRedColor = Color(0xFFF87171)
+internal val ViewfinderBackdropColor = Color(0xFF070D17)
+internal val GuideCyanColor = Color(0xFF38BDF8)
 
 private const val TARGET_RAW_PIXEL_MEDIAN_ERROR_MM: Double = 15.0
 internal const val BALL_REMOVAL_UNDO_TIMEOUT_MS: Long = 5_000L
@@ -1464,7 +1459,7 @@ private fun RawPixelFrameDecoderCard(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         val cornersText = summary.detectedQuadCornersPx.mapIndexed { idx, corner ->
-                            val label = CORNER_LABELS.getOrElse(idx) { "C$idx" }
+                            val label = TABLE_QUAD_CORNER_LABELS.getOrElse(idx) { "C$idx" }
                             "$label(${formatDecimal(corner.x, 1)}, ${formatDecimal(corner.y, 1)})"
                         }.joinToString("  •  ")
                         Text(
@@ -1841,13 +1836,11 @@ private fun InteractiveFramingGuideCard(
         photo.cornersNeedingReview.getOrElse(index) { false } &&
             quadCornersPx.getOrNull(index) == photo.detectedQuadCornersPx.getOrNull(index)
     }
-    val cornersToCheck = quadCornersPx.indices.filter(cornerNeedsReview).map { CORNER_LABELS.getOrElse(it) { "C$it" } }
+    val cornersToCheck = quadCornersPx.indices.filter(cornerNeedsReview).map { TABLE_QUAD_CORNER_LABELS.getOrElse(it) { "C$it" } }
     val frameWidthPx = photo.intrinsics.imageWidthPx.toFloat().coerceAtLeast(1f)
     val frameHeightPx = photo.intrinsics.imageHeightPx.toFloat().coerceAtLeast(1f)
-    val frameAspectRatio = frameWidthPx / frameHeightPx
 
     val textMeasurer = rememberTextMeasurer()
-    val density = LocalDensity.current
 
     val candidateLookup = remember(displayedBalls) {
         displayedBalls.associate { (result, effectiveNum) ->
@@ -1858,22 +1851,13 @@ private fun InteractiveFramingGuideCard(
         photo.rawDetections.filter { it.id in candidateLookup }
     }
 
-    val latestCorners by rememberUpdatedState(quadCornersPx)
     val latestCandidates by rememberUpdatedState(visibleRawCandidates)
     val latestFrameW by rememberUpdatedState(frameWidthPx)
     val latestFrameH by rememberUpdatedState(frameHeightPx)
-    val latestOnCornersChanged by rememberUpdatedState(onCornersChanged)
-    val latestOnActiveCornerChanged by rememberUpdatedState(onActiveCornerChanged)
     val latestOnMoveBallCandidate by rememberUpdatedState(onMoveBallCandidate)
     val latestOnDraggedCandidateChanged by rememberUpdatedState(onDraggedCandidateChanged)
     val latestOnSelectBallCandidate by rememberUpdatedState(onSelectBallCandidate)
     val latestOnTapEmptyPhotoArea by rememberUpdatedState(onTapEmptyPhotoArea)
-
-    val cornerHomography = remember(quadCornersPx, photo.tableSpec) {
-        runCatching {
-            PerspectiveHomography.fromTableQuad(quadCornersPx, photo.tableSpec)
-        }.getOrNull()
-    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1937,17 +1921,38 @@ private fun InteractiveFramingGuideCard(
                 onToggle = { TableBoxGuideSession.collapsed = !TableBoxGuideSession.collapsed },
             )
 
-            val tapModifier = Modifier.pointerInput(photo.id) {
-                detectTapGestures { tapOffset ->
-                    val canvasW = size.width.toFloat().coerceAtLeast(1f)
-                    val canvasH = size.height.toFloat().coerceAtLeast(1f)
+            val ballDrag = remember { object { var candidateId: Int? = null } }
+
+            TableQuadEditor(
+                cornersPx = quadCornersPx,
+                onCornersChange = onCornersChanged,
+                imageWidthPx = photo.intrinsics.imageWidthPx,
+                imageHeightPx = photo.intrinsics.imageHeightPx,
+                table = photo.tableSpec,
+                gestureKey = photo.id,
+                image = sourceImageBitmap,
+                drawPlaceholderBackdrop = {
+                    drawFramingGuideReticle(
+                        isAcceptable = qualityReport.isAcceptable,
+                        textMeasurer = textMeasurer,
+                        labelFontSp = 10.dp.toSp(),
+                    )
+                },
+                activeCornerIndex = activeCornerIndex,
+                onActiveCornerChange = onActiveCornerChanged,
+                isGeometryInvalid = isQuadGeometryInvalid,
+                cornerNeedsReview = cornerNeedsReview,
+                // Until the first corner drag, name what the box's sides follow.
+                showSideLabel = !TableBoxGuideSession.hasDraggedCorner && !isQuadGeometryInvalid,
+                onCornerDragStart = {
+                    TableBoxGuideSession.hasDraggedCorner = true
+                    latestOnDraggedCandidateChanged(null)
+                },
+                onBackgroundTap = { tapOffset, canvasSize ->
+                    val canvasW = canvasSize.width.coerceAtLeast(1f)
+                    val canvasH = canvasSize.height.coerceAtLeast(1f)
                     val scaleX = canvasW / latestFrameW
                     val scaleY = canvasH / latestFrameH
-
-                    val hitCorner = latestCorners.any { c ->
-                        hypot(tapOffset.x - c.x.toFloat() * scaleX, tapOffset.y - c.y.toFloat() * scaleY) <= 34f
-                    }
-                    if (hitCorner) return@detectTapGestures
 
                     val detRadiusPx = max(8f, minOf(canvasW, canvasH) * 0.030f)
                     val ballHitRadius = max(28f, detRadiusPx * 1.9f)
@@ -1970,196 +1975,50 @@ private fun InteractiveFramingGuideCard(
                         )
                         latestOnTapEmptyPhotoArea(tapImg)
                     }
-                }
-            }
-
-            val dragModifier = Modifier.pointerInput(photo.id) {
-                var draggedCorner: Int? = null
-                var draggedBallId: Int? = null
-                detectDragGestures(
-                    onDragStart = { startOffset ->
-                        val canvasW = size.width.toFloat().coerceAtLeast(1f)
-                        val canvasH = size.height.toFloat().coerceAtLeast(1f)
-                        val scaleX = canvasW / latestFrameW
-                        val scaleY = canvasH / latestFrameH
-                        val hitCornerIdx = latestCorners.indices
-                            .map { idx ->
-                                val c = latestCorners[idx]
-                                val cx = c.x.toFloat() * scaleX
-                                val cy = c.y.toFloat() * scaleY
-                                idx to hypot(startOffset.x - cx, startOffset.y - cy)
-                            }
-                            .filter { (_, dist) -> dist <= 40f }
-                            .minByOrNull { (_, dist) -> dist }
-                            ?.first
-
-                        if (hitCornerIdx != null) {
-                            TableBoxGuideSession.hasDraggedCorner = true
-                            draggedCorner = hitCornerIdx
-                            draggedBallId = null
-                            latestOnActiveCornerChanged(hitCornerIdx)
-                            latestOnDraggedCandidateChanged(null)
-                        } else {
-                            val detRadiusPx = max(8f, minOf(canvasW, canvasH) * 0.030f)
-                            val ballHitRadius = max(32f, detRadiusPx * 2.1f)
-                            val hitBall = latestCandidates
-                                .map { cand ->
-                                    val bx = cand.imageCenterPx.x.toFloat() * scaleX
-                                    val by = cand.imageCenterPx.y.toFloat() * scaleY
-                                    cand to hypot(startOffset.x - bx, startOffset.y - by)
-                                }
-                                .filter { (_, dist) -> dist <= ballHitRadius }
-                                .minByOrNull { (_, dist) -> dist }
-                                ?.first
-                            draggedCorner = null
-                            draggedBallId = hitBall?.id
-                            latestOnActiveCornerChanged(null)
-                            latestOnDraggedCandidateChanged(hitBall?.id)
-                            if (hitBall != null) {
-                                latestOnSelectBallCandidate(hitBall.id)
-                            }
+                },
+                onBackgroundDragStart = { startOffset, canvasSize ->
+                    val canvasW = canvasSize.width.coerceAtLeast(1f)
+                    val canvasH = canvasSize.height.coerceAtLeast(1f)
+                    val scaleX = canvasW / latestFrameW
+                    val scaleY = canvasH / latestFrameH
+                    val detRadiusPx = max(8f, minOf(canvasW, canvasH) * 0.030f)
+                    val ballHitRadius = max(32f, detRadiusPx * 2.1f)
+                    val hitBall = latestCandidates
+                        .map { cand ->
+                            val bx = cand.imageCenterPx.x.toFloat() * scaleX
+                            val by = cand.imageCenterPx.y.toFloat() * scaleY
+                            cand to hypot(startOffset.x - bx, startOffset.y - by)
                         }
-                    },
-                    onDrag = { change, dragAmount ->
-                        val canvasW = size.width.toFloat().coerceAtLeast(1f)
-                        val canvasH = size.height.toFloat().coerceAtLeast(1f)
-                        val dxImg = dragAmount.x.toDouble() * (latestFrameW.toDouble() / canvasW.toDouble())
-                        val dyImg = dragAmount.y.toDouble() * (latestFrameH.toDouble() / canvasH.toDouble())
-                        val idx = draggedCorner
-                        val ballId = draggedBallId
-                        if (idx != null) {
-                            change.consume()
-                            val current = latestCorners
-                            if (idx in current.indices) {
-                                val prev = current[idx]
-                                val updatedCorner = Vec2(
-                                    x = (prev.x + dxImg).coerceIn(0.0, latestFrameW.toDouble()),
-                                    y = (prev.y + dyImg).coerceIn(0.0, latestFrameH.toDouble()),
-                                )
-                                val nextList = current.toMutableList()
-                                nextList[idx] = updatedCorner
-                                latestOnCornersChanged(nextList)
-                            }
-                        } else if (ballId != null) {
-                            change.consume()
-                            val prev = latestCandidates.firstOrNull { it.id == ballId } ?: return@detectDragGestures
-                            latestOnMoveBallCandidate(
-                                ballId,
-                                Vec2(
-                                    x = (prev.imageCenterPx.x + dxImg).coerceIn(0.0, latestFrameW.toDouble()),
-                                    y = (prev.imageCenterPx.y + dyImg).coerceIn(0.0, latestFrameH.toDouble()),
-                                ),
-                            )
-                        }
-                    },
-                    onDragEnd = {
-                        draggedCorner = null
-                        draggedBallId = null
-                        latestOnActiveCornerChanged(null)
-                        latestOnDraggedCandidateChanged(null)
-                    },
-                    onDragCancel = {
-                        draggedCorner = null
-                        draggedBallId = null
-                        latestOnActiveCornerChanged(null)
-                        latestOnDraggedCandidateChanged(null)
-                    },
-                )
-            }
-
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(frameAspectRatio)
-                    .clip(RoundedCornerShape(10.dp))
-                    .then(dragModifier)
-                    .then(tapModifier),
-            ) {
-                val scaleX = size.width / frameWidthPx
-                val scaleY = size.height / frameHeightPx
-                fun toCanvas(imagePt: Vec2): Offset = Offset(
-                    x = (imagePt.x * scaleX).toFloat(),
-                    y = (imagePt.y * scaleY).toFloat(),
-                )
-
-                val detectionRadiusPx = max(8f, size.minDimension * 0.030f)
-                val ballFontSp = with(density) { (detectionRadiusPx * 0.95f).toSp() }
-                val handleLabelSp = with(density) { 10.dp.toSp() }
-
-                fun DrawScope.drawFramingScene() {
-                    // 1. Camera sensor backdrop (draw real photo if imported, else schematic reticle)
-                    drawRect(color = ViewfinderBackdropColor)
-                    if (sourceImageBitmap != null) {
-                        drawImage(
-                            image = sourceImageBitmap,
-                            dstSize = IntSize(
-                                width = size.width.roundToInt().coerceAtLeast(1),
-                                height = size.height.roundToInt().coerceAtLeast(1),
-                            ),
-                        )
-                    } else {
-                        drawFramingGuideReticle(
-                            isAcceptable = qualityReport.isAcceptable,
-                            textMeasurer = textMeasurer,
-                            labelFontSp = handleLabelSp,
-                        )
+                        .filter { (_, dist) -> dist <= ballHitRadius }
+                        .minByOrNull { (_, dist) -> dist }
+                        ?.first
+                    ballDrag.candidateId = hitBall?.id
+                    latestOnDraggedCandidateChanged(hitBall?.id)
+                    if (hitBall != null) {
+                        latestOnSelectBallCandidate(hitBall.id)
                     }
+                },
+                onBackgroundDrag = drag@{ change, dragImagePx ->
+                    val ballId = ballDrag.candidateId ?: return@drag
+                    change.consume()
+                    val prev = latestCandidates.firstOrNull { it.id == ballId } ?: return@drag
+                    latestOnMoveBallCandidate(
+                        ballId,
+                        Vec2(
+                            x = (prev.imageCenterPx.x + dragImagePx.x).coerceIn(0.0, latestFrameW.toDouble()),
+                            y = (prev.imageCenterPx.y + dragImagePx.y).coerceIn(0.0, latestFrameH.toDouble()),
+                        ),
+                    )
+                },
+                onBackgroundDragEnd = {
+                    ballDrag.candidateId = null
+                    latestOnDraggedCandidateChanged(null)
+                },
+                drawSceneExtras = { toCanvas ->
+                    val detectionRadiusPx = max(8f, size.minDimension * 0.030f)
+                    val ballFontSp = (detectionRadiusPx * 0.95f).toSp()
 
-                    // 2. Table surface quadrilateral connecting HL, FL, FR, HR
-                    if (quadCornersPx.size == 4) {
-                        val pts = quadCornersPx.map(::toCanvas)
-                        val quadPath = Path().apply {
-                            moveTo(pts[0].x, pts[0].y)
-                            lineTo(pts[1].x, pts[1].y)
-                            lineTo(pts[2].x, pts[2].y)
-                            lineTo(pts[3].x, pts[3].y)
-                            close()
-                        }
-                        drawPath(
-                            path = quadPath,
-                            color = if (sourceImageBitmap != null) Color(0x18137547) else Color(0x52137547),
-                        )
-                        drawPath(
-                            path = quadPath,
-                            color = if (isQuadGeometryInvalid) ErrorRedColor else GuideCyanColor,
-                            style = Stroke(
-                                width = 3.5f,
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round,
-                            ),
-                        )
-
-                        // Until the first corner drag, name what the box's sides follow.
-                        if (!TableBoxGuideSession.hasDraggedCorner && !isQuadGeometryInvalid) {
-                            drawSideAlignmentLabel(
-                                quadCanvasPts = pts,
-                                textMeasurer = textMeasurer,
-                                fontSizeSp = handleLabelSp,
-                            )
-                        }
-
-                        // Project table head string and centre line onto the angled view when valid
-                        if (cornerHomography != null) {
-                            drawProjectedTableGuides(
-                                homography = cornerHomography,
-                                photo = photo,
-                                toCanvas = ::toCanvas,
-                            )
-                        }
-
-                        // Corner marks: short ticks along both cushion noses meeting at each corner
-                        for (index in pts.indices) {
-                            drawCushionCornerMark(
-                                corner = pts[index],
-                                towardPrevious = pts[(index + 3) % 4],
-                                towardNext = pts[(index + 1) % 4],
-                                color = if (cornerNeedsReview(index)) WarningAmberColor else Color.White,
-                                dashed = cornerNeedsReview(index),
-                            )
-                        }
-                    }
-
-                    // 3. Simulated glare spots indicator when glare exceeds threshold
+                    // Simulated glare spots indicator when glare exceeds threshold
                     if (qualityReport.glareFraction > PhotoCaptureEvaluator.MAX_GLARE_FRACTION) {
                         val glareCenter = Offset(size.width * 0.56f, size.height * 0.42f)
                         drawCircle(
@@ -2178,7 +2037,7 @@ private fun InteractiveFramingGuideCard(
                         )
                     }
 
-                    // 4. Detected balls in image space
+                    // Detected balls in image space
                     for (candidate in photo.rawDetections) {
                         val center = toCanvas(candidate.imageCenterPx)
                         val match = candidateLookup[candidate.id]
@@ -2197,60 +2056,12 @@ private fun InteractiveFramingGuideCard(
                             fontSizeSp = ballFontSp,
                         )
                     }
-
-                    // 5. Draggable corner handles (HL, FL, FR, HR)
-                    quadCornersPx.forEachIndexed { index, cornerPx ->
-                        val label = CORNER_LABELS.getOrElse(index) { "C$index" }
-                        val center = toCanvas(cornerPx)
-                        val isActive = activeCornerIndex == index
-                        val handleColor = if (isActive) WarningAmberColor else GuideCyanColor
-                        drawCircle(
-                            color = handleColor.copy(alpha = if (isActive) 0.34f else 0.20f),
-                            radius = if (isActive) 22f else 17f,
-                            center = center,
-                        )
-                        drawCircle(
-                            color = handleColor,
-                            radius = if (isActive) 10f else 8f,
-                            center = center,
-                        )
-                        drawCircle(
-                            color = ViewfinderBackdropColor,
-                            radius = 3.5f,
-                            center = center,
-                        )
-                        val tagLayout = textMeasurer.measure(
-                            text = label,
-                            style = TextStyle(
-                                color = handleColor,
-                                fontSize = handleLabelSp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                        )
-                        val tagX = (center.x + 12f).coerceIn(
-                            4f,
-                            (size.width - tagLayout.size.width - 4f).coerceAtLeast(4f),
-                        )
-                        val tagY = (center.y - tagLayout.size.height - 8f).coerceIn(
-                            4f,
-                            (size.height - tagLayout.size.height - 4f).coerceAtLeast(4f),
-                        )
-                        drawText(
-                            textLayoutResult = tagLayout,
-                            topLeft = Offset(tagX, tagY),
-                        )
-                    }
-                }
-
-                drawFramingScene()
-
-                // Floating magnifying glass loupe when dragging either a table corner or a ball
-                val loupeTarget: Triple<Offset, String, Color>? = when {
-                    activeCornerIndex != null && activeCornerIndex in quadCornersPx.indices -> {
-                        val label = CORNER_LABELS.getOrElse(activeCornerIndex) { "C$activeCornerIndex" }
-                        Triple(toCanvas(quadCornersPx[activeCornerIndex]), "$label · where cushion edges cross", WarningAmberColor)
-                    }
-                    draggedCandidateId != null -> {
+                },
+                extraLoupeTarget = { toCanvas ->
+                    // Floating magnifying glass loupe when dragging a ball
+                    if (draggedCandidateId == null) {
+                        null
+                    } else {
                         val draggedCand = photo.rawDetections.firstOrNull { it.id == draggedCandidateId }
                         draggedCand?.let { cand ->
                             val num = candidateLookup[cand.id]?.second
@@ -2259,37 +2070,11 @@ private fun InteractiveFramingGuideCard(
                                 0 -> "Cue Ball"
                                 else -> "Ball #$num"
                             }
-                            Triple(toCanvas(cand.imageCenterPx), label, GuideCyanColor)
+                            QuadEditorLoupeTarget(toCanvas(cand.imageCenterPx), label, GuideCyanColor)
                         }
                     }
-                    else -> null
-                }
-
-                if (loupeTarget != null) {
-                    val (focusPos, badge, accent) = loupeTarget
-                    val loupeR = minOf(with(density) { 56.dp.toPx() }, size.minDimension * 0.25f)
-                    val clearance = with(density) { 42.dp.toPx() }
-                    val loupeCenter = computeLoupeCenter(
-                        targetCanvasPos = focusPos,
-                        canvasSize = size,
-                        loupeRadiusPx = loupeR,
-                        fingerClearancePx = clearance,
-                    )
-                    drawPrecisionLoupe(
-                        focusCanvasPos = focusPos,
-                        loupeCenter = loupeCenter,
-                        loupeRadiusPx = loupeR,
-                        zoom = 2.5f,
-                        accentColor = accent,
-                        badgeLabel = badge,
-                        showCenterRedDot = true,
-                        showCrosshair = true,
-                        textMeasurer = textMeasurer,
-                        labelFontSp = handleLabelSp,
-                        drawZoomedScene = { drawFramingScene() },
-                    )
-                }
-            }
+                },
+            )
 
             if (isQuadGeometryInvalid) {
                 Text(
@@ -2491,13 +2276,11 @@ private const val TABLE_BOX_TIP =
         "Use the magnifier while you drag. The short bright ticks mark the pocket mouths and should sit on " +
         "the ends of the cushions."
 
-private const val TABLE_BOX_SIDE_LABEL = "along the cushion's front edge"
-
-private val DiagramClothColor = Color(0xFF137547)
+internal val DiagramClothColor = Color(0xFF137547)
 private val DiagramCushionColor = Color(0xFF1C9A5E)
 
 /** In-memory state of the table-box guide for this app session. */
-private object TableBoxGuideSession {
+internal object TableBoxGuideSession {
     /** True once the player has hidden the guide. */
     var collapsed by mutableStateOf(false)
 
@@ -2510,7 +2293,7 @@ private object TableBoxGuideSession {
  * diagram of one corner. The header row (at least 48 dp tall) shows or hides the explanation.
  */
 @Composable
-private fun TableBoxGuide(expanded: Boolean, onToggle: () -> Unit) {
+internal fun TableBoxGuide(expanded: Boolean, onToggle: () -> Unit) {
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val labelSp = with(density) { 11.dp.toSp() }
@@ -2653,145 +2436,6 @@ private fun DrawScope.drawTableBoxCornerDiagram(textMeasurer: TextMeasurer, labe
             strokeWidth = 1.2f,
         )
         drawText(layout, topLeft = Offset(labelX, rowY - layout.size.height / 2f))
-    }
-}
-
-/**
- * Labels the longest side of the box on the photo so the player sees that the sides, not just the
- * corners, are what to line up.
- */
-private fun DrawScope.drawSideAlignmentLabel(
-    quadCanvasPts: List<Offset>,
-    textMeasurer: TextMeasurer,
-    fontSizeSp: TextUnit,
-) {
-    if (quadCanvasPts.size != 4) return
-    val side = quadCanvasPts.indices.maxByOrNull { i ->
-        val a = quadCanvasPts[i]
-        val b = quadCanvasPts[(i + 1) % 4]
-        hypot(b.x - a.x, b.y - a.y)
-    } ?: return
-    val a = quadCanvasPts[side]
-    val b = quadCanvasPts[(side + 1) % 4]
-    val mid = Offset((a.x + b.x) / 2f, (a.y + b.y) / 2f)
-    val centroid = Offset(quadCanvasPts.map { it.x }.average().toFloat(), quadCanvasPts.map { it.y }.average().toFloat())
-    val towardInside = Offset(centroid.x - mid.x, centroid.y - mid.y)
-    val len = hypot(towardInside.x, towardInside.y).coerceAtLeast(1f)
-    val layout = textMeasurer.measure(
-        text = TABLE_BOX_SIDE_LABEL,
-        style = TextStyle(color = GuideCyanColor, fontSize = fontSizeSp, fontWeight = FontWeight.SemiBold),
-    )
-    val pad = 4f
-    val anchor = Offset(mid.x + towardInside.x / len * 18f, mid.y + towardInside.y / len * 18f)
-    val left = (anchor.x - layout.size.width / 2f)
-        .coerceIn(pad, (size.width - layout.size.width - pad).coerceAtLeast(pad))
-    val top = (anchor.y - layout.size.height / 2f)
-        .coerceIn(pad, (size.height - layout.size.height - pad).coerceAtLeast(pad))
-    drawRoundRect(
-        color = ViewfinderBackdropColor.copy(alpha = 0.72f),
-        topLeft = Offset(left - pad, top - pad / 2f),
-        size = Size(layout.size.width + 2 * pad, layout.size.height + pad),
-        cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f),
-    )
-    drawText(layout, topLeft = Offset(left, top))
-}
-
-/**
- * Draws an L-shaped mark at a table [corner]: two short ticks running along the cushion noses
- * towards the neighbouring corners, so the player can see which two edges the corner joins.
- */
-private fun DrawScope.drawCushionCornerMark(
-    corner: Offset,
-    towardPrevious: Offset,
-    towardNext: Offset,
-    color: Color,
-    dashed: Boolean,
-) {
-    val maxTick = 28.dp.toPx()
-    for (target in listOf(towardPrevious, towardNext)) {
-        val dx = target.x - corner.x
-        val dy = target.y - corner.y
-        val length = hypot(dx, dy)
-        if (length < 1f) continue
-        val tick = minOf(maxTick, 0.16f * length)
-        drawLine(
-            color = color,
-            start = corner,
-            end = Offset(corner.x + dx / length * tick, corner.y + dy / length * tick),
-            strokeWidth = 3.5f,
-            cap = StrokeCap.Round,
-            pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f) else null,
-        )
-    }
-}
-
-private fun DrawScope.drawProjectedTableGuides(
-    homography: PerspectiveHomography,
-    photo: CapturedTablePhoto,
-    toCanvas: (Vec2) -> Offset,
-) {
-    fun safeProject(tablePt: Vec2): Offset? {
-        val img = homography.tableClothToImage(tablePt)
-        if (!img.x.isFinite() || !img.y.isFinite()) return null
-        if (abs(img.x) > 1e5 || abs(img.y) > 1e5) return null
-        return toCanvas(img)
-    }
-
-    val table = photo.tableSpec
-    val headStart = safeProject(Vec2(table.lengthMeters * 0.25, 0.0))
-    val headEnd = safeProject(Vec2(table.lengthMeters * 0.25, table.widthMeters))
-    if (headStart != null && headEnd != null) {
-        drawLine(
-            color = Color(0x66E2E8F0),
-            start = headStart,
-            end = headEnd,
-            strokeWidth = 1.4f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f),
-        )
-    }
-
-    val sideStart = safeProject(Vec2(table.lengthMeters * 0.5, 0.0))
-    val sideEnd = safeProject(Vec2(table.lengthMeters * 0.5, table.widthMeters))
-    if (sideStart != null && sideEnd != null) {
-        drawLine(
-            color = Color(0x44E2E8F0),
-            start = sideStart,
-            end = sideEnd,
-            strokeWidth = 1.2f,
-        )
-    }
-
-    val footSpot = safeProject(table.footSpot())
-    if (footSpot != null) {
-        drawCircle(
-            color = Color(0x88E2E8F0),
-            radius = 3.5f,
-            center = footSpot,
-        )
-    }
-
-    // Pocket mouths: a bright tick at each jaw tip and a thin line across the mouth, so the box can be
-    // checked against the cushion ends in the photo.
-    val tickHalf = 7.dp.toPx()
-    for (pocket in table.pockets) {
-        val a = safeProject(pocket.jawTipA) ?: continue
-        val b = safeProject(pocket.jawTipB) ?: continue
-        drawLine(color = Color(0x99FDE68A), start = a, end = b, strokeWidth = 1.2f)
-        val dx = b.x - a.x
-        val dy = b.y - a.y
-        val length = hypot(dx, dy)
-        if (length < 1f) continue
-        val nx = -dy / length * tickHalf
-        val ny = dx / length * tickHalf
-        for (tip in listOf(a, b)) {
-            drawLine(
-                color = Color(0xFFFDE68A),
-                start = Offset(tip.x - nx, tip.y - ny),
-                end = Offset(tip.x + nx, tip.y + ny),
-                strokeWidth = 3f,
-                cap = StrokeCap.Round,
-            )
-        }
     }
 }
 

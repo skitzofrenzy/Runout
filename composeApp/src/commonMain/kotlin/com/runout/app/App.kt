@@ -87,6 +87,8 @@ import com.runout.app.legal.TermsAcknowledgementScreen
 import com.runout.app.navigation.ActiveRoute
 import com.runout.app.navigation.BackAction
 import com.runout.app.navigation.BackContext
+import com.runout.app.navigation.DrillGuideAim
+import com.runout.app.navigation.DrillGuideSource
 import com.runout.app.navigation.PlatformBackHandler
 import com.runout.app.navigation.PrimaryTab
 import com.runout.app.navigation.backActionFor
@@ -102,6 +104,7 @@ import com.runout.app.storage.rememberRunoutStorage
 import com.runout.app.storage.rememberSetupPreferencesStore
 import com.runout.app.tools.EightBallWalkthrough
 import com.runout.app.tools.InteractiveTutorial
+import com.runout.app.tools.TutorialsAndDrillsCatalog
 import com.runout.app.ui.AppDisplayMode
 import com.runout.app.ui.AssumedSurfaceControlCard
 import com.runout.app.ui.BallNumberBadge
@@ -110,6 +113,10 @@ import com.runout.app.ui.CollapsibleSectionCard
 import com.runout.app.ui.CueBallHitGuide
 import com.runout.app.ui.CueBallSandboxPanel
 import com.runout.app.ui.CueTipSelectorCanvas
+import com.runout.app.ui.DrillGuidePickerDialog
+import com.runout.app.ui.DrillGuideScreen
+import com.runout.app.ui.DrillGuideState
+import com.runout.app.ui.DrillGuideTarget
 import com.runout.app.ui.EditBallsSheet
 import com.runout.app.ui.ExtrasAndToolsScreen
 import com.runout.app.ui.FullscreenTableScreen
@@ -127,6 +134,7 @@ import com.runout.app.ui.PocketSelectorStrip
 import com.runout.app.ui.PoolTableCanvas
 import com.runout.app.ui.QuickSpinSheet
 import com.runout.app.ui.RulesAndFaqScreen
+import com.runout.app.ui.resolveDrillGuideTarget
 import com.runout.app.ui.RunoutColors
 import com.runout.app.ui.RunoutDarkColorScheme
 import com.runout.app.ui.RunoutIcon
@@ -306,6 +314,10 @@ fun App() {
     var showQuickSpinSheet by remember { mutableStateOf(false) }
     var showPlanOverflowMenu by remember { mutableStateOf(false) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
+    // The drill guide's photo and corners live only in this holder; leaving the route drops them.
+    val drillGuideState = remember { DrillGuideState() }
+    var showDrillGuidePicker by remember { mutableStateOf(false) }
+    val guideDrills = remember { TutorialsAndDrillsCatalog.allDrills() }
     var showPrivacyDialog by remember { mutableStateOf(false) }
 
     var selectedShotIndex by remember { mutableIntStateOf(0) }
@@ -409,6 +421,15 @@ fun App() {
     val safeShotIndex = selectedShotIndex.coerceIn(0, (rankedShots.size - 1).coerceAtLeast(0))
     val selectedShot = rankedShots.getOrNull(safeShotIndex)
 
+    // What the drill guide draws for "Set up on my table": the table of the focused step and its shot.
+    val currentPlanGuideTarget = DrillGuideTarget(
+        title = "Current table",
+        layout = displayedLayout,
+        aim = activeRolling?.focusStep?.let { DrillGuideAim(it.targetBall.number, it.pocketId) }
+            ?: selectedShot?.let { DrillGuideAim(it.targetBall.number, it.pocket.id) },
+        cueTarget = activeRolling?.focusStep?.resultingLayout?.cueBall()?.position,
+    )
+
     fun navigateToTab(tab: PrimaryTab) {
         lastPrimaryTab = tab
         if (tab != PrimaryTab.PLAN) {
@@ -429,6 +450,12 @@ fun App() {
     /** Back to [route]: a tab through the tab bar's own path, anything else as it is. */
     fun goToRoute(route: ActiveRoute) {
         if (route is ActiveRoute.MainTab) navigateToTab(route.tab) else activeRoute = route
+    }
+
+    /** Opens the drill guide for [source] on the photo step with no photo. */
+    fun openDrillGuide(source: DrillGuideSource) {
+        drillGuideState.reset()
+        navigateToSubRoute(ActiveRoute.DrillGuide(source))
     }
 
     fun handleMoveBall(ballNumber: Int, newPosition: Vec2) {
@@ -629,6 +656,7 @@ fun App() {
                     isFullscreenTableShowing = showFullscreenLandscape,
                     isDrawerOpen = drawerState.isOpen,
                     isSheetOpen = showGameSetupSheet || showEditBallsSheet || showShotOptionsSheet || showQuickSpinSheet,
+                    drillGuideStep = drillGuideState.step,
                 ),
             )
             PlatformBackHandler(enabled = backAction != BackAction.LeaveApp) {
@@ -647,6 +675,7 @@ fun App() {
                             dismissAutoLandscape = true
                         }
                     }
+                    BackAction.DrillGuideStepBack -> drillGuideState.stepBack()
                     is BackAction.Navigate -> goToRoute(backAction.route)
                     BackAction.LeaveApp -> Unit
                 }
@@ -768,6 +797,15 @@ fun App() {
                             onClick = {
                                 scope.launch { drawerState.close() }
                                 navigateToSubRoute(ActiveRoute.PhotoScan)
+                            },
+                        )
+                        DrawerNavItem(
+                            label = "Drill guide",
+                            icon = RunoutIcon.TABLE,
+                            selected = activeRoute is ActiveRoute.DrillGuide,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                showDrillGuidePicker = true
                             },
                         )
                         DrawerNavItem(
@@ -925,6 +963,7 @@ fun App() {
                         ActiveRoute.AboutLegal -> "About & Legal"
                         is ActiveRoute.LegalDocumentView -> r.document.title
                         is ActiveRoute.WhatsNew -> "What's New"
+                        is ActiveRoute.DrillGuide -> "Drill Guide"
                     }
                     TopAppBar(
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -938,8 +977,11 @@ fun App() {
                                         scope.launch { drawerState.open() }
                                     } else {
                                         // The same destination as the system Back button.
-                                        val action = backActionFor(BackContext(activeRoute, lastPrimaryTab))
+                                        val action = backActionFor(
+                                            BackContext(activeRoute, lastPrimaryTab, drillGuideStep = drillGuideState.step),
+                                        )
                                         if (action is BackAction.Navigate) goToRoute(action.route)
+                                        if (action == BackAction.DrillGuideStepBack) drillGuideState.stepBack()
                                     }
                                 },
                                 modifier = Modifier.defaultMinSize(
@@ -1068,6 +1110,13 @@ fun App() {
                                                 onClick = {
                                                     showPlanOverflowMenu = false
                                                     navigateToSubRoute(ActiveRoute.PhotoScan)
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Set up on my table") },
+                                                onClick = {
+                                                    showPlanOverflowMenu = false
+                                                    openDrillGuide(DrillGuideSource.CurrentPlan)
                                                 },
                                             )
                                             DropdownMenuItem(
@@ -1251,6 +1300,7 @@ fun App() {
                                     selectedShotIndex = 0
                                     navigateToTab(PrimaryTab.PLAN)
                                 },
+                                onSetUpWithCamera = { drill -> openDrillGuide(DrillGuideSource.Drill(drill.id)) },
                             )
 
                             PrimaryTab.RULES -> RulesAndFaqScreen(
@@ -1382,6 +1432,29 @@ fun App() {
 
                         is ActiveRoute.WhatsNew -> WhatsNewScreen()
 
+                        is ActiveRoute.DrillGuide -> {
+                            // The plan is read once when the route opens, so the table does not change under the photo.
+                            val planAtOpening = remember(r) { currentPlanGuideTarget }
+                            val guideTarget = remember(r, planAtOpening) {
+                                resolveDrillGuideTarget(r.source, guideDrills, planAtOpening)
+                            }
+                            if (guideTarget != null) {
+                                DrillGuideScreen(
+                                    target = guideTarget,
+                                    state = drillGuideState,
+                                    ballSet = ballSetProfile,
+                                    displayMode = displayMode,
+                                )
+                            } else {
+                                Text(
+                                    text = "This setup is no longer available.",
+                                    modifier = Modifier.padding(RunoutSpacing.Margin),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
                         ActiveRoute.PlayerProfileAndBallSet -> PlayerProfileScreen(
                             profile = playerProfile,
                             ballSet = ballSetProfile,
@@ -1499,6 +1572,17 @@ fun App() {
                 customTipOffset = editedTip,
                 onSelectTipOffset = ::handleUpdateSandboxTip,
                 onDismiss = { showQuickSpinSheet = false },
+            )
+        }
+
+        if (showDrillGuidePicker) {
+            DrillGuidePickerDialog(
+                drills = guideDrills,
+                onPick = { source ->
+                    showDrillGuidePicker = false
+                    openDrillGuide(source)
+                },
+                onDismiss = { showDrillGuidePicker = false },
             )
         }
 

@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.7] - 2026-11-28
+
+### Added
+- **Drill Guide:** Take or choose a photo of your table, set its corners (auto-detected, tapped in one by one, or dragged), and see a drill or your current plan drawn on the photo: ball spots, the aim line, diamond lines and a 10 cm ruler, so you can place real balls exactly and replay the shot. Open it from a drill card ("Set up with camera"), from the Plan menu ("Set up on my table") or from the side menu. The photo stays in memory and is dropped when you leave.
+
 ## [0.2.6] - 2026-11-28
 
 ### Improved

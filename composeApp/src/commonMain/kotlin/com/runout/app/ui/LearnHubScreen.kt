@@ -77,6 +77,7 @@ fun LearnHubScreen(
     onOpenTutorial: (InteractiveTutorial) -> Unit,
     onLoadDrillIntoPlanner: (TableLayout, GameRulesState) -> Unit,
     modifier: Modifier = Modifier,
+    onSetUpWithCamera: (PracticeDrillSpec) -> Unit = {},
 ) {
     val walkthroughs = remember { TutorialsAndDrillsCatalog.eightBallWalkthroughs() }
     val tutorials = remember { TutorialsAndDrillsCatalog.allTutorials() }
@@ -278,6 +279,7 @@ fun LearnHubScreen(
                             }
                         },
                         onLoadDrillIntoPlanner = onLoadDrillIntoPlanner,
+                        onSetUpWithCamera = onSetUpWithCamera,
                     )
                 }
             }
@@ -476,6 +478,7 @@ private fun LearnDrillsSection(
     sampleLogIds: Set<String>,
     onAddLog: (PracticeLogEntry) -> Unit,
     onLoadDrillIntoPlanner: (TableLayout, GameRulesState) -> Unit,
+    onSetUpWithCamera: (PracticeDrillSpec) -> Unit,
 ) {
     var selectedDrillIndex by remember { mutableIntStateOf(0) }
     val safeIndex = selectedDrillIndex.coerceIn(0, (drills.size - 1).coerceAtLeast(0))
@@ -560,6 +563,14 @@ private fun LearnDrillsSection(
                                     .height(48.dp),
                             ) {
                                 Text("Load Drill on Table", fontWeight = FontWeight.SemiBold)
+                            }
+                            OutlinedButton(
+                                onClick = { onSetUpWithCamera(drill) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                            ) {
+                                Text("Set up with camera", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }

@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -18,6 +20,9 @@ import androidx.compose.ui.unit.dp
 import com.runout.app.App
 import com.runout.app.legal.AboutLegalScreen
 import com.runout.app.legal.LegalCopy
+import com.runout.app.navigation.DrillGuideSource
+import com.runout.app.navigation.DrillGuideStep
+import com.runout.app.tools.TutorialsAndDrillsCatalog
 import com.runout.app.version.AppVersion
 import com.runout.app.version.WhatsNewScreen
 import com.runout.engine.model.BallSetProfile
@@ -242,6 +247,73 @@ class CoreFeaturesComposeUiTest {
             "Undo banner should auto-dismiss after the 5-second timeout",
             composeRule.onAllNodesWithText("Undo").fetchSemanticsNodes().isEmpty(),
         )
+    }
+
+    @Test
+    fun drillGuideFromADrillWithASamplePhotoReachesTheGuideAndTogglesTheRuler() {
+        val drill = TutorialsAndDrillsCatalog.allDrills().first { it.id == "drill-stop-shot" }
+        val target = checkNotNull(resolveDrillGuideTarget(DrillGuideSource.Drill(drill.id), listOf(drill), null))
+        val state = DrillGuideState()
+        composeRule.setContent {
+            MaterialTheme(colorScheme = RunoutDarkColorScheme) {
+                DrillGuideScreen(
+                    target = target,
+                    state = state,
+                    ballSet = BallSetProfile.standardPool(),
+                    displayMode = AppDisplayMode.SIMPLE,
+                )
+            }
+        }
+
+        // Step 1: no photo yet; the sample photo is tucked away.
+        composeRule.onNodeWithText("Step 1 of 3 • Choose a Photo").assertIsDisplayed()
+        composeRule.onNodeWithText("Take photo").assertIsDisplayed()
+        composeRule.onNodeWithText("No table nearby? Try a built-in sample photo")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("9-ft 9-Ball (Foot-End Angled)")
+            .performScrollTo()
+            .performClick()
+
+        // Step 2: the sample is analysed off the main thread, then the corners are shown.
+        composeRule.waitUntil(timeoutMillis = 90_000L) { state.step == DrillGuideStep.CORNERS }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Step 2 of 3 • Set the Corners").assertIsDisplayed()
+        composeRule.onNodeWithText("Find table").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Tap corners").performScrollTo().assertIsDisplayed()
+
+        // Tap mode asks for the corners one by one and Undo is there.
+        composeRule.onNodeWithText("Tap corners").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Tap the corner of the cushions at the near-left pocket").assertIsDisplayed()
+        composeRule.onNodeWithText("Undo").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Step 3: Balls and Aim are on in Simple; the ruler switches on and off.
+        composeRule.onNodeWithText("Next: Guide").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Step 3 of 3 • Place the Balls").assertIsDisplayed()
+        composeRule.onNodeWithText("Balls").assertIsSelected()
+        composeRule.onNodeWithText("Aim").assertIsSelected()
+        composeRule.onNodeWithText("Diamonds").assertIsNotSelected()
+        composeRule.onNodeWithText("Ruler").assertIsNotSelected()
+        composeRule.onNodeWithText("Ruler").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Ruler").assertIsSelected()
+        composeRule.onNodeWithText("Ruler").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Ruler").assertIsNotSelected()
+
+        // Adjust corners returns to step 2; Back there returns to step 1 and drops the photo.
+        composeRule.onNodeWithText("Adjust corners").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Step 2 of 3 • Set the Corners").assertIsDisplayed()
+        composeRule.onNodeWithText("Back").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Step 1 of 3 • Choose a Photo").assertIsDisplayed()
+        assertTrue("The photo is dropped when the guide steps back to the photo step", state.photo == null)
     }
 
     @Test
