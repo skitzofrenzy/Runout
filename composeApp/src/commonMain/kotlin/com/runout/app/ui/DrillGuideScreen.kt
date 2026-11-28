@@ -2,16 +2,19 @@ package com.runout.app.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +59,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
@@ -66,9 +71,13 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.runout.app.camera.CapturedTablePhoto
+import com.runout.app.camera.FrameGrabber
 import com.runout.app.camera.ImportedPhotoFrame
+import com.runout.app.camera.LiveCameraPreview
 import com.runout.app.camera.PhotoCaptureEvaluator
 import com.runout.app.camera.SampleCapturedPhotos
+import com.runout.app.camera.downscaledToMaxSide
+import com.runout.app.camera.rememberCameraPermission
 import com.runout.app.camera.rememberPlatformPhotoPicker
 import com.runout.app.camera.toComposeImageBitmap
 import com.runout.app.navigation.DrillGuideAim
@@ -84,6 +93,7 @@ import com.runout.engine.model.TableSpec
 import com.runout.engine.planner.MultiShotPlanner
 import com.runout.engine.vision.ArgbImageFrame
 import com.runout.engine.vision.AimSpec
+import com.runout.engine.vision.CameraIntrinsicsSpec
 import com.runout.engine.vision.OverlayPrimitive
 import com.runout.engine.vision.OverlayRequest
 import com.runout.engine.vision.OverlayRole
@@ -94,10 +104,12 @@ import com.runout.engine.vision.Vec3
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -229,9 +241,24 @@ internal fun isConvexQuad(corners: List<Vec2>): Boolean {
     return true
 }
 
+/** Shown on the photo step when the camera permission was not given. */
+internal const val LIVE_CAMERA_DENIED_MESSAGE =
+    "The camera permission wasn't given, so the live view can't open. Take a photo or choose one instead, " +
+        "or allow the camera for Runout in the phone's settings."
+
+/** Said under the live view: the guide is fixed to the screen, so a moved phone needs the corners set again. */
+internal const val LIVE_GUIDE_HINT =
+    "The guide doesn't follow the phone. Rest it on something steady, or drag the corners again."
+
+/** What the detector is given of a live frame: the longer side is brought down to this, like a photo from the phone. */
+internal const val LIVE_ANALYSIS_MAX_SIDE_PX = 960
+
 /**
- * Where the guide is: the photo, the corners and the tap-in sequence, and which step is showing. Nothing here is
- * saved; [reset] drops the photo.
+ * Where the guide is: the photo (or the live view), the corners and the tap-in sequence, and which step is showing.
+ * Nothing here is saved; [reset] drops the photo and the live view.
+ *
+ * With the live view on ([isLive]) there is no photo: [photo] stands for the view, its size is the size of the live
+ * view in pixels, and [corners] are in view pixels. [freeze] turns the live view into a still photo.
  */
 internal class DrillGuideState {
     var step: DrillGuideStep by mutableStateOf(DrillGuideStep.PHOTO)
@@ -253,6 +280,22 @@ internal class DrillGuideState {
 
     private var cornersBeforeTap: List<Vec2> = emptyList()
 
+    /** True while the live camera view takes the place of the photo. */
+    var isLive: Boolean by mutableStateOf(false)
+        private set
+
+    /** True while the corners are locked against changes (live view only). */
+    var isLocked: Boolean by mutableStateOf(false)
+        private set
+
+    /** True while the player is asked why the camera is needed, before the system asks for the permission. */
+    var showCameraRationale: Boolean by mutableStateOf(false)
+        private set
+
+    /** What to tell the player about the live view: permission refused, camera unavailable, or a frame problem. */
+    var liveMessage: String? by mutableStateOf(null)
+        private set
+
     /** The corner the tap sequence asks for next, or null when the corners are not being tapped in. */
     val nextTapIndex: Int? get() = if (isTapMode) corners.size else null
 
@@ -264,24 +307,160 @@ internal class DrillGuideState {
         this.image = image
         corners = photo.detectedQuadCornersPx
         isTapMode = false
+        isLive = false
+        isLocked = false
+        liveMessage = null
         step = DrillGuideStep.CORNERS
     }
 
-    /** The corners after a drag. */
-    fun dragCorners(updated: List<Vec2>) {
-        if (!isTapMode) corners = updated
+    // -- Live camera ------------------------------------------------------------------------------------------------
+
+    /**
+     * The player chose Live camera. With the permission ([permissionGranted]) the live view opens; without it the
+     * player is first told why the camera is needed. Does nothing when the live view is already open.
+     */
+    fun requestLiveCamera(permissionGranted: Boolean) {
+        if (isLive || step != DrillGuideStep.PHOTO) return
+        liveMessage = null
+        if (permissionGranted) startLive() else showCameraRationale = true
     }
 
-    /** Back to the box the detector found. */
+    /** The player backed out of the explanation: the guide stays on a photo. */
+    fun dismissCameraRationale() {
+        showCameraRationale = false
+    }
+
+    /** The system answered the permission request: the live view opens, or the guide stays on a photo with a message. */
+    fun onCameraPermissionResult(granted: Boolean) {
+        showCameraRationale = false
+        if (isLive || step != DrillGuideStep.PHOTO) return
+        if (granted) {
+            liveMessage = null
+            startLive()
+        } else {
+            liveMessage = LIVE_CAMERA_DENIED_MESSAGE
+        }
+    }
+
+    /**
+     * The live view cannot be shown: back to the photo step with [reason] as the message. Works from any step, since
+     * the camera can fail after it opened.
+     */
+    fun liveUnavailable(reason: String) {
+        if (!isLive) return
+        reset()
+        liveMessage = reason
+    }
+
+    private fun startLive() {
+        photo = null
+        image = null
+        corners = emptyList()
+        cornersBeforeTap = emptyList()
+        isLive = true
+        isLocked = false
+        // The corners are tapped in from the start: there is no detected box on a live view.
+        isTapMode = true
+        step = DrillGuideStep.CORNERS
+    }
+
+    /**
+     * The live view is [widthPx] by [heightPx] pixels (and shows [table]). The first size makes the view's stand-in
+     * photo; a new size moves the corners along with the view so they stay on the same spot of the picture.
+     */
+    fun liveViewSized(widthPx: Int, heightPx: Int, table: TableSpec) {
+        if (!isLive || widthPx <= 0 || heightPx <= 0) return
+        val current = photo
+        if (current == null) {
+            photo = liveViewPhoto(widthPx, heightPx, table)
+            return
+        }
+        val oldWidth = current.intrinsics.imageWidthPx
+        val oldHeight = current.intrinsics.imageHeightPx
+        if (oldWidth == widthPx && oldHeight == heightPx) return
+        val sx = widthPx.toDouble() / oldWidth
+        val sy = heightPx.toDouble() / oldHeight
+        photo = current.resizedTo(widthPx, heightPx)
+        corners = scaledPoints(corners, sx, sy)
+        cornersBeforeTap = scaledPoints(cornersBeforeTap, sx, sy)
+    }
+
+    /** Locks the corners against changes, or unlocks them. Only the live view locks. */
+    fun lockCorners(locked: Boolean) {
+        isLocked = locked && isLive
+    }
+
+    /**
+     * The table found in a frame of the live view, as a photo of the live view's size ([found] is sized like the
+     * view, see [CapturedTablePhoto.resizedTo]): its box becomes the corners. Ignored while the corners are locked.
+     */
+    fun liveTableFound(found: CapturedTablePhoto) {
+        if (!isLive || isLocked || found.detectedQuadCornersPx.size != 4) return
+        val view = photo ?: return
+        if (found.intrinsics.imageWidthPx != view.intrinsics.imageWidthPx ||
+            found.intrinsics.imageHeightPx != view.intrinsics.imageHeightPx
+        ) {
+            return
+        }
+        photo = found
+        corners = found.detectedQuadCornersPx
+        isTapMode = false
+    }
+
+    /** Shows [message] to the player, or clears it. */
+    fun showLiveMessage(message: String?) {
+        liveMessage = message
+    }
+
+    /**
+     * Turns the live view into a still: [still] is a photo of one frame, [image] its picture. The corners the player
+     * set (scaled from the view to the still, as they sit on the same spot of the picture) stay; without four of them
+     * the still's own box is used. Opens the guide when the corners can be used and stays on the corners otherwise.
+     * True when the live view was open.
+     */
+    fun freeze(still: CapturedTablePhoto, image: ImageBitmap?, table: TableSpec): Boolean {
+        if (!isLive) return false
+        val view = photo
+        val placed = if (view != null && !isTapMode && corners.size == 4) {
+            scaledPoints(
+                corners,
+                still.intrinsics.imageWidthPx.toDouble() / view.intrinsics.imageWidthPx,
+                still.intrinsics.imageHeightPx.toDouble() / view.intrinsics.imageHeightPx,
+            )
+        } else {
+            still.detectedQuadCornersPx
+        }
+        photo = still
+        this.image = image
+        corners = placed
+        cornersBeforeTap = emptyList()
+        isTapMode = false
+        isLive = false
+        isLocked = false
+        liveMessage = null
+        step = if (canContinue(table)) DrillGuideStep.GUIDE else DrillGuideStep.CORNERS
+        return true
+    }
+
+    // -- Corners ----------------------------------------------------------------------------------------------------
+
+    /** The corners after a drag. */
+    fun dragCorners(updated: List<Vec2>) {
+        if (!isTapMode && !isLocked) corners = updated
+    }
+
+    /** Back to the box the detector found (on a photo; the live view finds the table in a frame, see [liveTableFound]). */
     fun findTable() {
+        if (isLocked || isLive) return
         val detected = photo?.detectedQuadCornersPx ?: return
+        if (detected.size != 4) return
         isTapMode = false
         corners = detected
     }
 
     /** Starts the tap-in sequence with no corners placed. */
     fun startTapMode() {
-        if (photo == null || isTapMode) return
+        if (photo == null || isTapMode || isLocked) return
         cornersBeforeTap = corners
         corners = emptyList()
         isTapMode = true
@@ -292,7 +471,7 @@ internal class DrillGuideState {
      * sequence ends, so the corners can be dragged.
      */
     fun placeTap(point: Vec2, table: TableSpec) {
-        if (!isTapMode || corners.size >= 4) return
+        if (!isTapMode || isLocked || corners.size >= 4) return
         val placed = corners + point
         if (placed.size == 4) {
             corners = orderTappedCorners(placed, table)
@@ -304,7 +483,7 @@ internal class DrillGuideState {
 
     /** Removes the last tapped corner. */
     fun undoTap() {
-        if (canUndoTap) corners = corners.dropLast(1)
+        if (canUndoTap && !isLocked) corners = corners.dropLast(1)
     }
 
     /** Leaves the tap-in sequence and takes back the corners from before it. */
@@ -316,7 +495,7 @@ internal class DrillGuideState {
 
     /** Turns the box half a turn: the end taken for the head end becomes the foot end. */
     fun flipEnds() {
-        if (!isTapMode) corners = flippedEnds(corners)
+        if (!isTapMode && !isLocked) corners = flippedEnds(corners)
     }
 
     /** True when the corners can be used to project the table onto the photo. */
@@ -350,15 +529,106 @@ internal class DrillGuideState {
         DrillGuideStep.PHOTO -> false
     }
 
-    /** Forgets the photo and everything set on it, and goes to the photo step. */
+    /** Forgets the photo (or the live view) and everything set on it, and goes to the photo step. */
     fun reset() {
         photo = null
         image = null
         corners = emptyList()
         cornersBeforeTap = emptyList()
         isTapMode = false
+        isLive = false
+        isLocked = false
+        showCameraRationale = false
+        liveMessage = null
         step = DrillGuideStep.PHOTO
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Live view
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** [points] with every x multiplied by [sx] and every y by [sy]. */
+internal fun scaledPoints(points: List<Vec2>, sx: Double, sy: Double): List<Vec2> =
+    points.map { Vec2(it.x * sx, it.y * sy) }
+
+/**
+ * The stand-in photo of a live view that is [widthPx] by [heightPx] pixels: no detection, and a camera of typical
+ * field of view (the one a photo gets when its camera could not be fitted). The camera position is worked out from
+ * the corners, see [guideProjection].
+ */
+internal fun liveViewPhoto(widthPx: Int, heightPx: Int, table: TableSpec): CapturedTablePhoto = CapturedTablePhoto(
+    id = "live",
+    title = "Live camera",
+    subtitle = "Live view (${widthPx}×$heightPx)",
+    tableSpec = table,
+    intrinsics = CameraIntrinsicsSpec(
+        focalLengthPx = widthPx.toDouble() * 0.9,
+        principalPointPx = Vec2(widthPx * 0.5, heightPx * 0.5),
+        imageWidthPx = widthPx,
+        imageHeightPx = heightPx,
+    ),
+    trueCameraPoseMeters = Vec3(-0.5, table.widthMeters * 0.5, 1.65),
+    detectedQuadCornersPx = emptyList(),
+    rawDetections = emptyList(),
+    groundTruthBallPositionsMeters = emptyMap(),
+    sharpnessScore = 1.0,
+    glareFraction = 0.0,
+)
+
+/**
+ * This photo for a picture of [widthPx] by [heightPx] pixels instead: the corners, the bed corners and the camera
+ * intrinsics move with the picture. The camera position (metres) does not depend on the size of the picture.
+ */
+internal fun CapturedTablePhoto.resizedTo(widthPx: Int, heightPx: Int): CapturedTablePhoto {
+    val sx = widthPx.toDouble() / intrinsics.imageWidthPx
+    val sy = heightPx.toDouble() / intrinsics.imageHeightPx
+    return copy(
+        intrinsics = CameraIntrinsicsSpec(
+            focalLengthPx = intrinsics.focalLengthPx * sx,
+            principalPointPx = Vec2(intrinsics.principalPointPx.x * sx, intrinsics.principalPointPx.y * sy),
+            imageWidthPx = widthPx,
+            imageHeightPx = heightPx,
+        ),
+        detectedQuadCornersPx = scaledPoints(detectedQuadCornersPx, sx, sy),
+        bedQuadCornersPx = scaledPoints(bedQuadCornersPx, sx, sy),
+        rawDetections = emptyList(),
+    )
+}
+
+/** One frame of the live view: the frame as the detector sees it, and the photo made from it when that worked. */
+internal class LiveFrameAnalysis(
+    val frame: ArgbImageFrame,
+    /** The table found in [frame], in the pixels of [frame]; null when the detector failed on it. */
+    val photo: CapturedTablePhoto?,
+)
+
+/**
+ * Takes one frame from [grabber], brings it down to [LIVE_ANALYSIS_MAX_SIDE_PX] and looks for the table in it, off
+ * the main thread. Null when there is no frame to take yet. The full-size frame is not kept.
+ */
+internal suspend fun analyzeLiveFrame(
+    grabber: FrameGrabber,
+    table: TableSpec,
+    ballSet: BallSetProfile,
+): LiveFrameAnalysis? = withContext(Dispatchers.Default) {
+    val grabbed = grabber.grab() ?: return@withContext null
+    val frame = grabbed.downscaledToMaxSide(LIVE_ANALYSIS_MAX_SIDE_PX)
+    val photo = try {
+        PhotoCaptureEvaluator.createCapturedPhotoFromRawFrame(
+            id = "live_frame",
+            title = "Live camera",
+            subtitle = "Live frame (${frame.width}×${frame.height})",
+            frame = frame,
+            tableSpec = table,
+            baseBallSet = ballSet,
+        ).photo
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        null
+    }
+    LiveFrameAnalysis(frame, photo)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -564,10 +834,15 @@ internal fun DrillGuideScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        when (state.step) {
-            DrillGuideStep.PHOTO -> DrillGuidePhotoStep(target, state, ballSet, Modifier.weight(1f))
-            DrillGuideStep.CORNERS -> DrillGuideCornersStep(target, state, Modifier.weight(1f))
-            DrillGuideStep.GUIDE -> DrillGuideOverlayStep(target, state, ballSet, displayMode, Modifier.weight(1f))
+        if (state.isLive && state.step != DrillGuideStep.PHOTO) {
+            // One call for both steps, so the camera stays open when the player moves between them.
+            DrillGuideLiveStep(target, state, ballSet, displayMode, Modifier.weight(1f))
+        } else {
+            when (state.step) {
+                DrillGuideStep.PHOTO -> DrillGuidePhotoStep(target, state, ballSet, Modifier.weight(1f))
+                DrillGuideStep.CORNERS -> DrillGuideCornersStep(target, state, Modifier.weight(1f))
+                DrillGuideStep.GUIDE -> DrillGuideOverlayStep(target, state, ballSet, displayMode, Modifier.weight(1f))
+            }
         }
     }
 }
@@ -616,6 +891,39 @@ private fun DrillGuidePhotoStep(
         onError = { message -> errorMessage = message },
     )
     val isAnalyzing = pendingImport != null || pendingSample != null
+    val cameraPermission = rememberCameraPermission(onResult = state::onCameraPermissionResult)
+
+    if (state.showCameraRationale) {
+        AlertDialog(
+            onDismissRequest = state::dismissCameraRationale,
+            title = { Text("Camera Permission Needed") },
+            text = {
+                Text(
+                    text = "Runout uses the camera to show the guide over your table. Nothing is saved or sent.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        state.dismissCameraRationale()
+                        cameraPermission.request()
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
+                ) {
+                    Text("Allow camera")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = state::dismissCameraRationale,
+                    modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
+                ) {
+                    Text("Not now")
+                }
+            },
+        )
+    }
 
     LaunchedEffect(pendingImport) {
         val imported = pendingImport ?: return@LaunchedEffect
@@ -722,13 +1030,41 @@ private fun DrillGuidePhotoStep(
             }
         }
 
+        OutlinedButton(
+            onClick = {
+                errorMessage = null
+                state.requestLiveCamera(permissionGranted = cameraPermission.isGranted)
+            },
+            enabled = !isAnalyzing,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RunoutVectorIcon(
+                    icon = RunoutIcon.CAMERA,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Text(
+                    text = "Live camera",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+
         Text(
             text = PHOTO_TIP,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            text = "The photo is used on this screen only and is dropped when you leave it.",
+            text = "A photo is used on this screen only and is dropped when you leave it. The live camera shows " +
+                "the guide over what the camera sees; no picture is saved or sent.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -756,7 +1092,7 @@ private fun DrillGuidePhotoStep(
             }
         }
 
-        errorMessage?.let { message ->
+        (errorMessage ?: state.liveMessage)?.let { message ->
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
@@ -1051,22 +1387,11 @@ private fun DrillGuideOverlayStep(
                 .padding(horizontal = RunoutSpacing.Margin),
             verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
-            ) {
-                GuideLayer.entries.forEach { layer ->
-                    FilterChip(
-                        selected = layer in layers,
-                        onClick = { layers = toggledGuideLayers(layers, layer) },
-                        enabled = aim != null || (layer != GuideLayer.AIM && layer != GuideLayer.RULER),
-                        modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
-                        label = { Text(layer.label) },
-                    )
-                }
-            }
+            GuideLayerChips(
+                layers = layers,
+                hasAim = aim != null,
+                onToggle = { layer -> layers = toggledGuideLayers(layers, layer) },
+            )
 
             if (aim == null) {
                 Text(
@@ -1192,6 +1517,476 @@ private fun GuideCanvas(
                 drawLine(width.second, Offset(c.x - arm, c.y), Offset(c.x + arm, c.y), strokeWidth = width.first, cap = StrokeCap.Round)
                 drawLine(width.second, Offset(c.x, c.y - arm), Offset(c.x, c.y + arm), strokeWidth = width.first, cap = StrokeCap.Round)
             }
+        }
+    }
+}
+
+/** The chip row that switches the four groups of overlay on and off. */
+@Composable
+private fun GuideLayerChips(
+    layers: Set<GuideLayer>,
+    hasAim: Boolean,
+    onToggle: (GuideLayer) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
+    ) {
+        GuideLayer.entries.forEach { layer ->
+            FilterChip(
+                selected = layer in layers,
+                onClick = { onToggle(layer) },
+                enabled = hasAim || (layer != GuideLayer.AIM && layer != GuideLayer.RULER),
+                modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
+                label = { Text(layer.label) },
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Live camera
+// ---------------------------------------------------------------------------------------------------------------------
+
+private const val LIVE_NO_FRAME_MESSAGE = "The camera picture isn't ready yet. Wait a moment and try again."
+private const val LIVE_TABLE_NOT_FOUND_MESSAGE =
+    "The table couldn't be found in this view. Drag the corners to it instead."
+private const val LIVE_FRAME_FAILED_MESSAGE = "The camera picture couldn't be read. Try again."
+
+/** A corner is picked up when a drag starts within this distance of it. */
+private val LiveCornerGrabRadius = 40.dp
+
+/**
+ * Steps 2 and 3 on the live camera view. The view is pinned to the screen: the guide is drawn in view pixels over
+ * the picture and is not tracked, so it stays where it was put when the phone moves. Corners are set by tapping them
+ * in or by dragging them (on both steps, unless locked); Find table reads one frame; Freeze makes that frame a still
+ * photo and carries on in photo mode.
+ */
+@Composable
+private fun DrillGuideLiveStep(
+    target: DrillGuideTarget,
+    state: DrillGuideState,
+    ballSet: BallSetProfile,
+    displayMode: AppDisplayMode,
+    modifier: Modifier = Modifier,
+) {
+    val table = target.layout.table
+    val scope = rememberCoroutineScope()
+    var grabber by remember { mutableStateOf<FrameGrabber?>(null) }
+    var isWorking by remember { mutableStateOf(false) }
+    var layers by remember(displayMode) { mutableStateOf(defaultGuideLayers(displayMode)) }
+    val isGuide = state.step == DrillGuideStep.GUIDE
+    val aim = target.aim
+    val locked = state.isLocked
+
+    /** Takes one frame off the live view and hands its analysis to [onAnalysis]; nothing is kept of the frame after. */
+    fun withLiveFrame(onAnalysis: suspend (LiveFrameAnalysis) -> Unit) {
+        val source = grabber
+        if (isWorking) return
+        if (source == null) {
+            state.showLiveMessage(LIVE_NO_FRAME_MESSAGE)
+            return
+        }
+        isWorking = true
+        state.showLiveMessage(null)
+        scope.launch {
+            try {
+                val analysis = analyzeLiveFrame(source, table, ballSet)
+                if (analysis == null) state.showLiveMessage(LIVE_NO_FRAME_MESSAGE) else onAnalysis(analysis)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                state.showLiveMessage(LIVE_FRAME_FAILED_MESSAGE)
+            } finally {
+                isWorking = false
+            }
+        }
+    }
+
+    fun findTableInView() = withLiveFrame { analysis ->
+        val found = analysis.photo
+        val view = state.photo
+        if (found == null || view == null) {
+            state.showLiveMessage(LIVE_TABLE_NOT_FOUND_MESSAGE)
+        } else {
+            state.liveTableFound(found.resizedTo(view.intrinsics.imageWidthPx, view.intrinsics.imageHeightPx))
+        }
+    }
+
+    fun freezeView() = withLiveFrame { analysis ->
+        val still = analysis.photo ?: liveViewPhoto(analysis.frame.width, analysis.frame.height, table)
+        val image = withContext(Dispatchers.Default) { analysis.frame.toComposeImageBitmap() }
+        state.freeze(still, image, table)
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+                .onSizeChanged { size -> state.liveViewSized(size.width, size.height, table) },
+        ) {
+            LiveCameraPreview(
+                modifier = Modifier.fillMaxSize(),
+                onFrameGrabber = { grabber = it },
+                onUnavailable = state::liveUnavailable,
+            )
+            LiveGuideLayer(
+                state = state,
+                target = target,
+                ballSet = ballSet,
+                layers = layers,
+                showRulerLabels = displayMode == AppDisplayMode.PRO,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 300.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = RunoutSpacing.Margin, vertical = RunoutSpacing.Element),
+            verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
+        ) {
+            if (isGuide) {
+                GuideLayerChips(
+                    layers = layers,
+                    hasAim = aim != null,
+                    onToggle = { layer -> layers = toggledGuideLayers(layers, layer) },
+                )
+                Text(
+                    text = if (aim == null) {
+                        "This setup has no shot to aim at, so the aim line and ruler are off."
+                    } else {
+                        "Aim: ball ${aim.targetBallNumber} into the ${aim.pocketId.displayName} pocket."
+                    },
+                    style = if (aim == null) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                    color = if (aim == null) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
+                    LiveLockButton(
+                        locked = locked,
+                        onToggle = { state.lockCorners(!locked) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    LiveActionButton(
+                        text = "Freeze",
+                        onClick = ::freezeView,
+                        enabled = !isWorking,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                LiveActionButton(
+                    text = "Adjust corners",
+                    onClick = state::adjustCorners,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                if (state.isTapMode) {
+                    val nextIndex = state.nextTapIndex ?: 0
+                    Text(
+                        text = "Corner ${nextIndex + 1} of 4",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = WarningAmberColor,
+                    )
+                    Text(
+                        text = DRILL_GUIDE_TAP_PROMPTS[nextIndex.coerceIn(0, 3)],
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
+                        LiveActionButton(
+                            text = "Undo",
+                            onClick = state::undoTap,
+                            enabled = state.canUndoTap && !locked,
+                            modifier = Modifier.weight(1f),
+                        )
+                        LiveActionButton(
+                            text = "Cancel",
+                            onClick = state::cancelTap,
+                            enabled = !locked,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Drag each corner to where two cushion front edges cross, or tap Find table.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
+                        LiveActionButton(
+                            text = "Find table",
+                            onClick = ::findTableInView,
+                            enabled = !locked && !isWorking,
+                            modifier = Modifier.weight(1f),
+                        )
+                        LiveActionButton(
+                            text = "Tap corners",
+                            onClick = state::startTapMode,
+                            enabled = !locked,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
+                        LiveActionButton(
+                            text = "Flip ends",
+                            onClick = state::flipEnds,
+                            enabled = !locked,
+                            modifier = Modifier.weight(1f),
+                        )
+                        LiveLockButton(
+                            locked = locked,
+                            onToggle = { state.lockCorners(!locked) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
+                    LiveActionButton(
+                        text = "Freeze",
+                        onClick = ::freezeView,
+                        enabled = !isWorking,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = { state.next(table) },
+                        enabled = state.canContinue(table),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
+                    ) {
+                        Text("Next: Guide", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+            }
+
+            if (isWorking) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Text(
+                        text = "Reading the camera picture…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (locked) {
+                Text(
+                    text = "The corners are locked. Unlock to move them.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WarningAmberColor,
+                )
+            }
+            state.liveMessage?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ErrorRedColor,
+                )
+            }
+            Text(
+                text = LIVE_GUIDE_HINT,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveActionButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
+    ) {
+        Text(text, maxLines = 1)
+    }
+}
+
+@Composable
+private fun LiveLockButton(locked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    LiveActionButton(text = if (locked) "Unlock" else "Lock", onClick = onToggle, modifier = modifier)
+}
+
+/**
+ * What is drawn over the live picture, in view pixels: the corners box with handles on the corner step, the guide
+ * overlay (with small handles) on the guide step. It also takes the touches: a tap places a corner while corners are
+ * being tapped in, a drag from a corner moves it (not while locked).
+ */
+@Composable
+private fun LiveGuideLayer(
+    state: DrillGuideState,
+    target: DrillGuideTarget,
+    ballSet: BallSetProfile,
+    layers: Set<GuideLayer>,
+    showRulerLabels: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val photo = state.photo ?: return
+    val table = target.layout.table
+    val corners = state.corners
+    val isGuide = state.step == DrillGuideStep.GUIDE
+    val textMeasurer = rememberTextMeasurer()
+    var activeCorner by remember { mutableStateOf<Int?>(null) }
+    val overlay = remember(photo, corners, target, layers, isGuide) {
+        if (isGuide) projectGuideOverlay(photo, corners, target, layers) else null
+    }
+    val boxHomography = remember(corners, table) {
+        if (corners.size == 4 && isConvexQuad(corners)) {
+            runCatching { PerspectiveHomography.fromTableQuad(corners, table) }.getOrNull()
+        } else {
+            null
+        }
+    }
+    val imageW = photo.intrinsics.imageWidthPx.toDouble().coerceAtLeast(1.0)
+    val imageH = photo.intrinsics.imageHeightPx.toDouble().coerceAtLeast(1.0)
+
+    Canvas(
+        modifier = modifier
+            .semantics { contentDescription = "Live camera view with the drill drawn on it" }
+            .pointerInput(state) {
+                var dragged: Int? = null
+                detectDragGestures(
+                    onDragStart = { start ->
+                        dragged = null
+                        if (state.isTapMode || state.isLocked) return@detectDragGestures
+                        val radius = LiveCornerGrabRadius.toPx()
+                        val current = state.corners
+                        dragged = current.indices
+                            .map { i -> i to hypot(start.x - current[i].x, start.y - current[i].y) }
+                            .filter { (_, distance) -> distance <= radius }
+                            .minByOrNull { (_, distance) -> distance }
+                            ?.first
+                        activeCorner = dragged
+                    },
+                    onDrag = { change, amount ->
+                        val index = dragged ?: return@detectDragGestures
+                        change.consume()
+                        val current = state.corners
+                        if (index in current.indices) {
+                            val moved = Vec2(
+                                (current[index].x + amount.x).coerceIn(0.0, size.width.toDouble()),
+                                (current[index].y + amount.y).coerceIn(0.0, size.height.toDouble()),
+                            )
+                            state.dragCorners(current.toMutableList().also { it[index] = moved })
+                        }
+                    },
+                    onDragEnd = {
+                        dragged = null
+                        activeCorner = null
+                    },
+                    onDragCancel = {
+                        dragged = null
+                        activeCorner = null
+                    },
+                )
+            }
+            .pointerInput(state, table) {
+                detectTapGestures { tap ->
+                    if (state.isTapMode) {
+                        state.placeTap(
+                            Vec2(
+                                tap.x.toDouble().coerceIn(0.0, size.width.toDouble()),
+                                tap.y.toDouble().coerceIn(0.0, size.height.toDouble()),
+                            ),
+                            table,
+                        )
+                    }
+                }
+            },
+    ) {
+        // The guide is drawn in view pixels; the picture beneath is the view, so no other mapping is needed.
+        val t = GuideViewTransform(imageW, imageH, size.width.toDouble(), size.height.toDouble())
+        if (isGuide) {
+            overlay?.let { guide ->
+                if (GuideLayer.DIAMONDS in layers) drawTableMarkers(guide.projection.homography, table, t)
+                drawGuideOverlay(guide.primitives, t, ballSet, textMeasurer, showRulerLabels)
+            }
+        } else {
+            boxHomography?.let { drawTableMarkers(it, table, t) }
+            drawLiveBox(corners, isUsable = state.isTapMode || corners.size != 4 || boxHomography != null)
+        }
+        drawLiveHandles(
+            corners = corners,
+            labels = if (state.isTapMode) TABLE_QUAD_TAP_LABELS else TABLE_QUAD_CORNER_LABELS,
+            activeCorner = activeCorner,
+            locked = state.isLocked,
+            small = isGuide,
+            textMeasurer = textMeasurer,
+        )
+    }
+}
+
+/** The outline of the corners box over the live picture, with a dark edge so it reads on any cloth. */
+private fun DrawScope.drawLiveBox(corners: List<Vec2>, isUsable: Boolean) {
+    if (corners.size < 2) return
+    val points = corners.map { Offset(it.x.toFloat(), it.y.toFloat()) }
+    val path = Path().apply {
+        moveTo(points[0].x, points[0].y)
+        for (i in 1 until points.size) lineTo(points[i].x, points[i].y)
+        if (points.size == 4) close()
+    }
+    val style = { width: Float -> Stroke(width = width.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round) }
+    drawPath(path, GuideOutlineColor, style = style(5f))
+    drawPath(path, if (isUsable) GuideCyanColor else ErrorRedColor, style = style(2.5f))
+}
+
+/** A round handle and a short name at each corner; the corner being dragged is amber, locked corners are dimmed. */
+private fun DrawScope.drawLiveHandles(
+    corners: List<Vec2>,
+    labels: List<String>,
+    activeCorner: Int?,
+    locked: Boolean,
+    small: Boolean,
+    textMeasurer: TextMeasurer,
+) {
+    corners.forEachIndexed { index, corner ->
+        val center = Offset(corner.x.toFloat(), corner.y.toFloat())
+        val isActive = activeCorner == index
+        val color = when {
+            isActive -> WarningAmberColor
+            locked -> Color.White.copy(alpha = 0.65f)
+            else -> GuideCyanColor
+        }
+        val radius = (if (small) 7.dp else 10.dp).toPx()
+        drawCircle(color.copy(alpha = if (isActive) 0.34f else 0.20f), radius = radius * 2.1f, center = center)
+        drawCircle(GuideOutlineColor, radius = radius + 1.5.dp.toPx(), center = center)
+        drawCircle(color, radius = radius, center = center)
+        drawCircle(ViewfinderBackdropColor, radius = radius * 0.35f, center = center)
+        if (!small) {
+            val label = textMeasurer.measure(
+                text = labels.getOrElse(index) { "C$index" },
+                style = TextStyle(color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold),
+            )
+            val x = (center.x + radius + 4.dp.toPx()).coerceIn(2f, max(2f, size.width - label.size.width - 2f))
+            val y = (center.y - label.size.height - radius).coerceIn(2f, max(2f, size.height - label.size.height - 2f))
+            drawRoundRect(
+                color = GuideOutlineColor,
+                topLeft = Offset(x - 2.dp.toPx(), y),
+                size = Size(label.size.width + 4.dp.toPx(), label.size.height.toFloat()),
+                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+            )
+            drawText(label, topLeft = Offset(x, y))
         }
     }
 }

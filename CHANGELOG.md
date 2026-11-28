@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.11] - 2026-11-28
+
+### Added
+- **Live Camera in the Drill Guide (Android):** Choose Live camera to see the drill drawn over your phone's camera view. Tap or drag the corners, use Find table, Lock the corners, or Freeze the view to carry on with a still. The guide stays where you set it on the screen, so rest the phone on something steady. Runout asks for the camera only when you choose Live camera, and nothing from the camera is saved or sent.
+
 ## [0.2.10] - 2026-11-28
 
 ### Improved
