@@ -2,6 +2,7 @@ package com.runout.engine
 
 import com.runout.engine.math.Vec2
 import com.runout.engine.model.Ball
+import com.runout.engine.model.BallContactParams
 import com.runout.engine.model.PocketId
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
@@ -45,6 +46,20 @@ class BallMotionAndContactTest {
     private val e = MotionPhysics.BALL_BALL_RESTITUTION
 
     private fun degrees(rad: Double) = rad * 180.0 / PI
+
+    /**
+     * Friction impulse per unit mass, closed form, of a contact with normal impulse [jn] whose surfaces slide at
+     * [slide] m/s: the friction curve's `mu(|u|) * j_n`, but never more than the `|u| / 7` that stops the sliding.
+     */
+    private fun frictionImpulseMagnitude(slide: Double, jn: Double, muAtOneMps: Double = table.ballContact.frictionMu): Double =
+        minOf(SpinPhysics.ballBallFrictionAtSlidingSpeed(abs(slide), muAtOneMps) * jn, abs(slide) / 7.0)
+
+    /**
+     * Spin `w` along the line a cue ball keeps after meeting a ball at rest straight on, arriving at [v] with spin
+     * factor [k]: `k v - 5/2 * sign(k) * min(mu(|k| v) * (1 + e)/2 * v, |k| v / 7)`.
+     */
+    private fun straightInSpinKept(v: Double, k: Double): Double =
+        k * v - kotlin.math.sign(k) * 2.5 * frictionImpulseMagnitude(k * v, 0.5 * (1.0 + e) * v)
 
     /** Aim geometry of a cut of [cutDeg] at a ball on open cloth, pot line +x, ghost [distance] from the cue ball. */
     private fun openAim(cutDeg: Double, distance: Double = 0.4, objectAt: Vec2 = Vec2(1.30, 0.635)): AimGeometry {
@@ -194,7 +209,7 @@ class BallMotionAndContactTest {
             val inside = 90.0 - degrees(abs(real.striking.velocity.angleTo(n)))
             assertEquals(degrees(atan(0.5 * (1.0 - e) * cos(phi) / sin(phi))), inside, 1e-9)
             assertEquals(insideDeg, inside, 0.01)
-            // The contact does not touch the spin.
+            // Without friction the contact does not touch the spin.
             assertEquals(incoming.spinVelocity, real.striking.spinVelocity)
         }
     }
@@ -279,10 +294,12 @@ class BallMotionAndContactTest {
             val sim = TableCollisionSimulator.simulatePostImpact(layout, layout.balls[1], aim, speed, tip)
             assertTrue(sim.targetBallPotted)
 
-            // Along the line: the cue ball keeps v' = (1 - e)/2 v and its spin w = k v; it slides to (5 v' + 2 w)/7.
+            // Along the line: the cue ball keeps v' = (1 - e)/2 v and the spin w that friction at the contact leaves
+            // of k v; it slides to (5 v' + 2 w)/7.
             val v = pre.impactSpeedMps
             val vKept = 0.5 * (1.0 - e) * v
-            val w = pre.impactSpinFactorK * v
+            val w = straightInSpinKept(v, pre.impactSpinFactorK)
+            assertTrue(abs(w) < abs(pre.impactSpinFactorK * v), "$preset: the contact takes some of the spin")
             val slip = vKept - w
             val tSlide = 2.0 * abs(slip) / (7.0 * muS * g)
             val slideTravel = vKept * tSlide - kotlin.math.sign(slip) * 0.5 * muS * g * tSlide * tSlide
@@ -319,21 +336,33 @@ class BallMotionAndContactTest {
         val normalPart = 0.5 * (1.0 + e) * v * aim.aimDirection.dot(n)
         assertEquals(normalPart, post.objectBall.velocity.dot(n), 1e-12)
         assertEquals(0.0, post.objectBall.velocity.normalized().distanceTo(aim.objectBallDirection), 1e-5)
-        assertEquals(Vec2.ZERO, post.objectBall.spinVelocity)
 
-        // It slides straight to 5/7 of its launch speed, then rolls: its whole path is a straight line of the classic
-        // slide-plus-roll length, within a couple of percent of the throw-free transferred-speed value.
+        // The cue ball arrives rolling (k = 1), so its surface slides down past the object ball at k v cos(phi); the
+        // friction impulse's vertical part gives the object ball backspin -5/2 j_v about the axis across the line of
+        // centres: j_v = min(mu(|u|) j_n, |u| / 7) * (k v cos(phi)) / |u| with |u| the whole sliding speed.
+        assertEquals(1.0, post.impactSpinFactorK, 1e-12)
+        val cosPhi = aim.aimDirection.dot(n)
+        val lateral = v * aim.aimDirection.dot(n.rotate(-PI / 2.0))
+        val vertical = v * cosPhi
+        val slide = kotlin.math.hypot(lateral, vertical)
+        val jv = frictionImpulseMagnitude(slide, normalPart) * vertical / slide
+        assertEquals(0.0, post.objectBall.spinVelocity.distanceTo(n * (-2.5 * jv)), 1e-12)
+        assertTrue(post.objectBall.spinVelocity.dot(post.objectBall.velocity) < 0.0, "backspin off a following cue ball")
+
+        // It slides to (5 v + 2 w) / 7 and then rolls; the backspin it picked up shortens its run a little against a
+        // ball launched without spin at the same speed. The simulated rest point is the closed-form one.
         val launch = post.objectBallSpeedMps
-        val obState = BallState(aim.objectBallPos, post.objectBall.velocity)
-        assertEquals(5.0 / 7.0 * launch, motion.endOfPhase(obState).velocity.length(), 1e-12)
+        val obState = BallState(aim.objectBallPos, post.objectBall.velocity, post.objectBall.spinVelocity)
+        val vf = (post.objectBall.velocity * 5.0 + post.objectBall.spinVelocity * 2.0) / 7.0
+        assertEquals(0.0, motion.endOfPhase(obState).velocity.distanceTo(vf), 1e-12)
+        assertTrue(vf.length() < 5.0 / 7.0 * launch)
         val path = assertNotNull(sim.targetBallTrajectory)
         assertNull(path.pocketedIn)
+        val rest = motion.advance(obState, motion.timeToStop(obState) + 1.0).position
+        assertEquals(0.0, rest.distanceTo(path.points.last()), 1e-9)
         val travel = path.points.first().distanceTo(path.points.last())
-        assertEquals(MotionPhysics.objectBallStoppingDistanceMeters(launch, muS, muR), travel, 1e-9)
-        val before = MotionPhysics.objectBallStoppingDistanceMeters(
-            MotionPhysics.transferredObjectBallInitialSpeedMps(v, aim.cutAngleRadians), muS, muR,
-        )
-        assertEquals(before, travel, 0.05 * before)
+        val withoutSpin = MotionPhysics.objectBallStoppingDistanceMeters(launch, muS, muR)
+        assertTrue(travel < withoutSpin && travel > 0.85 * withoutSpin, "$travel against $withoutSpin without spin")
         // Speed on the way: while it slides it is faster than a ball rolling the same total distance would be.
         val halfSlide = 0.5 * 12.0 * launch * launch / (49.0 * muS * g)
         val real = MotionPhysics.slideThenRollSpeedAfterDistanceMps(launch, halfSlide, muS, muR)
@@ -378,12 +407,218 @@ class BallMotionAndContactTest {
             val endIdx = cuePts.indexOfFirst { it.distanceTo(slideEnd.position) < 1e-9 }
             val outgoing = (cuePts[endIdx + 1] - cuePts[endIdx]).normalized()
             if (offsetRatio == 0.0) {
-                // Follows through at (5 (1 - e)/2 + 2)/7 of its speed, give or take the throw: never stops dead.
-                assertEquals((5.0 * 0.5 * (1.0 - e) + 2.0) / 7.0 * contact.speedInMps, slideEnd.speedOutMps, 0.01 * contact.speedInMps)
+                // Follows through at (5 (1 - e)/2 v + 2 w)/7, w the roll friction at the contact leaves of v: never
+                // stops dead.
+                val vIn = contact.speedInMps
+                val expected = (5.0 * 0.5 * (1.0 - e) * vIn + 2.0 * straightInSpinKept(vIn, 1.0)) / 7.0
+                assertEquals(expected, slideEnd.speedOutMps, 1e-3 * vIn)
                 assertTrue(outgoing.dot(incoming) > 0.99)
             } else {
+                // A half-ball hit (cut 30°) by a rolling ball that still carries the english the first contact gave
+                // it: the contact law, friction included, then the slide to (5 v' + 2 w') / 7. The roll that friction
+                // takes at the contact turns the ball a little wider than the frictionless 31.5°.
+                val vIn = contact.speedInMps
+                val sideSpin = -2.5 * vIn * contact.sideSpinBefore
+                val phi = PI / 6.0
+                val d = Vec2(1.0, 0.0)
+                val n = d.rotate(phi)
+                val t = n.rotate(-PI / 2.0)
+                val lateral = d.dot(t) * vIn - sideSpin
+                val vertical = d.dot(n) * vIn
+                val slide = kotlin.math.hypot(lateral, vertical)
+                val jn = 0.5 * (1.0 + e) * vIn * cos(phi)
+                val share = frictionImpulseMagnitude(slide, jn) / slide
+                val vAfter = d * vIn - n * jn - t * (share * lateral)
+                val wAfter = d * vIn - n * (2.5 * share * vertical)
+                val expected = abs(degrees(d.angleTo((vAfter * 5.0 + wAfter * 2.0) / 7.0)))
                 val deflection = abs(degrees(incoming.angleTo(outgoing)))
-                assertTrue(deflection in 28.0..34.0, "Rolling half-ball deflection should be about 31-34°, was $deflection°")
+                assertEquals(expected, deflection, 0.01, "rolling half-ball deflection")
+                assertTrue(deflection in 31.5..36.0, "between the frictionless 31.5° and the tangent-line side: $deflection°")
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Friction at the contact: follow, draw and the spin handed on
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun straightInFollowAndDrawLoseTheClosedFormSpinAndTheObjectBallTakesItUp() {
+        val n = Vec2(1.0, 0.0)
+        for (v in listOf(0.5, 1.0, 2.0, 3.0)) {
+            for (k in listOf(1.0, 0.5, -0.5, -1.0)) {
+                val incoming = BallState(Vec2.ZERO, n * v, n * (k * v))
+                val out = BallBallContact.resolve(incoming, BallState(Vec2(2.0 * r, 0.0)), n)
+                // Straight on there is no sideways sliding: no throw, no side spin, nothing across the line.
+                assertEquals(0.0, out.throwRadians, 1e-12)
+                assertEquals(0.0, out.striking.sideSpinSurfaceSpeedMps, 1e-12)
+                assertEquals(0.0, out.struck.sideSpinSurfaceSpeedMps, 1e-12)
+                assertEquals(0.0, out.striking.spinVelocity.y, 1e-12)
+                // Follow or draw: the cue ball keeps k v - 5/2 min(mu j_n, |k| v / 7) of it, and the object ball takes
+                // the same change, the other way round (backspin off follow, topspin off draw).
+                val kept = straightInSpinKept(v, k)
+                assertEquals(kept, out.striking.spinVelocity.x, 1e-12, "v $v k $k")
+                assertEquals(kept - k * v, out.struck.spinVelocity.x, 1e-12, "v $v k $k")
+                assertTrue(abs(kept) < abs(k * v) && kept * k > 0.0, "some is lost, none reversed: v $v k $k")
+                // The velocities are those of the frictionless contact.
+                assertEquals(0.5 * (1.0 - e) * v, out.striking.velocity.x, 1e-12)
+                assertEquals(0.5 * (1.0 + e) * v, out.struck.velocity.x, 1e-12)
+            }
+        }
+        // Worked value: a rolling ball at 2 m/s slides past at 2 m/s, mu(2) = 0.00995 + 0.108 e^-2.176 = 0.0222, so it
+        // loses 5/2 * 0.0222 * 1.93 = 0.107 m/s of its 2 m/s of roll.
+        val rolling = BallBallContact.resolve(BallState.rolling(Vec2.ZERO, n * 2.0), BallState(Vec2(2.0 * r, 0.0)), n)
+        assertEquals(1.893, rolling.striking.spinVelocity.x, 0.001)
+    }
+
+    @Test
+    fun halfBallHitHandsTheObjectBallSpinOfTheOppositeSenseAndTheClosedFormSize() {
+        val phi = 30.0 * PI / 180.0
+        val n = Vec2(1.0, 0.0)
+        val v = 1.5
+        val aim = n.rotate(-phi)
+        for (k in listOf(1.0, -0.5)) {
+            val incoming = BallState(Vec2.ZERO, aim * v, aim * (k * v))
+            val out = BallBallContact.resolve(incoming, BallState(Vec2(2.0 * r, 0.0)), n)
+            // Sliding at the contact: v sin(phi) sideways, k v cos(phi) down; the impulse shares one direction.
+            val lateral = v * sin(phi)
+            val vertical = k * v * cos(phi)
+            val slide = kotlin.math.hypot(lateral, vertical)
+            val jn = 0.5 * (1.0 + e) * v * cos(phi)
+            val share = frictionImpulseMagnitude(slide, jn) / slide
+            val jt = share * lateral
+            val jv = share * vertical
+            // The object ball turns about the axis across the line of centres: against the cue ball's spin.
+            assertEquals(0.0, out.struck.spinVelocity.distanceTo(n * (-2.5 * jv)), 1e-12)
+            assertTrue(out.struck.spinVelocity.dot(n) * k < 0.0)
+            // The cue ball keeps its spin less the same change, only along the line of centres.
+            assertEquals(0.0, out.striking.spinVelocity.distanceTo(aim * (k * v) - n * (2.5 * jv)), 1e-12)
+            // And the sideways part is the throw and the english handed on, as before.
+            assertEquals(kotlin.math.atan2(jt, jn), out.throwRadians, 1e-12)
+            assertEquals(2.5 * jt, out.struck.sideSpinSurfaceSpeedMps, 1e-12)
+            assertEquals(2.5 * jt, out.striking.sideSpinSurfaceSpeedMps, 1e-12)
+        }
+        // Stun at the object ball: nothing slides vertically, so no follow or draw is lost or handed on.
+        val stun = BallBallContact.resolve(BallState(Vec2.ZERO, aim * v), BallState(Vec2(2.0 * r, 0.0)), n)
+        assertEquals(Vec2.ZERO, stun.striking.spinVelocity)
+        assertEquals(Vec2.ZERO, stun.struck.spinVelocity)
+    }
+
+    @Test
+    fun noSlipCapStopsTheSlidingAtTheContactWhateverTheFriction() {
+        // Slow, little spin, a small cut and some english: friction could take more than |u| / 7, so the sliding
+        // stops during the impact and more friction changes nothing.
+        val n = Vec2(1.0, 0.0)
+        val v = 0.3
+        val aim = n.rotate(-4.0 * PI / 180.0)
+        val incoming = BallState(Vec2.ZERO, aim * v, aim * (0.3 * v), sideSpinSurfaceSpeedMps = 0.01)
+        val struck = BallState(Vec2(2.0 * r, 0.0))
+        val t = n.rotate(-PI / 2.0)
+        val lateral = (incoming.velocity - struck.velocity).dot(t) - incoming.sideSpinSurfaceSpeedMps
+        val vertical = incoming.spinVelocity.dot(n)
+        val jn = 0.5 * (1.0 + e) * v * aim.dot(n)
+        assertTrue(SpinPhysics.ballBallFrictionAtSlidingSpeed(kotlin.math.hypot(lateral, vertical)) * jn > kotlin.math.hypot(lateral, vertical) / 7.0)
+
+        val grippy = BallBallContact.resolve(incoming, struck, n, ballBallFrictionMu = BallContactParams.MAX_FRICTION_MU)
+        for (mu in listOf(table.ballContact.frictionMu, 0.08)) {
+            val out = BallBallContact.resolve(incoming, struck, n, ballBallFrictionMu = mu)
+            assertEquals(out, grippy.copy(throwRadians = out.throwRadians))
+            assertEquals(grippy.throwRadians, out.throwRadians, 1e-15)
+        }
+        // Sideways the surfaces leave rolling on each other: the slip after the impact is exactly zero.
+        val after = (grippy.striking.velocity - grippy.struck.velocity).dot(t) -
+            (grippy.striking.sideSpinSurfaceSpeedMps + grippy.struck.sideSpinSurfaceSpeedMps)
+        assertEquals(0.0, after, 1e-14)
+        // Vertically the impulse is |u_v| / 7: each ball's spin changes by 5/14 of the sliding, so the cue ball keeps
+        // 9/14 of its spin along the line and the object ball takes 5/14 of it the other way.
+        assertEquals(vertical * 9.0 / 14.0, grippy.striking.spinVelocity.dot(n), 1e-14)
+        assertEquals(-vertical * 5.0 / 14.0, grippy.struck.spinVelocity.dot(n), 1e-14)
+    }
+
+    @Test
+    fun contactConservesMomentumExactlyAndNeverAddsEnergy() {
+        val random = Random(17)
+        repeat(2000) {
+            val va = Vec2(random.nextDouble(-4.0, 4.0), random.nextDouble(-4.0, 4.0))
+            val a = BallState(
+                Vec2.ZERO,
+                va,
+                Vec2(random.nextDouble(-4.0, 4.0), random.nextDouble(-4.0, 4.0)),
+                random.nextDouble(-3.0, 3.0),
+            )
+            val n = va.normalized().rotate(random.nextDouble(-1.5, 1.5))
+            val b = BallState(
+                n * (2.0 * r),
+                Vec2(random.nextDouble(-1.0, 1.0), random.nextDouble(-1.0, 1.0)),
+                Vec2(random.nextDouble(-1.0, 1.0), random.nextDouble(-1.0, 1.0)),
+                random.nextDouble(-1.0, 1.0),
+            )
+            val restitution = random.nextDouble(0.85, 1.0)
+            val mu = random.nextDouble(BallContactParams.MIN_FRICTION_MU, BallContactParams.MAX_FRICTION_MU)
+            val out = BallBallContact.resolve(a, b, n, restitution, mu)
+            assertEquals(0.0, (out.striking.velocity + out.struck.velocity).distanceTo(a.velocity + b.velocity), 1e-12)
+            val before = a.kineticEnergyPerKg() + b.kineticEnergyPerKg()
+            val after = out.striking.kineticEnergyPerKg() + out.struck.kineticEnergyPerKg()
+            assertTrue(after <= before + 1e-12, "$after > $before")
+            // Equal and opposite friction at the contact turns both balls the same way.
+            assertEquals(0.0, (out.striking.spinVelocity - a.spinVelocity).distanceTo(out.struck.spinVelocity - b.spinVelocity), 1e-12)
+            assertEquals(
+                out.striking.sideSpinSurfaceSpeedMps - a.sideSpinSurfaceSpeedMps,
+                out.struck.sideSpinSurfaceSpeedMps - b.sideSpinSurfaceSpeedMps,
+                1e-12,
+            )
+        }
+    }
+
+    @Test
+    fun contactThrowIsTheThrowLawIncludingRestitutionAtTheNoSlipLimit() {
+        val n = Vec2(1.0, 0.0)
+        val random = Random(23)
+        repeat(300) {
+            val cut = random.nextDouble(-80.0, 80.0) * PI / 180.0
+            val v = random.nextDouble(0.1, 5.0)
+            val k = random.nextDouble(-1.2, 1.2)
+            val side = random.nextDouble(-2.0, 2.0)
+            val restitution = random.nextDouble(0.85, 1.0)
+            val d = n.rotate(-cut)
+            val incoming = BallState(Vec2.ZERO, d * v, d * (k * v), side)
+            val out = BallBallContact.resolve(incoming, BallState(n * (2.0 * r)), n, restitution)
+            val law = SpinPhysics.computeThrowAnglesRadians(cut, v, k, side, restitution = restitution).totalRadians
+            assertEquals(law, out.throwRadians, 1e-12)
+            assertEquals(law, BallBallContact.throwAngle(incoming, BallState(n * (2.0 * r)), n, restitution = restitution), 1e-12)
+        }
+        // Where friction limits the impulse, restitution cancels out of the throw; at the no-slip limit the throw is
+        // atan(tan(phi) / 7 * 2 / (1 + e)), a little more than the perfectly elastic atan(tan(phi) / 7).
+        val small = 3.0 * PI / 180.0
+        assertEquals(kotlin.math.atan(kotlin.math.tan(small) / 7.0 * 2.0 / (1.0 + e)), SpinPhysics.computeThrowAnglesRadians(small, 0.4).totalRadians, 1e-12)
+        assertEquals(kotlin.math.atan(kotlin.math.tan(small) / 7.0), SpinPhysics.computeThrowAnglesRadians(small, 0.4, restitution = 1.0).totalRadians, 1e-12)
+        val half = PI / 6.0
+        assertEquals(
+            SpinPhysics.computeThrowAnglesRadians(half, 2.0, restitution = 1.0).totalRadians,
+            SpinPhysics.computeThrowAnglesRadians(half, 2.0).totalRadians,
+            1e-15,
+        )
+    }
+
+    @Test
+    fun presetTipsArePlayedThroughTheSameContactAndStunLosesNothing() {
+        val aim = openAim(25.0, distance = 0.35)
+        val speed = 2.4
+        for (preset in CueBallSpinPreset.entries) {
+            val tip = assertNotNull(SpinPhysics.tipForImpactState(preset, speed, aim.cueToGhostDistanceMeters, table))
+            val pre = SpinPhysics.computePreImpactCueState(speed, tip, aim.cueToGhostDistanceMeters, table)
+            val post = SpinPhysics.computePostImpactCueState(aim, speed, tip, table)
+            // The path after contact starts from the state the contact law gives for the arrival state.
+            val arriving = BallState(aim.ghostBallCenter, aim.aimDirection * pre.impactSpeedMps, aim.aimDirection * (pre.impactSpinFactorK * pre.impactSpeedMps))
+            val line = BallBallContact.lineOfCentresForThrownDirection(arriving, aim.objectBallDirection, restitution = e)
+            val out = BallBallContact.resolve(arriving, BallState(aim.objectBallPos), line)
+            assertEquals(0.0, out.striking.velocity.distanceTo(post.cue.velocity), 1e-12)
+            assertEquals(0.0, out.striking.spinVelocity.distanceTo(post.cue.spinVelocity), 1e-12)
+            assertEquals(out.striking.spinVelocity.dot(aim.aimDirection) / pre.impactSpeedMps, post.spinFactorAfterContactK, 1e-12)
+            when (preset) {
+                CueBallSpinPreset.STUN -> assertEquals(0.0, post.spinFactorAfterContactK, 1e-9, "a stun arrival keeps no spin to lose")
+                CueBallSpinPreset.FOLLOW -> assertTrue(post.spinFactorAfterContactK in 0.0..<pre.impactSpinFactorK)
+                CueBallSpinPreset.DRAW -> assertTrue(post.spinFactorAfterContactK in pre.impactSpinFactorK..<0.0)
             }
         }
     }

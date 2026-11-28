@@ -428,8 +428,8 @@ class LandingZoneAndPhysicsAuditTest {
         assertTrue(expectedAtFirm < 0.0, "Backspin at contact must outweigh the speed the cue ball keeps")
         assertEquals(expectedAtFirm, projAtFirm, 1e-6, "At speed 9.0 over 1.27m, max draw must pull backward as the slide law says")
 
-        // At close range (0.22 m), even speed 5.5 holds backspin and draws backward
-        val closeCue = Ball(0, ghost - Vec2(0.22, 0.0), r)
+        // At close range (0.18 m), even speed 5.5 holds backspin (k about -0.5 at contact) and draws backward
+        val closeCue = Ball(0, ghost - Vec2(0.18, 0.0), r)
         val closeAim = GhostBallAiming.computeAimGeometry(closeCue, obj, pocket, listOf(closeCue, obj), table = table)
         val closePathMedium = SpinPhysics.traceCueBallPathWithSpin(closeAim, mediumSpeedMps, maxDrawTip, table, r)
         val closeProjMedium = (closePathMedium.points.last() - closeAim.ghostBallCenter).dot(closeAim.objectBallDirection)
@@ -441,12 +441,20 @@ class LandingZoneAndPhysicsAuditTest {
 
     /**
      * Distance a cue ball that arrives straight on with [pre]'s speed and spin ends up from the contact point, along
-     * the object ball's line (negative: drawn back). It keeps (1 - e)/2 of its approach speed and all of its spin;
-     * the slide changes its speed to (5 v' + 2 w) / 7, and it then rolls to rest.
+     * the object ball's line (negative: drawn back). It keeps (1 - e)/2 of its approach speed and its spin `k v` less
+     * what friction at the contact takes, `5/2 * min(mu(|k| v) * (1 + e)/2 * v, |k| v / 7)`; the slide changes its
+     * speed to (5 v' + 2 w) / 7, and it then rolls to rest.
      */
     private fun straightDrawTravel(pre: SpinPhysics.PreImpactCueState): Double {
-        val vKept = 0.5 * (1.0 - MotionPhysics.BALL_BALL_RESTITUTION) * pre.impactSpeedMps
-        val wKept = pre.impactSpinFactorK * pre.impactSpeedMps
+        val e = MotionPhysics.BALL_BALL_RESTITUTION
+        val v = pre.impactSpeedMps
+        val vKept = 0.5 * (1.0 - e) * v
+        val spin = pre.impactSpinFactorK * v
+        val friction = minOf(
+            SpinPhysics.ballBallFrictionAtSlidingSpeed(kotlin.math.abs(spin)) * 0.5 * (1.0 + e) * v,
+            kotlin.math.abs(spin) / 7.0,
+        )
+        val wKept = spin - kotlin.math.sign(spin) * 2.5 * friction
         val slideDecel = table.cloth.slidingFrictionMuS * MotionPhysics.GRAVITY_M_S2
         val slip = vKept - wKept
         val slideTime = 2.0 * kotlin.math.abs(slip) / (7.0 * slideDecel)

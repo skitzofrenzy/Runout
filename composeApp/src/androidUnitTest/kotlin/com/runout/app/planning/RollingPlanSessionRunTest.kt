@@ -156,7 +156,13 @@ class RollingPlanSessionRunTest {
     fun editThenPrevThenNextThenResetStepRestoresThePlannersPick() = runBlocking {
         val session = RollingPlanSession()
         val consumer = launch { session.run() }
-        session.submit(restart(horizon = 2))
+        // The sample layout with the 9 moved 4 cm toward the y = 0 rail. There the planner's second shot (the 2 into
+        // the foot-left pocket) is the same whether it is planned with the first shot or again on its own, so a reset
+        // has one pick to come back to.
+        val layout = scenario.layout.copy(
+            balls = scenario.layout.balls.map { if (it.number == 9) it.copy(position = it.position + Vec2(0.0, -0.04)) else it },
+        )
+        session.submit(restart(layout = layout, horizon = 2))
         session.awaitIdle()
         session.submit(PlanCommand.Advance)
         session.awaitIdle()

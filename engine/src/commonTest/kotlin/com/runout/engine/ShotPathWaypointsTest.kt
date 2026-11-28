@@ -205,8 +205,11 @@ class ShotPathWaypointsTest {
         val contact = shot.waypoints.first { it.kind == PathWaypointKind.OBJECT_CONTACT }
         assertEquals(ImpactSpinState.BACKSPIN_DRAW, contact.regimeBefore)
         assertTrue(contact.verticalSpinBefore!! < -0.08)
-        // Backspin is kept through the collision.
-        assertEquals(contact.verticalSpinBefore!!, contact.verticalSpinAfter!!, 1e-12)
+        // Friction at the contact takes some of the backspin (and gives it to the object ball as topspin); the rest
+        // is kept: the spin left is the contact's, less draw than on arrival but still draw.
+        val post = SpinPhysics.computePostImpactCueState(shot.aim, 3.0, tip, table)
+        assertEquals(post.spinFactorAfterContactK, contact.verticalSpinAfter!!, 1e-12)
+        assertTrue(contact.verticalSpinAfter!! in contact.verticalSpinBefore!!..-0.08, "${contact.verticalSpinAfter}")
     }
 
     @Test

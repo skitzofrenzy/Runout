@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.8] - 2026-11-28
+
+### Improved
+- **Follow and Draw After Contact:** Friction between the balls now takes some follow or draw off the cue ball at contact and hands a little spin to the object ball, as on a real table. Follow and draw shots come back or run through a little less than before, most at soft speeds; a stun shot is unchanged.
+
 ## [0.2.7] - 2026-11-28
 
 ### Added

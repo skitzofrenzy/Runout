@@ -195,7 +195,8 @@ class FallbackShotAdvisorTest {
     /** More tables, with larger cuts at one or both contacts, so that the throw is not small. */
     private val throwHeavyLayouts: List<TableLayout> = listOf(
         comboLayout,
-        layout(0 to (0.89 to 0.94), 2 to (1.69 to 0.55), 3 to (2.06 to 0.61)),
+        // The 3 is cut 52 degrees and runs about 0.71 m to the pocket: a firm stroke, but one that reaches.
+        layout(0 to (0.919 to 0.981), 2 to (1.719 to 0.591), 3 to (2.089 to 0.651)),
         layout(0 to (1.53 to 0.85), 2 to (1.82 to 1.07), 3 to (2.25 to 1.05)),
         layout(0 to (1.32 to 0.41), 2 to (1.47 to 0.35), 3 to (2.04 to 0.52)),
     )

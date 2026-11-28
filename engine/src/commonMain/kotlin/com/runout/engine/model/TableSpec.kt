@@ -71,11 +71,13 @@ data class PocketSpec(
  * gives them (corner mouth 4.5-4.625 in, side mouth 5-5.125 in, facing angle 142° ± 1° corner and 104° ± 1° side,
  * shelf 1-2.25 in corner and 0-0.375 in side); the hole radius is not specified there and is an approximation.
  *
- * The jaw tolerances are modelling values, not measurements. At a medium arrival speed they put the effective size of
- * a pocket near the tip-to-tip mouth less about two inches, the usual rule of thumb; slow balls that brush a facing
- * still drop; the pocket tightens with speed (published measurements show close to two-to-one tightening between
- * soft and firm shots at shallow angles); corner pockets forgive slow balls more than side pockets. Calibrating them
- * against measured pocket sizes is owed.
+ * The jaw tolerances (the last four values of every preset, 0.60 -> 1.05 for corners and 0.85 -> 1.10 for sides, with
+ * the 1-4 m/s ramp of [SLOW_ARRIVAL_SPEED_MPS] and [FAST_ARRIVAL_SPEED_MPS]) are estimates: no measurement or published
+ * value stands behind the numbers. They were chosen so that at a medium arrival speed the effective size of a pocket
+ * is near the tip-to-tip mouth less about two inches, the usual rule of thumb; slow balls that brush a facing still
+ * drop; the pocket tightens with speed (close to two-to-one between soft and firm shots at shallow angles, the
+ * qualitative finding of Alciatore's effective-pocket-size analyses, not checked against their figures); corner
+ * pockets forgive slow balls more than side pockets. Calibrating them against measured pocket sizes is owed.
  */
 enum class PocketPreset(
     val cornerMouthMeters: Double,
@@ -121,7 +123,8 @@ enum class PocketPreset(
 }
 
 /**
- * Assumed cloth roll and rail density presets for uncalibrated tables or online photo/video scans.
+ * Assumed cloth roll and rail density presets for uncalibrated tables or online photo/video scans. Every value is an
+ * estimate for that kind of table, not a measurement.
  *
  * Spinning friction scales with sliding friction (the same cloth under the same contact patch, see
  * [ClothParams.spinningFrictionMuSp]); cushion friction and nose height are not known to differ between these table
@@ -164,11 +167,19 @@ enum class AssumedSurfacePreset(
  * - [spinningFrictionMuSp]: friction that brakes spin about the vertical axis, in `0.003..0.05`; that spin decays at
  *   `5 * muSp * g / (2 R)` whatever the ball is doing.
  *
- * Defaults and sources: `muR`, `muS` and `e_c` are the starting values of `docs/research/physics.md`;
- * `f_c = 0.20` is the ball-cushion friction commonly used with the Han (2005) cushion model; the nose height is the
- * middle of the 62.5-64.5 % of ball diameter that the WPA equipment specifications allow; `muSp = 0.0127` is the
- * friction disc of a contact patch about 2.7 mm in radius under uniform pressure, `(2/3) * muS * a / R`, which spins
- * a ball down at about 11 rad/s^2. All of them are meant to be replaced by calibration.
+ * Defaults and sources:
+ *
+ * - `muR = 0.010` and `muS = 0.20` are the middles of the literature ranges in `docs/research/physics.md`; starting
+ *   values, not measurements of any one cloth.
+ * - `e_c = 0.75` and `f_c = 0.20` are estimates: no measurement of a pool cushion stands behind them. They are
+ *   within the ranges the physics note gives (0.6-0.9 and about 0.2) and are what the integrated cushion impact
+ *   ([com.runout.engine.physics.CushionContact]) uses until a bank drill fits them.
+ * - The nose height is the middle of the 62.5-64.5 % of ball diameter that the WPA equipment specifications allow.
+ * - `muSp = 0.0635 * muS` (0.0127 by default) is the braking torque of a flat contact patch of radius `a` under
+ *   uniform pressure, `(2/3) * muS * N * a`, which spins a ball down at about 11 rad/s^2. The law is plain mechanics;
+ *   the patch radius `a = 2.7 mm` is an estimate, not a measurement.
+ *
+ * All of them are meant to be replaced by calibration.
  */
 data class ClothParams(
     val rollingResistanceMuR: Double = 0.010,
