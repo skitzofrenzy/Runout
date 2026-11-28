@@ -88,8 +88,9 @@ data class PostShotTableSimulation(
  * Each ball carries a [BallState] (velocity and spin) and moves in closed form ([BallMotion]): a slide along a
  * parabola until the slip is gone, then a straight roll to rest. The simulation jumps from event to event: the end
  * of a slide, a ball coming to rest, a cushion (the root of a quadratic), a pocket, or two balls touching
- * ([BallMotion.contactTime]). Ball-ball contacts use [BallBallContact] with both balls' real velocities and spins and
- * the table's ball-ball friction and restitution ([TableSpec.ballContact]), and leave both sliding with their spin;
+ * ([BallMotion.contactTime]). Ball-ball contacts use [BallBallContact] with both balls' real velocities, spins and
+ * masses ([Ball.massKg]) and the table's ball-ball friction and restitution ([TableSpec.ballContact]), and leave both
+ * sliding with their spin;
  * cushions use [CushionContact].
  *
  * **Balls on a cushion line.** A ball whose centre is on a cushion line (within
@@ -221,7 +222,10 @@ object TableCollisionSimulator {
             )
         }
 
-        val post = SpinPhysics.computePostImpactCueState(aim, cueSpeedMps, tip, table)
+        val cueMassKg = layout.cueBall()?.massKg ?: Ball.DEFAULT_POOL_BALL_MASS_KG
+        val post = SpinPhysics.computePostImpactCueState(
+            aim, cueSpeedMps, tip, table, cueBallMassKg = cueMassKg, objectBallMassKg = targetBall.massKg,
+        )
 
         val remaining = layout.balls.filter { !it.isCueBall && it.number != targetBall.number }
         val startCuePos = clampToBounds(aim.ghostBallCenter, table, cueRadius)
@@ -231,7 +235,7 @@ object TableCollisionSimulator {
             radius = cueRadius,
             initialPos = startCuePos,
             state = post.cue.copy(position = startCuePos),
-            massKg = layout.cueBall()?.massKg ?: Ball.DEFAULT_POOL_BALL_MASS_KG,
+            massKg = cueMassKg,
         )
         simBalls += SimBall(
             number = targetBall.number,
@@ -344,9 +348,10 @@ object TableCollisionSimulator {
         obstacleBalls: List<Ball> = emptyList(),
         maxCushions: Int = Int.MAX_VALUE,
         maxEvents: Int = defaultMaxEvents(obstacleBalls.size + 1),
+        cueMassKg: Double = Ball.DEFAULT_POOL_BALL_MASS_KG,
     ): CueBallTrajectory {
         val start = cueState.position
-        val cue = SimBall(0, cueRadius, start, cueState)
+        val cue = SimBall(0, cueRadius, start, cueState, cueMassKg)
         val balls = ArrayList<SimBall>(obstacleBalls.size + 1)
         balls += cue
         for (ball in obstacleBalls) {
@@ -679,6 +684,8 @@ object TableCollisionSimulator {
                         lineOfCentres = normal,
                         restitution = table.ballContact.restitution,
                         ballBallFrictionMu = table.ballContact.frictionMu,
+                        strikingMassKg = ballA.massKg,
+                        struckMassKg = ballB.massKg,
                     )
                     ballA.state = outcome.striking
                     ballB.state = outcome.struck

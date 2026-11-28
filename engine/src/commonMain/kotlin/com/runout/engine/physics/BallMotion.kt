@@ -1,6 +1,7 @@
 package com.runout.engine.physics
 
 import com.runout.engine.math.Vec2
+import com.runout.engine.model.Ball
 import com.runout.engine.model.ClothParams
 import kotlin.math.PI
 import kotlin.math.abs
@@ -450,30 +451,36 @@ class BallMotion(
 }
 
 /**
- * Collision of two balls of equal mass at the moment they touch.
+ * Collision of two balls at the moment they touch, of equal mass unless the masses are given.
  *
- * Along the line of centres `n` the struck ball gains `(1 + e)/2` of the approach speed and the striking ball keeps
- * `(1 - e)/2` of it: the normal impulse per unit mass is `j_n = (1 + e)/2 * v_n`. At the contact point, where the
- * balls meet at their equators, the striking ball's surface slides past the struck ball's at
+ * Along the line of centres `n` a normal impulse `J_n = (1 + e) * mu_m * v_n` acts, `mu_m = m_A m_B / (m_A + m_B)` the
+ * reduced mass and `v_n` the approach speed. Written per unit of `2 * mu_m` (the mass of either ball when the two are
+ * equal) it is `j_n = (1 + e)/2 * v_n`, and the struck ball gains `2 m_A / (m_A + m_B) * j_n` along `n` while the
+ * striking ball loses `2 m_B / (m_A + m_B) * j_n`: for equal masses the struck ball takes `(1 + e)/2` of the approach
+ * speed and the striking ball keeps `(1 - e)/2` of it. At the contact point, where the balls meet at their equators,
+ * the striking ball's surface slides past the struck ball's at
  *
  * - `u_t = (v_A - v_B) . t - R * (omegaZ_A + omegaZ_B)` along the tangent `t = n` turned by -90 degrees, and
  * - `u_v = (w_A + w_B) . n` downward, `w` the horizontal-axis spin as a surface velocity ([BallState.spinVelocity]):
  *   the follow or draw of either ball about the horizontal axis across the line of centres.
  *
- * Friction there gives the struck ball the impulse `j = (j_t, j_v)` of [SpinPhysics.ballBallFrictionImpulse] along
- * the sliding, at most `mu * j_n` and no more than stops the sliding (`|u| / 7`), and the striking ball the opposite
- * one. Equal and opposite forces at the two ends of the contact give both balls the same angular impulse, so with
- * `I = 2/5 m R^2`:
+ * Friction there gives the struck ball the impulse `J = 2 * mu_m * j` and the striking ball the opposite one, `j =
+ * (j_t, j_v)` being [SpinPhysics.ballBallFrictionImpulse] in the same units: along the sliding, at most `mu * j_n` and
+ * no more than stops the sliding. Each unit of `J` changes ball `i`'s velocity by `1 / m_i` and its spin surface speed
+ * by `5/2 / m_i` (`I = 2/5 m R^2`, whatever the radius), so the sliding falls by `7/2 * J / mu_m = 7 j`: the sliding
+ * stops at `j = |u| / 7` for any pair of masses. With the factors `f_A = 2 m_B / (m_A + m_B)` and
+ * `f_B = 2 m_A / (m_A + m_B)` (both exactly `1` for equal masses):
  *
- * - velocities: the struck ball gains `j_n * n + j_t * t`, the striking ball loses it, so momentum is conserved;
- *   the sideways part moves the object ball off the line of centres by the throw `atan(j_t / j_n)`;
- * - spin about the vertical axis: `Delta(R * omegaZ) = 5/2 * j_t` on both balls, which hands some english to the
- *   object ball (Alciatore 2005, technical proof A.14);
- * - spin about the horizontal axis across the line of centres: `Delta w = -5/2 * j_v * n` on both balls, so a following
- *   cue ball loses follow, a drawing one loses draw, and the object ball picks up the same change: a little backspin
- *   off a following cue ball, a little topspin off a drawing one (Alciatore 2006, technical proof A.24). Straight on,
- *   a cue ball arriving at `v` with spin factor `k` keeps `k * v - 5/2 * min(mu * j_n, |k| v / 7)` of its spin
- *   `k * v`.
+ * - velocities: the struck ball gains `f_B * (j_n * n + j_t * t)`, the striking ball loses `f_A` times the same, so
+ *   momentum is conserved; the sideways part moves the object ball off the line of centres by the throw
+ *   `atan(j_t / j_n)`, which does not depend on the masses;
+ * - spin about the vertical axis: `Delta(R * omegaZ) = 5/2 * f * j_t` on each ball (its own `f`), which hands some
+ *   english to the object ball (Alciatore 2005, technical proof A.14);
+ * - spin about the horizontal axis across the line of centres: `Delta w = -5/2 * f * j_v * n` on each ball, so a
+ *   following cue ball loses follow, a drawing one loses draw, and the object ball picks up the change the other way
+ *   round: a little backspin off a following cue ball, a little topspin off a drawing one (Alciatore 2006, technical
+ *   proof A.24). Straight on between equal balls, a cue ball arriving at `v` with spin factor `k` keeps
+ *   `k * v - 5/2 * min(mu * j_n, |k| v / 7)` of its spin `k * v`.
  *
  * The vertical part of the impulse presses one ball into the cloth and lifts the other by a fraction of a millimetre
  * (`j_v` is a few cm/s at most); the engine is planar and drops that vertical motion, which only removes energy. The
@@ -498,7 +505,8 @@ object BallBallContact {
     /**
      * Applies the contact between [striking] and [struck] along the unit line of centres [lineOfCentres]
      * (pointing from the striking ball to the struck ball). Nothing changes when the balls are not approaching
-     * along that line.
+     * along that line. [strikingMassKg] and [struckMassKg] are the two balls' masses; only their ratio matters,
+     * and equal masses (the default) give the equal-mass contact exactly.
      */
     fun resolve(
         striking: BallState,
@@ -506,27 +514,35 @@ object BallBallContact {
         lineOfCentres: Vec2,
         restitution: Double = MotionPhysics.BALL_BALL_RESTITUTION,
         ballBallFrictionMu: Double = SpinPhysics.DEFAULT_BALL_BALL_FRICTION_MU,
+        strikingMassKg: Double = Ball.DEFAULT_POOL_BALL_MASS_KG,
+        struckMassKg: Double = Ball.DEFAULT_POOL_BALL_MASS_KG,
     ): Outcome {
         val n = lineOfCentres.normalized()
         val vn = (striking.velocity - struck.velocity).dot(n)
         if (vn <= 0.0) return Outcome(striking, struck, 0.0)
+        require(strikingMassKg > 0.0 && struckMassKg > 0.0) { "Ball masses must be positive." }
         val jn = 0.5 * (1.0 + restitution.coerceIn(0.0, 1.0)) * vn
         val friction = frictionImpulse(striking, struck, n, jn, ballBallFrictionMu)
         val impulse = n * jn + tangentOf(n) * friction.lateral
-        // Both balls take the same angular impulse: R * omegaZ changes by (R^2 m / I) * j_t = 5/2 * j_t, and the
-        // horizontal-axis spin by 5/2 * j_v against the line of centres.
+        // Share of the impulse (per unit of twice the reduced mass) that each ball takes per unit of its own mass:
+        // 2 m_other / (m_A + m_B), exactly 1.0 for equal masses.
+        val totalMass = strikingMassKg + struckMassKg
+        val strikingShare = 2.0 * struckMassKg / totalMass
+        val struckShare = 2.0 * strikingMassKg / totalMass
+        // Both balls take the same angular impulse: R * omegaZ changes by (R^2 / I) * J = 5/2 * J / m, and the
+        // horizontal-axis spin by 5/2 * J_v / m against the line of centres.
         val sideSpinChange = 2.5 * friction.lateral
         val spinChange = n * (-2.5 * friction.vertical)
         return Outcome(
             striking = striking.copy(
-                velocity = striking.velocity - impulse,
-                spinVelocity = striking.spinVelocity + spinChange,
-                sideSpinSurfaceSpeedMps = striking.sideSpinSurfaceSpeedMps + sideSpinChange,
+                velocity = striking.velocity - impulse * strikingShare,
+                spinVelocity = striking.spinVelocity + spinChange * strikingShare,
+                sideSpinSurfaceSpeedMps = striking.sideSpinSurfaceSpeedMps + sideSpinChange * strikingShare,
             ),
             struck = struck.copy(
-                velocity = struck.velocity + impulse,
-                spinVelocity = struck.spinVelocity + spinChange,
-                sideSpinSurfaceSpeedMps = struck.sideSpinSurfaceSpeedMps + sideSpinChange,
+                velocity = struck.velocity + impulse * struckShare,
+                spinVelocity = struck.spinVelocity + spinChange * struckShare,
+                sideSpinSurfaceSpeedMps = struck.sideSpinSurfaceSpeedMps + sideSpinChange * struckShare,
             ),
             throwRadians = atan2(friction.lateral, jn),
         )

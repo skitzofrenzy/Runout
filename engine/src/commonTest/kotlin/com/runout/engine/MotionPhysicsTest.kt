@@ -206,14 +206,15 @@ class MotionPhysicsTest {
     }
 
     @Test
-    fun withAdjustedRollAndRailClampsOutOfRangeInputsAndScalesSlidingFriction() {
+    fun withAdjustedRollAndRailClampsOutOfRangeInputsAndLeavesSlidingFrictionAlone() {
         val clampedLow = ClothParams().withAdjustedRollAndRail(
             rollingResistanceMuR = 0.001,
             cushionRestitutionEc = 0.20,
         )
         assertEquals(0.004, clampedLow.rollingResistanceMuR, 1e-12)
         assertEquals(0.50, clampedLow.cushionRestitutionEc, 1e-12)
-        assertEquals(0.12 + 0.004 * 8.0, clampedLow.slidingFrictionMuS, 1e-12)
+        assertEquals(ClothParams().slidingFrictionMuS, clampedLow.slidingFrictionMuS, 0.0)
+        assertEquals(ClothParams().spinningFrictionMuSp, clampedLow.spinningFrictionMuSp, 0.0)
 
         val clampedHigh = ClothParams().withAdjustedRollAndRail(
             rollingResistanceMuR = 0.080,
@@ -221,18 +222,22 @@ class MotionPhysicsTest {
         )
         assertEquals(0.025, clampedHigh.rollingResistanceMuR, 1e-12)
         assertEquals(0.92, clampedHigh.cushionRestitutionEc, 1e-12)
-        assertEquals(0.12 + 0.025 * 8.0, clampedHigh.slidingFrictionMuS, 1e-12)
+        assertEquals(ClothParams().slidingFrictionMuS, clampedHigh.slidingFrictionMuS, 0.0)
 
         val proBase = ClothParams.fromPreset(AssumedSurfacePreset.PRO_BROADCAST_FAST)
         val rollOnlyAdjusted = proBase.withAdjustedRollAndRail(rollingResistanceMuR = 0.0115)
         assertEquals(0.0115, rollOnlyAdjusted.rollingResistanceMuR, 1e-12)
         assertEquals(0.82, rollOnlyAdjusted.cushionRestitutionEc, 1e-12)
-        assertEquals(0.12 + 0.0115 * 8.0, rollOnlyAdjusted.slidingFrictionMuS, 1e-12)
+        // Rolling resistance and sliding friction are separate properties of the cloth: the roll setting leaves the
+        // preset's sliding and spinning friction exactly as they were.
+        assertEquals(proBase.slidingFrictionMuS, rollOnlyAdjusted.slidingFrictionMuS, 0.0)
+        assertEquals(proBase.spinningFrictionMuSp, rollOnlyAdjusted.spinningFrictionMuSp, 0.0)
+        assertEquals(proBase.copy(rollingResistanceMuR = 0.0115), rollOnlyAdjusted)
 
         val railOnlyAdjusted = proBase.withAdjustedRollAndRail(cushionRestitutionEc = 0.70)
         assertEquals(0.0068, railOnlyAdjusted.rollingResistanceMuR, 1e-12)
         assertEquals(0.70, railOnlyAdjusted.cushionRestitutionEc, 1e-12)
-        assertEquals(0.12 + 0.0068 * 8.0, railOnlyAdjusted.slidingFrictionMuS, 1e-12)
+        assertEquals(proBase.copy(cushionRestitutionEc = 0.70), railOnlyAdjusted)
 
         val nanAdjusted = proBase.withAdjustedRollAndRail(
             rollingResistanceMuR = Double.NaN,

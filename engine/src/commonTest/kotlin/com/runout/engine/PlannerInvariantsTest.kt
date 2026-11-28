@@ -4,6 +4,7 @@ import com.runout.engine.PlannerScenarios.assertPlanInvariants
 import com.runout.engine.PlannerScenarios.describe
 import com.runout.engine.PlannerScenarios.nineBall
 import com.runout.engine.PlannerScenarios.randomLayout
+import com.runout.engine.math.Vec2
 import com.runout.engine.model.EightBallGroup
 import com.runout.engine.model.GameRulesState
 import com.runout.engine.model.GameType
@@ -82,8 +83,14 @@ class PlannerInvariantsTest {
     @Test
     fun aWideLandingCloudAcrossABlockerLowersTheReportedProbability() {
         // Ball 1 is cut into the foot-left corner and the cue ball comes off two cushions toward the head end, where
-        // part of its landing cloud leaves a much worse shot on ball 2.
-        val table = randomLayout(572, (0..5).toList())
+        // part of its landing cloud leaves a much worse shot on ball 2. The cue ball stands 1 cm toward the foot end of
+        // where the seed puts it: from the seed's own spot the best plan now opens with a three-cushion route whose
+        // landing holds position (the strike's spin and swerve with an elevated cue choose a different stroke there).
+        val seeded = randomLayout(572, (0..5).toList())
+        val table = TableLayout(
+            seeded.table,
+            seeded.balls.map { if (it.isCueBall) it.copy(position = it.position + Vec2(0.01, 0.0)) else it },
+        )
         val plan = assertNotNull(MultiShotPlanner.planRunout(table, nineBall, profile, horizonShots = 2).firstOrNull())
         val why = describe(plan)
         assertPlanInvariants(plan, table, nineBall, why)

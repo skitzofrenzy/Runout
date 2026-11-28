@@ -191,7 +191,9 @@ data class ClothParams(
 ) {
     /**
      * Returns an updated [ClothParams] with clamped cloth roll ([rollingResistanceMuR] in `0.004..0.025`)
-     * and rail bounce ([cushionRestitutionEc] in `0.50..0.92`), scaling sliding and spinning friction coherently.
+     * and rail bounce ([cushionRestitutionEc] in `0.50..0.92`). Every other coefficient is kept as it is: sliding
+     * friction ([slidingFrictionMuS]) and the spinning friction that goes with it are separate properties of the
+     * cloth, set by a preset or fitted by the stun drill, and do not follow the rolling resistance.
      */
     fun withAdjustedRollAndRail(
         rollingResistanceMuR: Double = this.rollingResistanceMuR,
@@ -207,14 +209,9 @@ data class ClothParams(
         } else {
             cushionRestitutionEc
         }
-        val clampedMuR = safeMuR.coerceIn(0.004, 0.025)
-        val clampedEc = safeEc.coerceIn(MIN_CUSHION_RESTITUTION_EC, MAX_CUSHION_RESTITUTION_EC)
-        val derivedMuS = (0.12 + clampedMuR * 8.0).coerceIn(0.10, 0.35)
         return copy(
-            rollingResistanceMuR = clampedMuR,
-            slidingFrictionMuS = derivedMuS,
-            cushionRestitutionEc = clampedEc,
-            spinningFrictionMuSp = spinningFrictionForSliding(derivedMuS),
+            rollingResistanceMuR = safeMuR.coerceIn(0.004, 0.025),
+            cushionRestitutionEc = safeEc.coerceIn(MIN_CUSHION_RESTITUTION_EC, MAX_CUSHION_RESTITUTION_EC),
         )
     }
 

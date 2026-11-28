@@ -22,6 +22,7 @@ import com.runout.engine.physics.SpinPhysics.SpinRegimeChange
 import com.runout.engine.physics.TableCollisionSimulator
 import com.runout.engine.physics.TipOffset
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -164,7 +165,7 @@ class ShotPathWaypointsTest {
     fun slideEndsAtFiveSeventhsLawForSpinningStrikes() {
         val speed = 2.0
         // The slide ends at (5 + 2 k0) / 7 of the stroke speed, here for a light draw strike.
-        val tip = tipFor(-0.10 / 2.5)
+        val tip = tipFor(-0.10 * cos(TipOffset.DEFAULT_ELEVATION_RADIANS) / 2.5)
         val k0 = SpinPhysics.initialSpinFactorForTip(tip)
         assertEquals(-0.10, k0, 1e-9)
         val ends = SpinPhysics.preImpactRegimeBoundaries(speed, tip, table)

@@ -2,6 +2,12 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.10] - 2026-11-28
+
+### Improved
+- **Swerve with English:** With english, the cue ball now curves on the cloth the way it does off a slightly raised cue, so the aim allowance for squirt shrinks on slow, long shots and stays larger on fast, short ones.
+- **Cloth Roll Setting:** Changing how fast the cloth rolls on the scan screen no longer changes how the ball slides; sliding comes from the table preset or the stun drill.
+
 ## [0.2.9] - 2026-11-28
 
 ### Added
