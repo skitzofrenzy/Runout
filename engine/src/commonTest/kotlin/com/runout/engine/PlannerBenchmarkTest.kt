@@ -9,9 +9,14 @@ import com.runout.engine.model.GameRulesState
 import com.runout.engine.model.GameType
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.TableLayout
+import com.runout.engine.planner.FallbackKind
+import com.runout.engine.planner.FallbackShotAdvisor
 import com.runout.engine.planner.MultiShotPlanner
+import com.runout.engine.planner.RePlanPolicy
 import com.runout.engine.planner.RollingRunoutPlanner
+import com.runout.engine.planner.RunoutOdds
 import com.runout.engine.planner.RunoutPlan
+import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -318,6 +323,98 @@ class PlannerBenchmarkTest {
                 "median ms h1=${medianLong(h1All)} h3=${medianLong(h3All)} h5=${medianLong(h5All)} " +
                 "deep=${medianLong(deepAll)} whole=${medianLong(wholeAll)} maxAdvance=${medianLong(maxAdvanceAll)} " +
                 "complete=$completeCount/$measured",
+        )
+    }
+
+    /**
+     * The run-out chances on the ten-ball racks of [reportsTenBallAndFullRackWallTime]: for each rack the whole-rack plan's
+     * nominal chance and position-aware estimate (with the time the estimate takes), and the simulated rate of 100 racks
+     * played one thread with each re-planning policy (rate, standard error, time). The summary gives the mean absolute
+     * difference between the estimate and each policy's rate, and the policy timings against the 10 s budget.
+     * Timings are printed, not asserted.
+     */
+    @Test
+    fun reportsRunoutOddsOnTenBallRacks() {
+        val profile = PlayerProfile()
+        val diffRank = ArrayList<Double>()
+        val diffLookahead = ArrayList<Double>()
+        val diffNominalRank = ArrayList<Double>()
+        val diffNominalLookahead = ArrayList<Double>()
+        val msRank = ArrayList<Long>()
+        val msLookahead = ArrayList<Long>()
+        val msEstimate = ArrayList<Long>()
+        val msPerShotEstimate = ArrayList<Double>()
+        var skipped = 0
+        // Warm the code (and the JIT) up before anything is timed.
+        for (policy in RePlanPolicy.entries) RunoutOdds.simulate(tenBallRack(1001), tenBall, profile, 10, seed = 1L, policy = policy)
+        for (rackIndex in 1..8) {
+            val layout = tenBallRack(1000 + rackIndex)
+            if (MultiShotPlanner.planRunout(layout, tenBall, profile, horizonShots = 1).isEmpty()) {
+                skipped++
+                continue
+            }
+            var state = RollingRunoutPlanner.start(layout, tenBall, profile, fullRack = true)
+            while (!state.windowComplete) state = RollingRunoutPlanner.extendWindow(state, maxNewSteps = 5)
+            val estimateStart = TimeSource.Monotonic.markNow()
+            val estimate = RunoutOdds.estimateWindow(state) ?: continue
+            val estimateMs = estimateStart.elapsedNow().inWholeMilliseconds
+            assertTrue(estimate.positionAware in 0.0..1.0 && estimate.nominal in 0.0..1.0)
+
+            val rankStart = TimeSource.Monotonic.markNow()
+            val rank = RunoutOdds.simulate(layout, tenBall, profile, 100, seed = 500L + rackIndex, policy = RePlanPolicy.RANK_SHOTS)
+            val rankMs = rankStart.elapsedNow().inWholeMilliseconds
+            val lookStart = TimeSource.Monotonic.markNow()
+            val look = RunoutOdds.simulate(layout, tenBall, profile, 100, seed = 500L + rackIndex, policy = RePlanPolicy.ONE_SHOT_LOOKAHEAD)
+            val lookMs = lookStart.elapsedNow().inWholeMilliseconds
+            assertTrue(rank.rate in 0.0..1.0 && look.rate in 0.0..1.0)
+
+            diffRank += abs(estimate.positionAware - rank.rate)
+            diffLookahead += abs(estimate.positionAware - look.rate)
+            diffNominalRank += abs(estimate.nominal - rank.rate)
+            diffNominalLookahead += abs(estimate.nominal - look.rate)
+            msRank += rankMs
+            msLookahead += lookMs
+            msEstimate += estimateMs
+            msPerShotEstimate += estimateMs.toDouble() / estimate.shotsCovered
+            println(
+                "benchmark: run-out odds, ten-ball rack $rackIndex: ${estimate.shotsCovered} shots (whole rack=${estimate.coversWholeRack}) " +
+                    "nominal=${"%.3f".format(estimate.nominal)} aware=${"%.3f".format(estimate.positionAware)} (${estimateMs}ms) | " +
+                    "rank rate=${"%.2f".format(rank.rate)}+-${"%.2f".format(rank.standardError)} ${rankMs}ms | " +
+                    "lookahead rate=${"%.2f".format(look.rate)}+-${"%.2f".format(look.standardError)} ${lookMs}ms",
+            )
+        }
+        val measured = diffRank.size
+        assertTrue(measured > 0, "At least one 10-ball rack had a direct pot on the 1")
+        println(
+            "benchmark: run-out odds summary ($measured/8 racks, skipped=$skipped): mean |aware - rate| rank=${"%.3f".format(diffRank.average())} " +
+                "lookahead=${"%.3f".format(diffLookahead.average())}; mean |nominal - rate| rank=${"%.3f".format(diffNominalRank.average())} " +
+                "lookahead=${"%.3f".format(diffNominalLookahead.average())}; median ms for 100 trials rank=${medianLong(msRank)} " +
+                "lookahead=${medianLong(msLookahead)} (max ${msLookahead.max()}); estimate median ms=${medianLong(msEstimate)} " +
+                "(${"%.1f".format(msPerShotEstimate.average())} ms per shot)",
+        )
+    }
+
+    /**
+     * The cost of the safety success: the advisor's own time on a table whose advice is a safety (it now includes the
+     * sampled executions), and the sampled executions alone, 32 of them. Timings are printed, not asserted.
+     */
+    @Test
+    fun reportsSafetySuccessCost() {
+        val profile = PlayerProfile()
+        val r = table.ballRadiusMeters
+        val safetyTable = TableLayout(
+            table,
+            listOf(
+                Ball(0, Vec2(1.1747, 0.9394), r), Ball(1, Vec2(1.0221, r + 0.001), r), Ball(9, Vec2(1.0651, 0.5013), r),
+            ),
+        )
+        val advice = FallbackShotAdvisor.advise(safetyTable, nineBall, profile)
+        assertTrue(advice != null && advice.kind == FallbackKind.SAFETY && advice.safetySuccess != null)
+        val adviceMs = medianMillis(5) { FallbackShotAdvisor.advise(safetyTable, nineBall, profile) }
+        val successMs = medianMillis(9) { RunoutOdds.safetySuccess(advice!!, safetyTable, nineBall, profile, seed = 1L) }
+        println(
+            "benchmark: safety success on a hidden-ball table: advisor median ${adviceMs}ms in all, " +
+                "32 sampled executions median ${successMs}ms (${advice!!.safetySuccess})",
         )
     }
 }

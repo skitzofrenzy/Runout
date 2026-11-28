@@ -69,6 +69,8 @@ data class FallbackLine(val from: Vec2, val to: Vec2, val role: FallbackLineRole
  * @property reason One plain-English sentence.
  * @property cueBallRest Where the cue ball comes to rest on a safety (nominal stroke); `null` otherwise.
  * @property resultingLayout The table a safety leaves (nominal stroke); `null` otherwise.
+ * @property safetySuccess How well a safety works over sampled executions of the stroke ([RunoutOdds.safetySuccess], a
+ * fixed seed so that the figure is stable); `null` for a combination or a kick.
  */
 data class FallbackAdvice(
     val kind: FallbackKind,
@@ -82,6 +84,7 @@ data class FallbackAdvice(
     val reason: String,
     val cueBallRest: Vec2? = null,
     val resultingLayout: TableLayout? = null,
+    val safetySuccess: SafetySuccess? = null,
 )
 
 /**
@@ -154,6 +157,9 @@ object FallbackShotAdvisor {
     private const val PREFERRED_SAFETY_SPEED_UNITS: Double = 5.0
     private val SAFETY_TIPS: List<TipOffset> = listOf(TipOffset(), TipOffset(sideRatio = 0.0, verticalRatio = -0.30))
     private const val SAFETY_ROBUSTNESS_CHECKS: Int = 3
+
+    /** Seed of the sampled executions behind [FallbackAdvice.safetySuccess], fixed so that a card shows a stable number. */
+    private const val SAFETY_SUCCESS_SEED: Long = 7_121L
 
     /** Candidate speeds from [grid] capped at the player's controlled-speed ceiling ([PlayerProfile.maxControlledSpeedMps]). */
     private fun suggestedSpeeds(grid: List<Double>, profile: PlayerProfile): List<Double> =
@@ -881,7 +887,7 @@ object FallbackShotAdvisor {
             "${lead("Ball #${pick.target.number} has no pot", weakPotPercent)}: hit it $hit at speed ${PlayerProfile.formatSpeedUnits(pick.speedUnits)} " +
                 "to leave your opponent as little as possible (${percent(pick.hidden)}% of the pots blocked)."
         }
-        return FallbackAdvice(
+        val advice = FallbackAdvice(
             kind = FallbackKind.SAFETY,
             targetBallNumbers = listOf(pick.target.number),
             pocketId = null,
@@ -897,6 +903,9 @@ object FallbackShotAdvisor {
             reason = sentence,
             cueBallRest = rest,
             resultingLayout = pick.after,
+        )
+        return advice.copy(
+            safetySuccess = RunoutOdds.safetySuccess(advice, layout, rules, profile, seed = SAFETY_SUCCESS_SEED),
         )
     }
 
