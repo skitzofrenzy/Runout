@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.17] - 2026-11-28
+
+### Changed
+- **Privacy Policy and Notices Updated:** The privacy policy now lists everything Runout keeps on your device (settings, recorded shots, saved tables, table notes and the practice log), says when the camera is used and that nothing from it is saved, and explains how to delete your data. The third-party notices list the new libraries.
+
 ## [0.2.16] - 2026-11-28
 
 ### Added
