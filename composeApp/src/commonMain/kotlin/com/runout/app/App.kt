@@ -103,6 +103,8 @@ import com.runout.app.planning.TableFeedbackEffects
 import com.runout.app.planning.TableSession
 import com.runout.app.planning.TableUpdateSession
 import com.runout.app.planning.showsFocusEdit
+import com.runout.app.profile.PlayerStatsState
+import com.runout.app.profile.StatsInputs
 import com.runout.app.storage.LocalRunoutStorage
 import com.runout.app.storage.DefaultPlanLength
 import com.runout.app.storage.NextButtonMode
@@ -147,6 +149,7 @@ import com.runout.app.ui.GlossaryInfoButton
 import com.runout.app.ui.HomeLandingScreen
 import com.runout.app.ui.LearnHubScreen
 import com.runout.app.ui.LearnSubTab
+import com.runout.app.ui.PlayerStatsScreen
 import com.runout.app.ui.LockLandscapeEffect
 import com.runout.app.ui.OnboardingFlowScreen
 import com.runout.app.ui.PhotoCaptureAndConfirmScreen
@@ -318,6 +321,8 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     var lastPrimaryTab by remember { mutableStateOf(PrimaryTab.HOME) }
     var activeRoute by remember { mutableStateOf<ActiveRoute>(ActiveRoute.MainTab(PrimaryTab.HOME)) }
     var learnSubTab by remember { mutableStateOf(LearnSubTab.WALKTHROUGHS) }
+    // A drill the training plan sent the player to; the Drills tab marks it and brings it into view.
+    var focusedDrillId by remember { mutableStateOf<String?>(null) }
     var displayMode by remember { mutableStateOf(initialSavedSetup?.displayMode ?: AppDisplayMode.SIMPLE) }
     var hasActiveSession by remember { mutableStateOf(false) }
 
@@ -353,6 +358,30 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
         val persistedIds = persistedTableProfiles.map { it.id }.toSet()
         persistedTableProfiles + sampleTableProfiles.filter { it.id !in persistedIds }
     }
+
+    // The player's own numbers are worked out in memory from the recorded shots; nothing of them is stored.
+    val playerStats = remember(runoutStorage, scope) {
+        PlayerStatsState(
+            history = runoutStorage.shotHistory,
+            feedback = runoutStorage.tableFeedback,
+            scope = scope,
+            drills = TutorialsAndDrillsCatalog.allDrills().map { it.toTrainingDrill() },
+        )
+    }
+    DisposableEffect(playerStats) {
+        playerStats.start()
+        onDispose { playerStats.stop() }
+    }
+    LaunchedEffect(playerStats, persistedTableProfiles, playerProfile.aimErrorStdRad, playerProfile.shaftType) {
+        playerStats.updateInputs(
+            StatsInputs(
+                tables = persistedTableProfiles,
+                questionnaireAimErrorStdRad = playerProfile.aimErrorStdRad,
+                shaftType = playerProfile.shaftType,
+            ),
+        )
+    }
+    val playerStatsUi by playerStats.state.collectAsState()
 
     var selectedHorizon by remember {
         mutableStateOf(initialSavedSetup?.toPlanningHorizon() ?: PlanningHorizonOption.THREE_BALL)
@@ -561,6 +590,13 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     fun openDrillGuide(source: DrillGuideSource) {
         drillGuideState.reset()
         navigateToSubRoute(ActiveRoute.DrillGuide(source))
+    }
+
+    /** Opens the Drills tab of Learn with the drill [drillId] marked and in view. */
+    fun openDrillInLearn(drillId: String) {
+        focusedDrillId = drillId
+        learnSubTab = LearnSubTab.DRILLS
+        navigateToTab(PrimaryTab.LEARN)
     }
 
     fun handleMoveBall(ballNumber: Int, newPosition: Vec2) {
@@ -1166,6 +1202,15 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                             },
                         )
                         DrawerNavItem(
+                            label = "My Stats & Training",
+                            icon = RunoutIcon.PROFILE,
+                            selected = activeRoute == ActiveRoute.PlayerStats,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                navigateToSubRoute(ActiveRoute.PlayerStats)
+                            },
+                        )
+                        DrawerNavItem(
                             label = "Practice Drill Log",
                             icon = RunoutIcon.LEARN,
                             selected = false,
@@ -1285,6 +1330,7 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                         ActiveRoute.PlayerProfileAndBallSet -> "Profile & Ball Set"
                         ActiveRoute.AboutLegal -> "About & Legal"
                         ActiveRoute.Defaults -> "Defaults"
+                        ActiveRoute.PlayerStats -> "My Stats & Training"
                         is ActiveRoute.LegalDocumentView -> r.document.title
                         is ActiveRoute.WhatsNew -> "What's New"
                         is ActiveRoute.DrillGuide -> "Drill Guide"
@@ -1544,6 +1590,8 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                                     navigateToTab(PrimaryTab.LEARN)
                                 },
                                 onOpenRules = { navigateToTab(PrimaryTab.RULES) },
+                                trainingPlan = playerStatsUi.homeTrainingPlan(),
+                                onOpenPlayerStats = { navigateToSubRoute(ActiveRoute.PlayerStats) },
                             )
 
                             PrimaryTab.PLAN -> RunoutPracticeScreen(
@@ -1639,6 +1687,8 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                                     navigateToTab(PrimaryTab.PLAN)
                                 },
                                 onSetUpWithCamera = { drill -> openDrillGuide(DrillGuideSource.Drill(drill.id)) },
+                                focusedDrillId = focusedDrillId,
+                                onFocusedDrillShown = { focusedDrillId = null },
                             )
 
                             PrimaryTab.RULES -> RulesAndFaqScreen(
@@ -1803,6 +1853,24 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                                 }
                             },
                         )
+
+                        ActiveRoute.PlayerStats -> {
+                            // Pro shows the personal aim error, which is only worked out while it is wanted.
+                            LaunchedEffect(displayMode) {
+                                if (displayMode == AppDisplayMode.PRO) playerStats.requestAimFit()
+                            }
+                            // The table filter belongs to this screen; Home's training plan always reads all tables.
+                            DisposableEffect(playerStats) {
+                                onDispose { playerStats.selectTable(null) }
+                            }
+                            PlayerStatsScreen(
+                                state = playerStatsUi,
+                                displayMode = displayMode,
+                                onSelectTable = playerStats::selectTable,
+                                onPractiseShot = ::openDrillGuide,
+                                onStartDrill = ::openDrillInLearn,
+                            )
+                        }
 
                         ActiveRoute.AboutLegal -> AboutLegalScreen(
                             onOpenDocument = { activeRoute = ActiveRoute.LegalDocumentView(it) },

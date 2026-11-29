@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.runout.app.navigation.PlatformBackHandler
+import com.runout.app.profile.HomeTrainingPlan
 import com.runout.engine.model.BallSetProfile
 import com.runout.engine.model.ExperienceLevel
 import com.runout.engine.model.GameRulesState
@@ -414,6 +415,8 @@ fun HomeLandingScreen(
     onOpenLearnDrills: () -> Unit,
     onOpenRules: () -> Unit,
     modifier: Modifier = Modifier,
+    trainingPlan: HomeTrainingPlan? = null,
+    onOpenPlayerStats: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -572,18 +575,13 @@ fun HomeLandingScreen(
             RunoutSectionHeader(title = tailoringLabel)
 
             Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Card)) {
-                if (playerProfile.experienceLevel == ExperienceLevel.BEGINNER) {
+                val isBeginner = playerProfile.experienceLevel == ExperienceLevel.BEGINNER
+                if (isBeginner) {
                     HomeLinkRowCard(
                         title = "Start Here: 8-Ball Basics Walkthrough",
                         subtitle = "Visual step-by-step examples with an interactive 3D table slider.",
                         icon = RunoutIcon.LEARN,
                         onClick = onOpenLearnWalkthroughs,
-                    )
-                    HomeLinkRowCard(
-                        title = "Quick Rules & Pool Terms",
-                        subtitle = "Look up Scratch, Ball in Hand, Kitchen, or Open Table offline.",
-                        icon = RunoutIcon.RULES,
-                        onClick = onOpenRules,
                     )
                 } else {
                     HomeLinkRowCard(
@@ -592,6 +590,23 @@ fun HomeLandingScreen(
                         icon = RunoutIcon.LEARN,
                         onClick = onOpenLearnDrills,
                     )
+                }
+                // Once enough shots are recorded, the player's own training plan takes the second place.
+                if (trainingPlan != null) {
+                    HomeLinkRowCard(
+                        title = "Your training plan",
+                        subtitle = "${trainingPlan.drillTitle}: ${trainingPlan.reason}",
+                        icon = RunoutIcon.LEARN,
+                        onClick = onOpenPlayerStats,
+                    )
+                } else if (isBeginner) {
+                    HomeLinkRowCard(
+                        title = "Quick Rules & Pool Terms",
+                        subtitle = "Look up Scratch, Ball in Hand, Kitchen, or Open Table offline.",
+                        icon = RunoutIcon.RULES,
+                        onClick = onOpenRules,
+                    )
+                } else {
                     HomeLinkRowCard(
                         title = "Rules & UK/League Variations",
                         subtitle = "Compare WPA, BCAPL, APA, UK Blackball, and Snooker rules.",

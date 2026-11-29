@@ -2,6 +2,13 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.19] - 2026-11-29
+
+### Added
+- **My Stats & Training:** A new screen in the side menu turns the shots you record with Played › into your numbers: how often you make your shots, how often the cue ball ends where planned, and whether your shots run long or short. It shows your last miss, with Practise this shot to set it up in the drill guide, and a training plan of up to three drills. Pro adds a breakdown by shot type, speed bands and your aim error. Everything is worked out on your device from your recorded shots.
+- **Six New Drills:** Thin-Cut Ladder, Long Straight Pot, Follow-Through Finish, Draw-Back Control, Side-Spin Cut and Rail Hugger, so every training focus has a drill.
+- **Your Training Plan on Home:** Once you've recorded 20 shots, Home suggests your next drill.
+
 ## [0.2.18] - 2026-11-28
 
 ### Added

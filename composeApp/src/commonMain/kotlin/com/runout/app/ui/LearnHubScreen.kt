@@ -1,6 +1,7 @@
 package com.runout.app.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -14,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +34,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -78,7 +82,17 @@ fun LearnHubScreen(
     onLoadDrillIntoPlanner: (TableLayout, GameRulesState) -> Unit,
     modifier: Modifier = Modifier,
     onSetUpWithCamera: (PracticeDrillSpec) -> Unit = {},
+    focusedDrillId: String? = null,
+    onFocusedDrillShown: () -> Unit = {},
 ) {
+    // A drill the training plan sent the player to: it is marked and brought into view, and stays marked while this tab is open.
+    var highlightedDrillId by remember { mutableStateOf(focusedDrillId) }
+    LaunchedEffect(focusedDrillId) {
+        if (focusedDrillId != null) {
+            highlightedDrillId = focusedDrillId
+            onFocusedDrillShown()
+        }
+    }
     val walkthroughs = remember { TutorialsAndDrillsCatalog.eightBallWalkthroughs() }
     val tutorials = remember { TutorialsAndDrillsCatalog.allTutorials() }
     val drills = remember { TutorialsAndDrillsCatalog.allDrills() }
@@ -280,6 +294,7 @@ fun LearnHubScreen(
                         },
                         onLoadDrillIntoPlanner = onLoadDrillIntoPlanner,
                         onSetUpWithCamera = onSetUpWithCamera,
+                        highlightedDrillId = highlightedDrillId,
                     )
                 }
             }
@@ -471,6 +486,7 @@ fun TutorialDetailPlayerScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LearnDrillsSection(
     drills: List<PracticeDrillSpec>,
@@ -479,8 +495,11 @@ private fun LearnDrillsSection(
     onAddLog: (PracticeLogEntry) -> Unit,
     onLoadDrillIntoPlanner: (TableLayout, GameRulesState) -> Unit,
     onSetUpWithCamera: (PracticeDrillSpec) -> Unit,
+    highlightedDrillId: String? = null,
 ) {
-    var selectedDrillIndex by remember { mutableIntStateOf(0) }
+    var selectedDrillIndex by remember(highlightedDrillId) {
+        mutableIntStateOf(drills.indexOfFirst { it.id == highlightedDrillId }.coerceAtLeast(0))
+    }
     val safeIndex = selectedDrillIndex.coerceIn(0, (drills.size - 1).coerceAtLeast(0))
     val activeDrill = drills.getOrNull(safeIndex)
     var logAttempts by remember(activeDrill?.id) {
@@ -507,11 +526,20 @@ private fun LearnDrillsSection(
             )
             Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Card)) {
                 drills.forEach { drill ->
+                    val isHighlighted = drill.id == highlightedDrillId
+                    val bringIntoView = remember { BringIntoViewRequester() }
+                    LaunchedEffect(isHighlighted) {
+                        if (isHighlighted) bringIntoView.bringIntoView()
+                    }
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView),
                         shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
+                        border = if (isHighlighted) {
+                            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
+                        },
                     ) {
                         Column(
                             modifier = Modifier
@@ -541,6 +569,14 @@ private fun LearnDrillsSection(
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.tertiary,
+                                )
+                            }
+                            if (isHighlighted) {
+                                Text(
+                                    text = "Suggested for you",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
                             }
                             Text(

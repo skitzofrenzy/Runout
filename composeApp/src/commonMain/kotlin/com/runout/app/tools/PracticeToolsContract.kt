@@ -6,6 +6,8 @@ import com.runout.engine.physics.CueBallSpinPreset
 import com.runout.engine.physics.GhostBallAiming
 import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.TipOffset
+import com.runout.engine.profile.TrainingDrill
+import com.runout.engine.profile.TrainingFocus
 import com.runout.engine.snooker.*
 import com.runout.engine.tools.*
 import kotlin.math.exp
@@ -63,6 +65,8 @@ data class EightBallWalkthrough(
 
 /**
  * Scored practice drill specification with target success criteria and playable table setup.
+ *
+ * [focuses] says what the drill trains, so that a weak spot in the player's recorded shots can be matched to a drill.
  */
 data class PracticeDrillSpec(
     val id: String,
@@ -73,7 +77,11 @@ data class PracticeDrillSpec(
     val instructions: String,
     val drillLayout: TableLayout,
     val drillRulesState: GameRulesState,
-)
+    val focuses: Set<TrainingFocus> = emptySet(),
+) {
+    /** The drill as the training advisor sees it: its id, title and what it trains. */
+    fun toTrainingDrill(): TrainingDrill = TrainingDrill(id = id, title = title, focuses = focuses)
+}
 
 /**
  * Historical practice drill session log entry for tracking completion percentage over time.
@@ -904,7 +912,7 @@ object TutorialsAndDrillsCatalog {
     )
 
     /**
-     * Returns 5 scored practice drills with attempt targets and playable table layouts.
+     * Returns the scored practice drills with attempt targets, playable table layouts and what each one trains.
      */
     fun allDrills(): List<PracticeDrillSpec> {
         val poolTable = TableSpec.nineFootPool()
@@ -925,6 +933,7 @@ object TutorialsAndDrillsCatalog {
                     ),
                 ),
                 drillRulesState = GameRulesState(gameType = GameType.NINE_BALL),
+                focuses = setOf(TrainingFocus.SPEED_CONTROL),
             ),
             PracticeDrillSpec(
                 id = "drill-stop-shot",
@@ -942,6 +951,7 @@ object TutorialsAndDrillsCatalog {
                     ),
                 ),
                 drillRulesState = GameRulesState(gameType = GameType.NINE_BALL),
+                focuses = setOf(TrainingFocus.STRAIGHT_POT, TrainingFocus.STUN),
             ),
             PracticeDrillSpec(
                 id = "drill-half-ball-cut",
@@ -959,6 +969,7 @@ object TutorialsAndDrillsCatalog {
                     ),
                 ),
                 drillRulesState = GameRulesState(gameType = GameType.NINE_BALL),
+                focuses = setOf(TrainingFocus.CUT_HALF),
             ),
             PracticeDrillSpec(
                 id = "drill-4ball-ghost",
@@ -978,6 +989,7 @@ object TutorialsAndDrillsCatalog {
                     ),
                 ),
                 drillRulesState = GameRulesState(gameType = GameType.NINE_BALL),
+                focuses = setOf(TrainingFocus.POSITION),
             ),
             PracticeDrillSpec(
                 id = "drill-snooker-lineup",
@@ -988,6 +1000,115 @@ object TutorialsAndDrillsCatalog {
                 instructions = "Clear alternating reds and re-spotted high-value colours (Black/Pink) on the full-size 12-ft snooker layout without losing position.",
                 drillLayout = sampleSnookerBreakLayout(),
                 drillRulesState = GameRulesState(gameType = GameType.EIGHT_BALL),
+                focuses = setOf(TrainingFocus.POSITION),
+            ),
+            PracticeDrillSpec(
+                id = "drill-thin-cut-ladder",
+                title = "Thin-Cut Ladder",
+                targetSkill = "Thin Cut Aiming",
+                attemptsPerSet = 10,
+                targetSuccessCount = 5,
+                instructions = "Pot the 1-ball into Foot Left with a thin cut, about 50°. Take two shots from here, then slide the cue ball a hand-width further up the table so the cut gets a little thinner, and take two more. Five steps make one set. Aim for the contact point on the 1-ball, not for the pocket.",
+                drillLayout = TableLayout(
+                    table = poolTable,
+                    balls = listOf(
+                        Ball(number = 0, position = Vec2(1.30, 0.38)),
+                        Ball(number = 1, position = Vec2(2.10, 0.45)),
+                        Ball(number = 9, position = Vec2(1.55, 0.95)),
+                    ),
+                ),
+                drillRulesState = GameRulesState(gameType = GameType.NINE_BALL),
+                focuses = setOf(TrainingFocus.CUT_THIN),
+            ),
+            PracticeDrillSpec(
+                id = "drill-long-straight-pot",
+                title = "Long Straight Pot",
+                targetSkill = "Long Potting",
+                attemptsPerSet = 10,
+                targetSuccessCount = 6,
+                instructions = "Pot the 1-ball into Foot Right from the other end of the table, a gentle shot with the cue ball hit just above centre. Take your time over the line, keep your head still on the shot, and stay down until the ball has dropped. Count a miss when the ball touches the jaws, even if it nearly goes in.",
+                drillLayout = TableLayout(
+                    table = poolTable,
+                    balls = listOf(
+                        Ball(number = 0, position = Vec2(0.25, 0.70)),
+                        Ball(number = 1, position = Vec2(0.85, 0.80)),
+                        Ball(number = 9, position = Vec2(1.90, 0.25)),
+                    ),
+                ),
+                drillRulesState = GameRulesState(gameType = GameType.NINE_BALL),
+                focuses = setOf(TrainingFocus.LONG_POT, TrainingFocus.STRAIGHT_POT),
+            ),
+            PracticeDrillSpec(
+                id = "drill-follow-through",
+                title = "Follow-Through Finish",
+                targetSkill = "Follow Shots",
+                attemptsPerSet = 10,
+                targetSuccessCount = 6,
+                instructions = "Pot the 1-ball into Foot Right with the tip above centre so the cue ball rolls on after contact. A shot counts when the 1 drops and the cue ball finishes within a forearm's length of the 9-ball without touching it. Use a smooth, long follow-through and keep the cue level.",
+                drillLayout = TableLayout(
+                    table = poolTable,
+                    balls = listOf(
+                        Ball(number = 0, position = Vec2(0.90, 0.50)),
+                        Ball(number = 1, position = Vec2(1.60, 0.80)),
+                        Ball(number = 9, position = Vec2(2.30, 0.95)),
+                    ),
+                ),
+                drillRulesState = GameRulesState(gameType = GameType.NINE_BALL),
+                focuses = setOf(TrainingFocus.FOLLOW),
+            ),
+            PracticeDrillSpec(
+                id = "drill-draw-back",
+                title = "Draw-Back Control",
+                targetSkill = "Draw Shots",
+                attemptsPerSet = 10,
+                targetSuccessCount = 5,
+                instructions = "Pot the 1-ball into Foot Right with the tip below centre and bring the cue ball back along the line you sent it, at least a diamond behind where it started. A shot counts when the 1 drops, the cue ball comes back, and it does not touch the 9-ball. Hit through the ball with a long, level cue.",
+                drillLayout = TableLayout(
+                    table = poolTable,
+                    balls = listOf(
+                        Ball(number = 0, position = Vec2(1.62, 0.77)),
+                        Ball(number = 1, position = Vec2(2.10, 1.03)),
+                        Ball(number = 9, position = Vec2(1.05, 0.62)),
+                    ),
+                ),
+                drillRulesState = GameRulesState(gameType = GameType.NINE_BALL),
+                focuses = setOf(TrainingFocus.DRAW),
+            ),
+            PracticeDrillSpec(
+                id = "drill-side-spin-cut",
+                title = "Side-Spin Cut",
+                targetSkill = "Side Spin (English)",
+                attemptsPerSet = 10,
+                targetSuccessCount = 5,
+                instructions = "Pot the 1-ball into the right side pocket with side spin on the cue ball. Play five shots with the tip half-way out to the right of centre, then five with it half-way out to the left. Spin throws the 1-ball off its line, so watch where it goes and adjust your aim a little for each side before the next shot.",
+                drillLayout = TableLayout(
+                    table = poolTable,
+                    balls = listOf(
+                        Ball(number = 0, position = Vec2(2.20, 0.45)),
+                        Ball(number = 1, position = Vec2(1.60, 0.75)),
+                        Ball(number = 9, position = Vec2(0.70, 0.35)),
+                    ),
+                ),
+                drillRulesState = GameRulesState(gameType = GameType.NINE_BALL),
+                focuses = setOf(TrainingFocus.SIDE_SPIN),
+            ),
+            PracticeDrillSpec(
+                id = "drill-rail-hugger",
+                title = "Rail Hugger",
+                targetSkill = "Shots Along the Rail",
+                attemptsPerSet = 10,
+                targetSuccessCount = 5,
+                instructions = "The 1-ball rests almost against the long cushion. Pot it into Foot Left. Because the ball is close to the cushion you can only hit the near side of it, so pick the contact point carefully and use a firm, smooth stroke. Check that your cue clears the cushion before you shoot.",
+                drillLayout = TableLayout(
+                    table = poolTable,
+                    balls = listOf(
+                        Ball(number = 0, position = Vec2(1.30, 0.25)),
+                        Ball(number = 1, position = Vec2(1.90, 0.034)),
+                        Ball(number = 9, position = Vec2(0.80, 0.90)),
+                    ),
+                ),
+                drillRulesState = GameRulesState(gameType = GameType.NINE_BALL),
+                focuses = setOf(TrainingFocus.RAIL_SHOT),
             ),
         )
     }

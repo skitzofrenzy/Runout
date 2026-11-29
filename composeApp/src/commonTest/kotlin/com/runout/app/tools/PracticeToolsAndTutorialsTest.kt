@@ -8,6 +8,7 @@ import com.runout.engine.model.GameType
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.PocketId
 import com.runout.engine.model.TableSpec
+import com.runout.engine.physics.AimGeometry
 import com.runout.engine.physics.Camera3DOrbitSpec
 import com.runout.engine.physics.CueBallSpinPreset
 import com.runout.engine.physics.GhostBallAiming
@@ -15,6 +16,10 @@ import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.ShotTimelineAnimator
 import com.runout.engine.physics.TipOffset
 import com.runout.engine.planner.OneShotPlanner
+import com.runout.engine.profile.CutBand
+import com.runout.engine.profile.DistanceBand
+import com.runout.engine.profile.ShotClassifier
+import com.runout.engine.profile.TrainingFocus
 import com.runout.engine.snooker.SnookerBallType
 import com.runout.engine.snooker.SnookerScoreState
 import com.runout.engine.snooker.SnookerStrategyPlanner
@@ -72,9 +77,9 @@ class PracticeToolsAndTutorialsTest {
     }
 
     @Test
-    fun allDrillsProvideFiveScoredDrillsWithValidTargetsAndLayouts() {
+    fun allDrillsProvideElevenScoredDrillsWithValidTargetsAndLayouts() {
         val drills = TutorialsAndDrillsCatalog.allDrills()
-        assertEquals(5, drills.size, "Expected 5 scored drills")
+        assertEquals(11, drills.size, "Expected 11 scored drills")
         assertEquals(drills.size, drills.map { it.id }.distinct().size, "Drill IDs must be unique")
 
         val expectedTitles = listOf(
@@ -83,6 +88,12 @@ class PracticeToolsAndTutorialsTest {
             "Half-Ball Cut Accuracy",
             "9-Ball 4-Ball Ghost Runout",
             "Snooker Line-Up Break Builder",
+            "Thin-Cut Ladder",
+            "Long Straight Pot",
+            "Follow-Through Finish",
+            "Draw-Back Control",
+            "Side-Spin Cut",
+            "Rail Hugger",
         )
         assertEquals(expectedTitles, drills.map { it.title })
 
@@ -102,6 +113,74 @@ class PracticeToolsAndTutorialsTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun everyTrainingFocusHasAtLeastOneDrillAndEveryDrillTrainsSomething() {
+        val drills = TutorialsAndDrillsCatalog.allDrills()
+        for (focus in TrainingFocus.entries) {
+            assertTrue(drills.any { focus in it.focuses }, "No drill trains $focus")
+        }
+        for (drill in drills) {
+            assertTrue(drill.focuses.isNotEmpty(), "${drill.id} is not tagged with what it trains")
+        }
+        // The advisor reads the catalogue through these.
+        assertEquals(drills.map { it.id }, drills.map { it.toTrainingDrill().id })
+        assertEquals(drills.map { it.focuses }, drills.map { it.toTrainingDrill().focuses })
+    }
+
+    /** The aim of the 1-ball in [drillId] into [pocketId], on the drill's own table. */
+    private fun aimOfTheOneBall(drillId: String, pocketId: PocketId): AimGeometry {
+        val drill = TutorialsAndDrillsCatalog.allDrills().first { it.id == drillId }
+        val layout = drill.drillLayout
+        val cue = assertNotNull(layout.cueBall())
+        val target = assertNotNull(layout.ballByNumber(1))
+        val pocket = layout.table.pockets.first { it.id == pocketId }
+        return GhostBallAiming.computeAimGeometry(cue, target, pocket, layout.balls, table = layout.table)
+    }
+
+    private fun degrees(radians: Double): Double = kotlin.math.abs(radians) * 180.0 / kotlin.math.PI
+
+    @Test
+    fun theNewDrillsSetUpTheShotTheirFocusNames() {
+        // Thin cut: a cut of at least 40 degrees.
+        val thin = aimOfTheOneBall("drill-thin-cut-ladder", PocketId.FOOT_LEFT)
+        assertTrue(thin.isShotPlayable, "the thin cut must be playable")
+        assertTrue(degrees(thin.cutAngleRadians) in 40.0..65.0, "thin cut was ${degrees(thin.cutAngleRadians)} degrees")
+
+        // Long pot: straight in and two metres or more from cue ball to pocket.
+        val long = aimOfTheOneBall("drill-long-straight-pot", PocketId.FOOT_RIGHT)
+        assertTrue(long.isShotPlayable)
+        assertEquals(CutBand.FULL, ShotClassifier.cutBand(long.cutAngleRadians))
+        val longTotal = long.cueBallPos.distanceTo(long.objectBallPos) + long.objectToPocketDistanceMeters
+        assertEquals(DistanceBand.LONG, ShotClassifier.distanceBand(longTotal))
+
+        // Follow and draw: straight pots with room for the cue ball to travel.
+        for (id in listOf("drill-follow-through", "drill-draw-back")) {
+            val straight = aimOfTheOneBall(id, PocketId.FOOT_RIGHT)
+            assertTrue(straight.isShotPlayable, "$id must be playable")
+            assertEquals(CutBand.FULL, ShotClassifier.cutBand(straight.cutAngleRadians), id)
+        }
+
+        // Side spin: a cut into the side pocket.
+        val side = aimOfTheOneBall("drill-side-spin-cut", PocketId.SIDE_RIGHT)
+        assertTrue(side.isShotPlayable)
+        assertTrue(degrees(side.cutAngleRadians) in 22.5..45.0, "side-spin cut was ${degrees(side.cutAngleRadians)} degrees")
+
+        // Rail shot: the 1-ball is on the rail as the statistics count it.
+        val rail = aimOfTheOneBall("drill-rail-hugger", PocketId.FOOT_LEFT)
+        assertTrue(rail.isShotPlayable)
+        val layout = TutorialsAndDrillsCatalog.allDrills().first { it.id == "drill-rail-hugger" }.drillLayout
+        val oneBall = assertNotNull(layout.ballByNumber(1))
+        assertTrue(
+            ShotClassifier.isAlongRail(
+                oneBall.position.x,
+                oneBall.position.y,
+                layout.table.lengthMeters,
+                layout.table.widthMeters,
+                layout.table.ballRadiusMeters,
+            ),
+        )
     }
 
     @Test
