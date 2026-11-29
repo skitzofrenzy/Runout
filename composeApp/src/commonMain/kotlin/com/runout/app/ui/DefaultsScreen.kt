@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -25,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,6 +52,10 @@ import com.runout.app.storage.NextButtonMode
  * @param onPlanLengthChange Called with the length the person picks.
  * @param nextButtonMode What the step bar's Next button does: preview the plan, or record what was played.
  * @param onNextButtonModeChange Called with the mode the person picks.
+ * @param showRunoutChance Whether the plan shows its run-out chance.
+ * @param onShowRunoutChanceChange Called with the new setting.
+ * @param showSafetyChance Whether a suggested safety shows how often it works.
+ * @param onShowSafetyChanceChange Called with the new setting.
  * @param onDeleteShotHistory Called when the person confirms deleting every recorded shot and table note; `null` leaves
  * the row out.
  */
@@ -60,6 +66,10 @@ internal fun DefaultsScreen(
     modifier: Modifier = Modifier,
     nextButtonMode: NextButtonMode = NextButtonMode.PREVIEW,
     onNextButtonModeChange: (NextButtonMode) -> Unit = {},
+    showRunoutChance: Boolean = true,
+    onShowRunoutChanceChange: (Boolean) -> Unit = {},
+    showSafetyChance: Boolean = true,
+    onShowSafetyChanceChange: (Boolean) -> Unit = {},
     onDeleteShotHistory: (() -> Unit)? = null,
 ) {
     Column(
@@ -71,6 +81,8 @@ internal fun DefaultsScreen(
     ) {
         PlanLengthRow(selected = planLength, onSelect = onPlanLengthChange)
         NextButtonRow(selected = nextButtonMode, onSelect = onNextButtonModeChange)
+        ShowRunoutChanceRow(checked = showRunoutChance, onCheckedChange = onShowRunoutChanceChange)
+        ShowSafetyChanceRow(checked = showSafetyChance, onCheckedChange = onShowSafetyChanceChange)
         if (onDeleteShotHistory != null) {
             DeleteShotHistoryRow(onConfirmDelete = onDeleteShotHistory)
         }
@@ -175,6 +187,81 @@ internal fun NextButtonRow(
             }
         }
     }
+}
+
+/**
+ * One on/off row of the Defaults list: the title and a switch on one line (the whole line is the 48 dp target), then a
+ * line of explanation.
+ */
+@Composable
+internal fun DefaultsSwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget)
+                .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(RunoutSpacing.Element))
+            Switch(checked = checked, onCheckedChange = null)
+        }
+        Text(
+            text = description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** Show run-out chance: the line under the step bar and the figure on the Pro plan card. */
+@Composable
+internal fun ShowRunoutChanceRow(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DefaultsSwitchRow(
+        title = "Show run-out chance",
+        description = "Shows how likely you are to clear the balls in the plan, allowing for where the cue ball " +
+            "really stops. It assumes you play every ball.",
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+    )
+}
+
+/** Show safety success: how often a suggested safety works. */
+@Composable
+internal fun ShowSafetyChanceRow(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DefaultsSwitchRow(
+        title = "Show safety success",
+        description = "When Runout suggests a safety, shows how often it works: a legal hit that leaves your " +
+            "opponent no good pot.",
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+    )
 }
 
 /**

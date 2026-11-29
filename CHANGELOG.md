@@ -2,6 +2,14 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.16] - 2026-11-28
+
+### Added
+- **Run-Out Chance:** A line under the step bar shows your chance of potting every ball in the plan, allowing for where the cue ball really stops (Simple rounds it to 5 %). When the plan doesn't reach the end of the rack it reads "Next 5 shots". The Pro plan card shows the same figure, with an ⓘ that explains it.
+- **Safety Success:** A suggested safety now says how often it works; Pro also shows how often the hit is legal.
+- **Simulate 100 Racks (Pro):** Play the rest of the rack 100 times with your own accuracy to see how often you'd clear it and at which shot runs usually end. It shows its progress and can be cancelled; changing the table stops it.
+- **Defaults:** "Show run-out chance" and "Show safety success" turn the new figures off.
+
 ## [0.2.15] - 2026-11-28
 
 ### Added

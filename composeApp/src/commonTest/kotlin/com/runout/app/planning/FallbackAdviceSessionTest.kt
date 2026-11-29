@@ -3,7 +3,10 @@ package com.runout.app.planning
 import com.runout.app.fallbackChanceLabel
 import com.runout.app.fallbackProDetails
 import com.runout.app.fallbackTitle
+import com.runout.app.ui.AppDisplayMode
+import com.runout.app.ui.PlanChances
 import com.runout.app.ui.SampleLayouts
+import com.runout.app.ui.fallbackChanceLine
 import com.runout.engine.math.Vec2
 import com.runout.engine.model.Ball
 import com.runout.engine.model.GameRulesState
@@ -17,6 +20,7 @@ import com.runout.engine.planner.FallbackAdvice
 import com.runout.engine.planner.FallbackKind
 import com.runout.engine.planner.FallbackShotAdvisor
 import com.runout.engine.planner.RollingRunoutPlanner
+import com.runout.engine.planner.SafetySuccess
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -72,6 +76,58 @@ class FallbackAdviceSessionTest {
         assertEquals("No pot left", fallbackChanceLabel(FallbackKind.SAFETY))
         val pro = fallbackProDetails(advice(FallbackKind.KICK, listOf(1), cushion = Vec2(1.115, 1.2414)))
         assertTrue("Legal hit 98.7%" in pro && "cushion point x 1.12 m, y 1.24 m" in pro, pro)
+    }
+
+    private fun advice(kind: FallbackKind, safetySuccess: SafetySuccess? = null) = FallbackAdvice(
+        kind = kind,
+        targetBallNumbers = listOf(1),
+        pocketId = null,
+        lines = emptyList(),
+        cushionPoint = null,
+        speedUnits = 4.5,
+        tip = TipOffset(),
+        outcomeProbability = 0.987,
+        reason = "",
+        safetySuccess = safetySuccess,
+    )
+
+    @Test
+    fun aSafetyCardSaysSafetyWorksAndProAddsTheLegalHitShare() {
+        val safety = advice(FallbackKind.SAFETY, SafetySuccess(successRate = 0.41, legalRate = 0.78, samplesRun = 32))
+        val simple = PlanChances(displayMode = AppDisplayMode.SIMPLE)
+        val pro = PlanChances(displayMode = AppDisplayMode.PRO)
+
+        assertEquals("Safety works about 40 %", fallbackChanceLine(safety, simple, legacy = "No pot left: 99%"))
+        assertEquals("Safety works 41 % · legal hit 78 %", fallbackChanceLine(safety, pro, legacy = "No pot left: 99%"))
+
+        // The line replaces the "No pot left" figure; Pro's numbers line does not repeat it.
+        val details = fallbackProDetails(safety)
+        assertTrue("No pot left" !in details, details)
+        assertTrue("tip side" in details, details)
+    }
+
+    @Test
+    fun withTheSafetySwitchOffASafetyShowsNoChanceAndOtherKindsKeepTheirs() {
+        val off = PlanChances(showSafetyChance = false, displayMode = AppDisplayMode.PRO)
+        val safety = advice(FallbackKind.SAFETY, SafetySuccess(0.41, 0.78, 32))
+        assertNull(fallbackChanceLine(safety, off, legacy = "No pot left: 99%"))
+        assertTrue("No pot left" !in fallbackProDetails(safety, showSafetyChance = false))
+
+        assertEquals("Make: 99%", fallbackChanceLine(advice(FallbackKind.COMBINATION), off, legacy = "Make: 99%"))
+        assertEquals("Legal hit: 99%", fallbackChanceLine(advice(FallbackKind.KICK), off, legacy = "Legal hit: 99%"))
+        assertTrue("Legal hit 98.7%" in fallbackProDetails(advice(FallbackKind.KICK), showSafetyChance = false))
+    }
+
+    @Test
+    fun aSafetyWithoutSampledResultsKeepsTheFigureItAlwaysHad() {
+        val on = PlanChances(displayMode = AppDisplayMode.SIMPLE)
+        val none = advice(FallbackKind.SAFETY, safetySuccess = null)
+        assertEquals("No pot left: 99%", fallbackChanceLine(none, on, legacy = "No pot left: 99%"))
+        assertTrue("No pot left 98.7%" in fallbackProDetails(none))
+
+        val empty = advice(FallbackKind.SAFETY, SafetySuccess(0.0, 0.0, samplesRun = 0))
+        assertEquals("No pot left: 99%", fallbackChanceLine(empty, on, legacy = "No pot left: 99%"))
+        assertTrue("No pot left 98.7%" in fallbackProDetails(empty))
     }
 
     @Test

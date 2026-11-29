@@ -12,6 +12,8 @@ import com.runout.engine.planner.FallbackShotAdvisor
 import com.runout.engine.planner.OneShotPlanner
 import com.runout.engine.planner.RollingPlanState
 import com.runout.engine.planner.RollingRunoutPlanner
+import com.runout.engine.planner.RunoutEstimate
+import com.runout.engine.planner.RunoutOdds
 import com.runout.engine.planner.RunoutPlan
 import com.runout.engine.planner.ShotRecommendation
 import com.runout.engine.planner.StepOverride
@@ -66,6 +68,17 @@ internal typealias PlanExtender = (RollingPlanState, () -> Boolean) -> RollingPl
  */
 internal fun extendPlanWindow(state: RollingPlanState, shouldStop: () -> Boolean): RollingPlanState =
     RollingRunoutPlanner.extendWindow(state, 1, shouldStop)
+
+/** Works out the position-aware run-out estimate of a plan's window; see [estimatePlanWindow]. */
+internal typealias RunoutEstimator = (RollingPlanState, () -> Boolean) -> RunoutEstimate?
+
+/**
+ * The position-aware run-out estimate of the window of [state] ([RunoutOdds.estimateWindow]), or `null` when there is no
+ * window or [shouldStop] tripped (an interrupted estimate is never returned part-way). Blocking: call from a background
+ * dispatcher.
+ */
+internal fun estimatePlanWindow(state: RollingPlanState, shouldStop: () -> Boolean): RunoutEstimate? =
+    RunoutOdds.estimateWindow(state, shouldStop)
 
 /** Runs one [PlanCommand]; see [applyPlanCommand]. */
 internal typealias PlanCommandRunner = (RollingPlanState?, PlanCommand, () -> Boolean) -> RollingPlanState?
@@ -185,11 +198,17 @@ internal data class PendingEdit(val override: StepOverride?)
  * at its next check; its result is thrown away. A failure in the planner is caught: the previous plan stays on screen,
  * [hasFailed] is set until the next plan succeeds, and the session keeps working.
  *
+ * Every window that is published (a command's result and each extension) comes with its position-aware run-out estimate,
+ * worked out on the compute dispatcher with the same stop rule as the search that made the window, so the estimate on
+ * screen always belongs to the window beside it. A restart onto another table, rules or player drops it at once, and
+ * [clear] too; an estimate that was interrupted is not published.
+ *
  * All members must be used from the main thread.
  */
 internal class RollingPlanSession(
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val extendStep: PlanExtender = ::extendPlanWindow,
+    private val estimateRunout: RunoutEstimator = ::estimatePlanWindow,
     private val runCommand: PlanCommandRunner = ::applyPlanCommand,
 ) {
     private class Queued(val generation: Int, val command: PlanCommand)
@@ -220,6 +239,20 @@ internal class RollingPlanSession(
     /** The last planned state, or `null` before the first plan and while planning is not possible. */
     var state: RollingPlanState? by mutableStateOf(null)
         private set
+
+    // The estimate and the state it was worked out for; [runoutEstimate] only hands it out beside that very state.
+    private var estimatedState: RollingPlanState? by mutableStateOf(null)
+    private var estimatedValue: RunoutEstimate? by mutableStateOf(null)
+
+    /**
+     * The position-aware run-out chance of the window in [state] (see [RunoutOdds.estimate]), or `null` before the first
+     * plan, after the table changed and until the next plan lands, or when the window has no shots.
+     */
+    val runoutEstimate: RunoutEstimate?
+        get() {
+            val current = state ?: return null
+            return if (estimatedState === current) estimatedValue else null
+        }
 
     /** Direct pots from the focused table, for the single-shot views. */
     var rankedShots: List<ShotRecommendation> by mutableStateOf(emptyList())
@@ -266,6 +299,12 @@ internal class RollingPlanSession(
             is PlanCommand.Restart -> {
                 restartEpoch += 1
                 pendingEdit = null
+                val shown = state
+                if (shown != null &&
+                    (shown.baseLayout != command.layout || shown.baseRules != command.rules || shown.profile != command.profile)
+                ) {
+                    dropEstimate()
+                }
             }
             is PlanCommand.Horizon -> horizonEpoch += 1
             is PlanCommand.Edit -> {
@@ -314,10 +353,35 @@ internal class RollingPlanSession(
         }
         outstanding = 0
         state = null
+        dropEstimate()
         rankedShots = emptyList()
         fallbackAdvice = null
         hasFailed = false
         pendingEdit = null
+    }
+
+    private fun dropEstimate() {
+        estimatedState = null
+        estimatedValue = null
+    }
+
+    /** Publishes [next] with its [estimate]. */
+    private fun publish(next: RollingPlanState?, estimate: RunoutEstimate?) {
+        state = next
+        estimatedState = if (estimate != null) next else null
+        estimatedValue = estimate
+    }
+
+    /**
+     * The estimate of [window], or `null` when it was interrupted ([shouldStop] trips) or the estimator failed: the
+     * estimate is an extra, so a failure here never fails the plan.
+     */
+    private fun estimateOrNull(window: RollingPlanState, shouldStop: () -> Boolean): RunoutEstimate? = try {
+        estimateRunout(window, shouldStop)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        null
     }
 
     /** A target-and-pocket pin equal to the planner's own pick is not an edit. */
@@ -333,6 +397,7 @@ internal class RollingPlanSession(
         val state: RollingPlanState?,
         val rankedShots: List<ShotRecommendation>,
         val advice: FallbackAdvice?,
+        val estimate: RunoutEstimate? = null,
     )
 
     /** The consumer loop; run it from one `LaunchedEffect` for as long as the session lives. */
@@ -391,15 +456,16 @@ internal class RollingPlanSession(
                     if (!interrupted && current != null) {
                         current = RollingRunoutPlanner.withDefaultFocusStep(current, shouldStop)
                     }
+                    val estimate = if (!interrupted && current != null) estimateOrNull(current, shouldStop) else null
                     if (interrupted) {
                         Landed(null, emptyList(), null)
                     } else {
-                        Landed(current, current?.let { rank(it) }.orEmpty(), fallbackAdviceFor(current))
+                        Landed(current, current?.let { rank(it) }.orEmpty(), fallbackAdviceFor(current), estimate)
                     }
                 }
                 val obsolete = interrupted || batchGeneration != generation || restartEpoch != restartAtStart
                 if (!obsolete) {
-                    state = landed.state
+                    publish(landed.state, landed.estimate)
                     rankedShots = landed.rankedShots
                     fallbackAdvice = landed.advice
                     hasFailed = false
@@ -435,21 +501,26 @@ internal class RollingPlanSession(
                 if (!current.fullRack || current.windowComplete) break
                 extending = true
                 var interrupted = false
+                val stopHook = { shouldStop().also { if (it) interrupted = true } }
+                var estimate: RunoutEstimate? = null
                 val extended = withContext(computeDispatcher) {
-                    PlannerTiming.measure(
+                    val grown = PlannerTiming.measure(
                         op = "extend",
                         balls = current.focusLayout.objectBalls().size,
                         horizon = current.horizon,
                         fullRack = true,
                         stopped = { interrupted },
                     ) {
-                        extendStep(current) { shouldStop().also { if (it) interrupted = true } }
+                        extendStep(current, stopHook)
                     }
+                    // A search that gave up hands back the state it was given: nothing new to estimate.
+                    if (grown !== current && !interrupted) estimate = estimateOrNull(grown, stopHook)
+                    grown
                 }
                 if (interrupted || shouldStop()) break
                 // A search that gives up hands back the state it was given; without progress the loop must end.
                 if (extended === current) break
-                state = extended
+                publish(extended, estimate)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -457,7 +528,10 @@ internal class RollingPlanSession(
             // The window so far is a valid plan: keep it and stop growing it (marked complete so the screens stop
             // saying the rest of the rack is being planned).
             val current = state
-            if (current != null && !shouldStop()) state = current.copy(windowComplete = true)
+            if (current != null && !shouldStop()) {
+                val kept = if (estimatedState === current) estimatedValue else null
+                publish(current.copy(windowComplete = true), kept)
+            }
         } finally {
             extending = false
         }

@@ -10,6 +10,7 @@ import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
 import com.runout.engine.planner.RollingPlanState
+import com.runout.engine.planner.RunoutEstimate
 import com.runout.engine.planner.StepOverride
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -398,6 +399,182 @@ class RollingPlanSessionRunTest {
 
             assertEquals(0L, calls.get())
             assertFalse(session.isExtending)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    // ---- Run-out estimate beside each published window -----------------------------------------------------------
+
+    /** An estimate that says how many shots its window had, so that a test can tell which window it belongs to. */
+    private fun estimateFor(state: RollingPlanState, value: Double = 0.42) = RunoutEstimate(
+        nominal = value,
+        positionAware = value,
+        perStep = List(assertNotNull(state.window).steps.size) { 1.0 },
+        coversWholeRack = state.windowComplete,
+    )
+
+    private fun movedBall2(): TableLayout {
+        val ball = scenario.layout.balls.first { it.number == 2 }
+        return scenario.layout.withBallPosition(2, ball.position.copy(y = ball.position.y + 0.05))
+    }
+
+    @Test
+    fun theSessionPublishesOneEstimateForTheWindowOnScreenAndItIsThatWindowsOwn(): Unit = runBlocking {
+        val seen = CopyOnWriteArrayList<RollingPlanState>()
+        val session = RollingPlanSession(estimateRunout = { state, _ -> seen += state; estimateFor(state) })
+        val consumer = launch { session.run() }
+        try {
+            assertNull(session.runoutEstimate, "nothing before the first plan")
+            session.submit(restart(horizon = 2))
+            session.awaitIdle()
+
+            assertEquals(1, seen.size, "one estimate for the one window that was published")
+            assertSame(session.state, seen.single(), "the estimate was worked out for the window on screen")
+            val estimate = assertNotNull(session.runoutEstimate)
+            assertEquals(0.42, estimate.positionAware)
+            assertEquals(2, estimate.shotsCovered)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun everyWindowOfAGrowingFullRackPlanGetsItsOwnEstimateAndTheLastIsOnScreen(): Unit = runBlocking {
+        val seen = CopyOnWriteArrayList<RollingPlanState>()
+        val session = RollingPlanSession(estimateRunout = { state, _ -> seen += state; estimateFor(state) })
+        val consumer = launch { session.run() }
+        try {
+            session.submit(fullRackRestart())
+            session.awaitExtensionDone()
+
+            val sizes = seen.map { assertNotNull(it.window).steps.size }
+            assertEquals(5, sizes.first(), "the five-shot window is estimated first")
+            assertTrue(sizes.size > 1, "the extensions were estimated too: $sizes")
+            assertEquals((5 until 5 + sizes.size).toList(), sizes, "one estimate per window, each a shot longer")
+            val state = assertNotNull(session.state)
+            assertSame(state, seen.last(), "the estimate on screen belongs to the last window")
+            assertEquals(sizes.last(), assertNotNull(session.runoutEstimate).shotsCovered)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun aBallMoveDropsTheEstimateAtOnceAndTheNewPlanBringsItsOwn(): Unit = runBlocking {
+        val seen = CopyOnWriteArrayList<RollingPlanState>()
+        val session = RollingPlanSession(estimateRunout = { state, _ -> seen += state; estimateFor(state) })
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart())
+            session.awaitIdle()
+            assertNotNull(session.runoutEstimate)
+
+            // The same table again (a restart token) keeps what is on screen.
+            session.submit(restart())
+            assertNotNull(session.runoutEstimate, "the same table: the estimate is still the window's")
+            session.awaitIdle()
+
+            val moved = movedBall2()
+            session.submit(restart(layout = moved))
+            assertNotNull(session.state, "the old plan is still the state until the new one lands")
+            assertNull(session.runoutEstimate, "but its estimate is stale: the table changed")
+            session.awaitIdle()
+
+            val landed = assertNotNull(session.state)
+            assertEquals(moved, landed.baseLayout)
+            assertSame(landed, seen.last(), "the estimate on screen was worked out for the new window")
+            assertNotNull(session.runoutEstimate)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun anEstimateThatIsInterruptedByANewerTableIsNeverPublished(): Unit = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val sawStop = AtomicBoolean(false)
+        val first = AtomicBoolean(true)
+        val estimated = CopyOnWriteArrayList<TableLayout>()
+        val session = RollingPlanSession(
+            estimateRunout = { state, stop ->
+                if (first.getAndSet(false)) {
+                    entered.complete(Unit)
+                    // A slow estimate: it only ends when the session tells it to stop, and then returns nothing.
+                    while (!stop()) Thread.sleep(5)
+                    sawStop.set(true)
+                    null
+                } else {
+                    estimated += state.baseLayout
+                    estimateFor(state)
+                }
+            },
+        )
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart())
+            withTimeout(TIMEOUT_MILLIS) { entered.await() }
+            assertNull(session.state, "the plan waits for its estimate: nothing is published yet")
+
+            val moved = movedBall2()
+            session.submit(restart(layout = moved))
+            session.awaitIdle()
+
+            assertTrue(sawStop.get(), "the estimate in progress was told to stop")
+            assertEquals(listOf(moved), estimated, "only the new table was estimated")
+            assertEquals(moved, assertNotNull(session.state).baseLayout)
+            assertNotNull(session.runoutEstimate)
+            assertFalse(session.hasFailed)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun clearDropsTheEstimateWithThePlan(): Unit = runBlocking {
+        val session = RollingPlanSession(estimateRunout = { state, _ -> estimateFor(state) })
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart())
+            session.awaitIdle()
+            assertNotNull(session.runoutEstimate)
+
+            session.clear()
+            assertNull(session.runoutEstimate)
+            assertNull(session.state)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun anEstimatorThatFailsLeavesThePlanOnScreenWithoutAnEstimate(): Unit = runBlocking {
+        val session = RollingPlanSession(estimateRunout = { _, _ -> throw IllegalStateException("estimate failed") })
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart())
+            session.awaitIdle()
+
+            assertNotNull(session.state, "the plan is a good one")
+            assertNull(session.runoutEstimate)
+            assertFalse(session.hasFailed, "the estimate is an extra: its failure is not a failed plan")
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun theRealEstimateCoversTheWindowOnScreenAndIsAProbability(): Unit = runBlocking {
+        val session = RollingPlanSession()
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart(horizon = 3))
+            session.awaitIdle()
+
+            val estimate = assertNotNull(session.runoutEstimate)
+            assertTrue(estimate.positionAware in 0.0..1.0, "${estimate.positionAware}")
+            assertEquals(assertNotNull(session.state).window?.steps?.size, estimate.shotsCovered)
+            assertEquals(estimate.shotsCovered, estimate.perStep.size)
         } finally {
             consumer.cancel()
         }

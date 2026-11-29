@@ -131,6 +131,7 @@ fun FullscreenTableScreen(
     showPlayedTip: Boolean = false,
     tableUpdateUi: TableUpdateUi? = null,
     plannedRestMarker: Vec2? = null,
+    chances: PlanChances = PlanChances(displayMode = displayMode),
     modifier: Modifier = Modifier,
 ) {
     val activePlan = rollingPlan?.window
@@ -296,6 +297,7 @@ fun FullscreenTableScreen(
                         compactLandscape = true,
                         onPlayed = onPlayed,
                         showPlayedTip = showPlayedTip,
+                        chances = chances,
                     )
                 }
             }
@@ -511,6 +513,10 @@ private fun FullscreenRailButton(
  * With [onPlayed] set the Next button reads "Played ›" and calls [onPlayed] instead of [onNextStep]: the player says what
  * really happened rather than accepting the planned outcome. It is on offer for any shot on screen, since the shot may
  * be played whether or not the plan could move on from it. [showPlayedTip] adds the one-line tip under the bar.
+ *
+ * [chances] adds one line under the controls with the run-out chance of the window ("Run-out chance 42 %", or "Next 5
+ * shots: 61 %" while the window stops short of the end of the rack) and words a safety's chance as "Safety works X %";
+ * either is left out when its default is off.
  */
 @Composable
 fun StepPlaybackControlBar(
@@ -529,6 +535,7 @@ fun StepPlaybackControlBar(
     fallbackAdvice: FallbackAdvice? = null,
     onPlayed: (() -> Unit)? = null,
     showPlayedTip: Boolean = false,
+    chances: PlanChances = PlanChances(),
     modifier: Modifier = Modifier,
 ) {
     val steps = rollingPlan?.window?.steps.orEmpty()
@@ -706,9 +713,14 @@ fun StepPlaybackControlBar(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val chanceLine = fallbackChanceLine(
+                            advice = fallbackAdvice,
+                            chances = chances,
+                            legacy = "${fallbackChanceLabel(fallbackAdvice.kind)} ${(fallbackAdvice.outcomeProbability * 100.0).roundToInt()}%",
+                        )
+                        val speedLine = "speed ${PlayerProfile.formatSpeedUnits(fallbackAdvice.speedUnits)}/10"
                         Text(
-                            text = "${fallbackChanceLabel(fallbackAdvice.kind)} ${(fallbackAdvice.outcomeProbability * 100.0).roundToInt()}% • " +
-                                "speed ${PlayerProfile.formatSpeedUnits(fallbackAdvice.speedUnits)}/10",
+                            text = if (chanceLine != null) "$chanceLine • $speedLine" else speedLine,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -772,6 +784,19 @@ fun StepPlaybackControlBar(
                         )
                     }
                 }
+            }
+
+            val runoutLine = if (currentStep != null && !isRackComplete) chances.runoutLine() else null
+            if (runoutLine != null) {
+                Text(
+                    text = runoutLine,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
 
             if (rollingPlan != null) {
