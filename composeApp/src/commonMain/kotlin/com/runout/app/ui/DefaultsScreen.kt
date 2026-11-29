@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.runout.app.storage.DefaultPlanLength
 import com.runout.app.storage.NextButtonMode
+import com.runout.engine.profile.AimErrorEstimator
 
 /**
  * The Defaults screen: the starting values the app uses when it plans a table. It is a list of rows; each row is its
@@ -56,6 +57,11 @@ import com.runout.app.storage.NextButtonMode
  * @param onShowRunoutChanceChange Called with the new setting.
  * @param showSafetyChance Whether a suggested safety shows how often it works.
  * @param onShowSafetyChanceChange Called with the new setting.
+ * @param useMyStats Whether plans use the player's own aim and speed accuracy from the recorded shots.
+ * @param onUseMyStatsChange Called with the new setting.
+ * @param myStatsShots The shots the player's own aim was fitted to, `null` when there is no fit yet.
+ * @param speedAdvice Whether the shot card says to play harder or softer to match the plan on the table in use.
+ * @param onSpeedAdviceChange Called with the new setting.
  * @param onDeleteShotHistory Called when the person confirms deleting every recorded shot and table note; `null` leaves
  * the row out.
  */
@@ -70,6 +76,11 @@ internal fun DefaultsScreen(
     onShowRunoutChanceChange: (Boolean) -> Unit = {},
     showSafetyChance: Boolean = true,
     onShowSafetyChanceChange: (Boolean) -> Unit = {},
+    useMyStats: Boolean = false,
+    onUseMyStatsChange: (Boolean) -> Unit = {},
+    myStatsShots: Int? = null,
+    speedAdvice: Boolean = true,
+    onSpeedAdviceChange: (Boolean) -> Unit = {},
     onDeleteShotHistory: (() -> Unit)? = null,
 ) {
     Column(
@@ -83,6 +94,8 @@ internal fun DefaultsScreen(
         NextButtonRow(selected = nextButtonMode, onSelect = onNextButtonModeChange)
         ShowRunoutChanceRow(checked = showRunoutChance, onCheckedChange = onShowRunoutChanceChange)
         ShowSafetyChanceRow(checked = showSafetyChance, onCheckedChange = onShowSafetyChanceChange)
+        UseMyStatsRow(checked = useMyStats, onCheckedChange = onUseMyStatsChange, fitShots = myStatsShots)
+        SpeedAdviceRow(checked = speedAdvice, onCheckedChange = onSpeedAdviceChange)
         if (onDeleteShotHistory != null) {
             DeleteShotHistoryRow(onConfirmDelete = onDeleteShotHistory)
         }
@@ -191,7 +204,7 @@ internal fun NextButtonRow(
 
 /**
  * One on/off row of the Defaults list: the title and a switch on one line (the whole line is the 48 dp target), then a
- * line of explanation.
+ * line of explanation. A row that is not [enabled] cannot be changed and is drawn dimmed.
  */
 @Composable
 internal fun DefaultsSwitchRow(
@@ -200,6 +213,7 @@ internal fun DefaultsSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -209,7 +223,7 @@ internal fun DefaultsSwitchRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget)
-                .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+                .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -220,7 +234,7 @@ internal fun DefaultsSwitchRow(
                 modifier = Modifier.weight(1f),
             )
             Spacer(modifier = Modifier.width(RunoutSpacing.Element))
-            Switch(checked = checked, onCheckedChange = null)
+            Switch(checked = checked, onCheckedChange = null, enabled = enabled)
         }
         Text(
             text = description,
@@ -258,6 +272,56 @@ internal fun ShowSafetyChanceRow(
         title = "Show safety success",
         description = "When Runout suggests a safety, shows how often it works: a legal hit that leaves your " +
             "opponent no good pot.",
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+    )
+}
+
+/** What the "Use my stats in plans" row says under its title. */
+internal fun useMyStatsDescription(checked: Boolean, fitShots: Int?): String = when {
+    fitShots != null && checked -> "Using your aim from $fitShots shots"
+    fitShots != null -> "Plan with how accurately you really play, worked out from $fitShots recorded shots, " +
+        "instead of the answers you gave at setup."
+    checked -> "$NEEDS_SHOTS_FOR_STATS_TEXT. Until then plans use your answers."
+    else -> NEEDS_SHOTS_FOR_STATS_TEXT
+}
+
+/** What the "Use my stats in plans" row says while there are too few recorded shots. */
+internal const val NEEDS_SHOTS_FOR_STATS_TEXT: String = "Record ${AimErrorEstimator.MIN_RECORDS} shots to use this"
+
+/**
+ * Use my stats in plans: plan with the aim error and speed accuracy fitted to the shots the player recorded. It cannot
+ * be turned on before a fit exists, but it can always be turned off.
+ */
+@Composable
+internal fun UseMyStatsRow(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    fitShots: Int?,
+    modifier: Modifier = Modifier,
+) {
+    DefaultsSwitchRow(
+        title = "Use my stats in plans",
+        description = useMyStatsDescription(checked, fitShots),
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = checked || fitShots != null,
+    )
+}
+
+/** Speed advice: a line on the shot card saying how hard to play to match the plan on the table in use. */
+@Composable
+internal fun SpeedAdviceRow(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DefaultsSwitchRow(
+        title = "Speed advice",
+        description = "When your shots run long or short of the plan on a saved table, the shot card says how much " +
+            "harder or softer to play to match it. It needs shots recorded on that table.",
         checked = checked,
         onCheckedChange = onCheckedChange,
         modifier = modifier,

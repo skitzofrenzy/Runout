@@ -97,6 +97,9 @@ internal sealed interface AimFitState {
  * @property plan The drills the advisor recommends, with their titles.
  * @property lastMiss The last missed shot of the selection.
  * @property aim The personal aim error.
+ * @property planFit The aim error fitted to the shots of all tables, which plans may use. It is kept while a table is
+ * selected and while a new fit is being worked out, so that it only changes when a new fit is ready (or when too few
+ * shots remain); `null` until then.
  */
 internal data class PlayerStatsUiState(
     val loaded: Boolean = false,
@@ -113,6 +116,7 @@ internal data class PlayerStatsUiState(
     val plan: List<TrainingPlanRow> = emptyList(),
     val lastMiss: ShotAttemptRecord? = null,
     val aim: AimFitState = AimFitState.NotRequested,
+    val planFit: AimErrorFit? = null,
 ) {
     /** True when nothing is recorded to show (no shot with a known outcome in the selection). */
     val isEmpty: Boolean get() = loaded && counted == 0
@@ -244,6 +248,7 @@ internal class PlayerStatsState(
                 advice = core.advice,
                 plan = core.plan,
                 lastMiss = core.lastMiss,
+                planFit = if (selected == null && core.counted < AimErrorEstimator.MIN_RECORDS) null else it.planFit,
                 aim = when {
                     core.counted < AimErrorEstimator.MIN_RECORDS -> AimFitState.NeedsMore(core.counted)
                     request.aimWanted -> AimFitState.Computing
@@ -255,7 +260,10 @@ internal class PlayerStatsState(
         if (request.aimWanted && core.counted >= AimErrorEstimator.MIN_RECORDS) {
             val fit = withContext(workDispatcher) { fitAimError(records, selected, request.inputs) }
             mutableState.update {
-                it.copy(aim = if (fit != null) AimFitState.Ready(fit) else AimFitState.NeedsMore(core.counted))
+                it.copy(
+                    aim = if (fit != null) AimFitState.Ready(fit) else AimFitState.NeedsMore(core.counted),
+                    planFit = if (selected == null) fit else it.planFit,
+                )
             }
         }
     }

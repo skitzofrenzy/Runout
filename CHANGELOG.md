@@ -2,6 +2,12 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.20] - 2026-11-29
+
+### Added
+- **Use My Stats in Plans:** After 20 recorded shots, turn on "Use my stats in plans" in Defaults and Runout plans with how accurately you really play, worked out from your recorded shots, instead of the answers you gave at setup. Defaults shows how many shots it uses, and you can switch it off at any time.
+- **Speed Advice:** On a saved table where your shots clearly run long or short, the shot card says to play a touch softer or harder and suggests the speed to use. Turn it off in Defaults.
+
 ## [0.2.19] - 2026-11-29
 
 ### Added

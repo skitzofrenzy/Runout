@@ -212,6 +212,36 @@ class PlayerStatsStateTest {
     }
 
     @Test
+    fun theFitForPlansIsOverAllTablesAndIsKeptWhileATableIsSelected() = runTest {
+        val state = stateOver(stored(thirtyRecords()))
+        assertNull(state.settled().planFit, "nothing is worked out until it is asked for")
+
+        state.requestAimFit()
+        val fit = assertNotNull(state.settled { it.planFit != null }.planFit)
+        assertEquals(30, fit.recordCount)
+
+        // A table with too few shots for a fit of its own leaves the fit for plans alone.
+        state.selectTable("table-a")
+        val onTable = state.settled { it.tableFilter == "table-a" }
+        assertEquals(AimFitState.NeedsMore(12), onTable.aim)
+        assertEquals(fit, onTable.planFit)
+
+        state.selectTable(null)
+        assertEquals(fit, state.settled { it.tableFilter == null && it.aim is AimFitState.Ready }.planFit)
+    }
+
+    @Test
+    fun theFitForPlansGoesWhenTooFewShotsRemain() = runTest {
+        val history = InMemoryShotHistoryRepository(stored(thirtyRecords()))
+        val state = stateOver(emptyList(), history)
+        state.requestAimFit()
+        assertNotNull(state.settled { it.planFit != null }.planFit)
+
+        history.deleteAll()
+        assertNull(state.settled { it.counted == 0 }.planFit)
+    }
+
+    @Test
     fun aTableThatCarriesNoMeasurementKeepsItsClothFromBeforeTheFeedback() {
         val record = record(0, made = true, tableId = "table-a")
         val base = TableSpec.nineFootPool()

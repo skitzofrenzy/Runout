@@ -77,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,7 +105,9 @@ import com.runout.app.planning.TableSession
 import com.runout.app.planning.TableUpdateSession
 import com.runout.app.planning.showsFocusEdit
 import com.runout.app.profile.PlayerStatsState
+import com.runout.app.profile.SpeedAdvice
 import com.runout.app.profile.StatsInputs
+import com.runout.app.profile.rememberPlanProfile
 import com.runout.app.storage.LocalRunoutStorage
 import com.runout.app.storage.DefaultPlanLength
 import com.runout.app.storage.NextButtonMode
@@ -383,6 +386,24 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     }
     val playerStatsUi by playerStats.state.collectAsState()
 
+    // Plans use the player's own aim only when the setting is on and a fit of all recorded shots exists. The fit is asked
+    // for from here, so it exists without the stats screen being open; the questions' profile stays what the stats start
+    // from, so the fit never feeds on itself. Asking is not undone when the setting goes off: the fit is then only
+    // ignored, and it is worked out once per change of the records either way.
+    val useMyStats = storedPrefs.useMyStats
+    LaunchedEffect(playerStats, useMyStats) {
+        if (useMyStats) playerStats.requestAimFit()
+    }
+    // The profile is a value, so the plan below starts again once per real change of it (a new fit, the setting
+    // toggled, a new setup answer) and not on every recomposition.
+    val planProfile = rememberPlanProfile(playerProfile, useMyStats, playerStatsUi.planFit)
+    // Speed advice follows the saved table in use; a table that was never saved, or another table's tendency, gives none.
+    val speedAdvice = SpeedAdvice.forActiveTable(
+        enabled = storedPrefs.speedAdvice,
+        activeTableId = activeTableProfileId,
+        speedByTable = playerStatsUi.speedByTable,
+    )
+
     var selectedHorizon by remember {
         mutableStateOf(initialSavedSetup?.toPlanningHorizon() ?: PlanningHorizonOption.THREE_BALL)
     }
@@ -451,7 +472,7 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     LaunchedEffect(
         currentLayout,
         rulesState,
-        playerProfile,
+        planProfile,
         planRestartToken,
         planningReadiness.isReady,
         isDraggingBall,
@@ -472,7 +493,7 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
             PlanCommand.Restart(
                 layout = currentLayout,
                 rules = rulesState,
-                profile = playerProfile,
+                profile = planProfile,
                 horizon = selectedHorizon.horizonShots,
                 deepAnalysis = selectedHorizon.deepAnalysis,
                 fullRack = selectedHorizon.fullRack,
@@ -695,6 +716,8 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
         playedTipSeen: Boolean = storedPrefs.playedTipSeen,
         showRunoutChance: Boolean = storedPrefs.showRunoutChance,
         showSafetyChance: Boolean = storedPrefs.showSafetyChance,
+        useMyStats: Boolean = storedPrefs.useMyStats,
+        speedAdvice: Boolean = storedPrefs.speedAdvice,
     ) {
         val next = storedPrefs.copy(
             hasCompletedSetup = hasCompletedSetup,
@@ -709,6 +732,8 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
             playedTipSeen = playedTipSeen,
             showRunoutChance = showRunoutChance,
             showSafetyChance = showSafetyChance,
+            useMyStats = useMyStats,
+            speedAdvice = speedAdvice,
         )
         storedPrefs = next
         setupStore.save(next)
@@ -761,7 +786,7 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
         // A sample table is not stored, so a shot played on one is not tied to it.
         val tableId = tableSession.activeProfileId?.takeIf { it !in sampleTableProfileIds }
         val result = update.finish(
-            profile = playerProfile,
+            profile = planProfile,
             tableProfileId = tableId,
             id = Uuid.random().toString(),
             nowEpochMs = currentEpochMillis(),
@@ -1072,7 +1097,7 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                     defaultTipForShot = plannerPick?.recommendedTip,
                     speedUnitsOverride = editedSpeedUnits,
                     defaultSpeedUnitsForShot = plannerPick?.recommendedSpeedUnits,
-                    playerProfile = playerProfile,
+                    playerProfile = planProfile,
                     sandboxTargetBallNumber = editedTargetBall,
                     showCueSandboxPanel = showCueSandboxPanel,
                     hasSandboxOverrides = hasSandboxOverrides,
@@ -1614,7 +1639,8 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                                     dismissAutoLandscape = false
                                     isFullscreenTable = true
                                 },
-                                playerProfile = playerProfile,
+                                playerProfile = planProfile,
+                                speedAdvice = speedAdvice,
                                 ballSetProfile = ballSetProfile,
                                 onAddMissingBall = { ballNumber ->
                                     editBalls { SampleLayouts.addMissingBall(it, ballNumber) }
@@ -1833,6 +1859,11 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                             onShowRunoutChanceChange = { persistSetupPreferences(showRunoutChance = it) },
                             showSafetyChance = storedPrefs.showSafetyChance,
                             onShowSafetyChanceChange = { persistSetupPreferences(showSafetyChance = it) },
+                            useMyStats = storedPrefs.useMyStats,
+                            onUseMyStatsChange = { persistSetupPreferences(useMyStats = it) },
+                            myStatsShots = playerStatsUi.planFit?.recordCount,
+                            speedAdvice = storedPrefs.speedAdvice,
+                            onSpeedAdviceChange = { persistSetupPreferences(speedAdvice = it) },
                             onDeleteShotHistory = {
                                 scope.launch {
                                     val deleted = try {
@@ -1869,6 +1900,7 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                                 onSelectTable = playerStats::selectTable,
                                 onPractiseShot = ::openDrillGuide,
                                 onStartDrill = ::openDrillInLearn,
+                                plansUseStats = useMyStats && playerStatsUi.planFit != null,
                             )
                         }
 
@@ -2175,6 +2207,7 @@ fun RunoutPracticeScreen(
     simulationState: RunoutSimulationState = RunoutSimulationState.Idle,
     onSimulateRunout: () -> Unit = {},
     onCancelSimulation: () -> Unit = {},
+    speedAdvice: SpeedAdvice? = null,
     modifier: Modifier = Modifier,
 ) {
     val activePlan = rollingPlan?.window
@@ -2446,6 +2479,7 @@ fun RunoutPracticeScreen(
                 onToggleCueSandbox = onToggleCueSandbox,
                 saferOption = fallbackAdvice,
                 chances = chances,
+                speedAdvice = speedAdvice,
             )
         } else {
             ProModeStrategySection(
@@ -2470,10 +2504,14 @@ fun RunoutPracticeScreen(
                 simulationState = simulationState,
                 onSimulateRunout = onSimulateRunout,
                 onCancelSimulation = onCancelSimulation,
+                speedAdvice = speedAdvice,
             )
         }
     }
 }
+
+/** Test tag of the shot card's line that advises a harder or softer stroke. */
+internal const val SPEED_ADVICE_LINE_TAG = "speed-advice-line"
 
 internal const val SIMULATE_RACKS_LABEL: String = "Simulate 100 racks"
 internal const val SIMULATION_CANCEL_LABEL: String = "Cancel"
@@ -2727,7 +2765,7 @@ private fun formatTwoDecimals(value: Double): String {
 }
 
 @Composable
-private fun SimpleModeShotSection(
+internal fun SimpleModeShotSection(
     rollingPlan: RollingPlanState?,
     fallbackShot: ShotRecommendation?,
     allPlans: List<RunoutPlan>,
@@ -2738,6 +2776,7 @@ private fun SimpleModeShotSection(
     onToggleCueSandbox: () -> Unit = onOpenQuickSpinSheet,
     saferOption: FallbackAdvice? = null,
     chances: PlanChances = PlanChances(),
+    speedAdvice: SpeedAdvice? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
         val activePlan = rollingPlan?.window
@@ -2760,6 +2799,8 @@ private fun SimpleModeShotSection(
 
         if (activePlan != null && activeStep != null) {
             val speedReadout = formatSpeedReadout(activeStep.recommendedSpeedUnits, tableSpec, AppDisplayMode.SIMPLE)
+            // Part of the Speed data point: it words the same speed against the table in use, so the card keeps its numbers.
+            val speedAdviceLine = speedAdvice?.simpleLine(activeStep.recommendedSpeedUnits)
             val tipWord = plainTipLabel(activeStep.recommendedTip)
             val tightness = computeShotTightness(activeStep, nextStep)
 
@@ -2820,6 +2861,15 @@ private fun SimpleModeShotSection(
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.tertiary,
                             )
+                            if (speedAdviceLine != null) {
+                                Text(
+                                    text = speedAdviceLine,
+                                    modifier = Modifier.testTag(SPEED_ADVICE_LINE_TAG),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                )
+                            }
                             Text(
                                 text = "Spin: $tipWord",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -3032,6 +3082,7 @@ private fun ProModeStrategySection(
     simulationState: RunoutSimulationState = RunoutSimulationState.Idle,
     onSimulateRunout: () -> Unit = {},
     onCancelSimulation: () -> Unit = {},
+    speedAdvice: SpeedAdvice? = null,
 ) {
     val activePlan = rollingPlan?.window
     val clothParams = tableSpec.cloth
@@ -3070,6 +3121,7 @@ private fun ProModeStrategySection(
                             tableSpec = tableSpec,
                             onTapCueHitGuide = onToggleCueSandbox,
                             runoutLine = chances.copy(displayMode = AppDisplayMode.PRO).runoutLine(),
+                            speedAdvice = speedAdvice,
                         )
                     } else if (selectedShot != null) {
                         SelectedShotReadoutBar(
@@ -3562,11 +3614,12 @@ private fun ShotRecommendationCard(
 }
 
 @Composable
-private fun ActivePlanReadoutBar(
+internal fun ActivePlanReadoutBar(
     plan: RunoutPlan,
     tableSpec: TableSpec,
     onTapCueHitGuide: (() -> Unit)? = null,
     runoutLine: String? = null,
+    speedAdvice: SpeedAdvice? = null,
 ) {
     val steps = plan.steps
     if (steps.isEmpty()) return
@@ -3635,6 +3688,15 @@ private fun ActivePlanReadoutBar(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                speedAdvice?.proLine(activeStep.recommendedSpeedUnits)?.let { adviceLine ->
+                    Text(
+                        text = adviceLine,
+                        modifier = Modifier.testTag(SPEED_ADVICE_LINE_TAG),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
                 Text(
                     text = "Spin: ${plainTipLabel(activeStep.recommendedTip)} • ${shotTightnessLabel(tightness)} sweet spot",
                     style = MaterialTheme.typography.labelSmall,

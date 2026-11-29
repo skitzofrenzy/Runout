@@ -59,6 +59,16 @@ internal const val PLAYER_STATS_EMPTY_TEXT = "Record shots with Played on the Pl
 /** What the screen says when the chosen table has no recorded shot yet but others do. */
 internal const val PLAYER_STATS_EMPTY_TABLE_TEXT = "No shots recorded on this table yet."
 
+/** Test tag of the line that says whether plans use the player's own stats. */
+internal const val PLANS_STATS_LINE_TAG = "player-stats-plans-line"
+
+/** The line when plans use the player's own aim. */
+internal const val PLANS_USE_STATS_TEXT = "Your plans use your own aim and speed from these shots."
+
+/** The line when plans use the answers given at setup. */
+internal const val PLANS_USE_ANSWERS_TEXT =
+    "Your plans use your setup answers. Defaults has “Use my stats in plans”."
+
 /**
  * My Stats & Training: the numbers made from the shots the player recorded with Played, what the last miss was, and a
  * training plan of drills.
@@ -72,6 +82,7 @@ internal const val PLAYER_STATS_EMPTY_TABLE_TEXT = "No shots recorded on this ta
  * @param onSelectTable Called with a saved table's id, or `null` for all tables.
  * @param onPractiseShot Called with the setup of the last missed shot for the drill guide.
  * @param onStartDrill Called with the id of a drill of the training plan.
+ * @param plansUseStats Whether plans are made with the player's own aim from these shots; the screen says which.
  */
 @Composable
 internal fun PlayerStatsScreen(
@@ -81,6 +92,7 @@ internal fun PlayerStatsScreen(
     onPractiseShot: (DrillGuideSource.Layout) -> Unit,
     onStartDrill: (String) -> Unit,
     modifier: Modifier = Modifier,
+    plansUseStats: Boolean = false,
 ) {
     val isPro = displayMode == AppDisplayMode.PRO
     Column(
@@ -92,6 +104,15 @@ internal fun PlayerStatsScreen(
     ) {
         if (state.tables.isNotEmpty()) {
             TableFilterRow(state = state, onSelectTable = onSelectTable)
+        }
+
+        if (state.loaded) {
+            Text(
+                text = if (plansUseStats) PLANS_USE_STATS_TEXT else PLANS_USE_ANSWERS_TEXT,
+                modifier = Modifier.testTag(PLANS_STATS_LINE_TAG),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         if (!state.loaded) {
