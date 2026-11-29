@@ -21,6 +21,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -98,6 +100,7 @@ import com.runout.app.camera.rememberPlatformPhotoPicker
 import com.runout.app.camera.toComposeImageBitmap
 import com.runout.engine.math.Vec2
 import com.runout.engine.model.AssumedSurfacePreset
+import com.runout.engine.model.Ball
 import com.runout.engine.model.BallPaletteColor
 import com.runout.engine.model.BallSetProfile
 import com.runout.engine.model.ClothParams
@@ -121,6 +124,7 @@ import com.runout.engine.vision.GameTypeSuggester
 import com.runout.engine.vision.GameTypeSuggestion
 import com.runout.engine.vision.IdentifiedBallResult
 import com.runout.engine.vision.LocalTapRescanResult
+import com.runout.engine.vision.LocatedCandidate
 import com.runout.engine.vision.RawFrameDetectionSummary
 import com.runout.engine.vision.RawImageTableDetector
 import com.runout.engine.vision.TableQuadDetection
@@ -233,11 +237,162 @@ internal data class BallRemovalUndoStack(
         if (entries.isEmpty()) this else copy(entries = emptyList())
 }
 
+/** What the photo scan is for. */
+enum class PhotoScanMode {
+    /** A table with new balls: check the corners and balls, then confirm the game and group. */
+    NEW_TABLE,
+
+    /** The table after a shot: balls keep the numbers they have on the expected table; there is no game step. */
+    UPDATE,
+}
+
+/**
+ * The cushion-nose corners of a scanned photo, in the order of [CapturedTablePhoto.detectedQuadCornersPx], with the size of
+ * the photo they were found in. They start the corners of the next photo when it has the same size.
+ */
+data class ScanCorners(
+    val cornersPx: List<Vec2>,
+    val imageWidthPx: Int,
+    val imageHeightPx: Int,
+)
+
+/** What the player says about an expected ball the photo did not show. */
+internal enum class MissingBallChoice {
+    /** It is still on the table (hidden or not found): it stays where it was. */
+    KEEP,
+
+    /** It went into a pocket: it is off the table. */
+    POTTED,
+}
+
+/** The text on an expected ball the photo did not show. */
+internal const val MISSING_BALL_QUESTION: String = "Not found — still on the table?"
+
+/**
+ * The corners a new photo starts with: [remembered] when the photo is [frameWidthPx] by [frameHeightPx] like the one they
+ * came from, else the [detected] ones.
+ */
+internal fun startingCorners(
+    detected: List<Vec2>,
+    frameWidthPx: Int?,
+    frameHeightPx: Int?,
+    remembered: ScanCorners?,
+): List<Vec2> {
+    remembered ?: return detected
+    if (remembered.cornersPx.size != 4 || detected.size != 4) return detected
+    if (frameWidthPx != remembered.imageWidthPx || frameHeightPx != remembered.imageHeightPx) return detected
+    return remembered.cornersPx
+}
+
+private const val EXTRA_BALL_CONFIDENCE = 0.5
+
+/**
+ * [rectification] with every ball numbered as the ball it is on the [expected] table
+ * ([BallIdentificationAndAssignment.assignToExpected]) in place of the colour-only numbers of the scan.
+ *
+ * A detection that is not where an expected ball is gets the number of an expected ball nothing else matched, when its colour
+ * is that ball's colour (a ball the shot sent far); otherwise the best unused number by colour. Such a ball, and a match with a
+ * poor colour fit, is marked for review so the player looks at it.
+ */
+internal fun renumberAgainstExpected(
+    rectification: VisionRectificationResult,
+    rawDetections: List<DetectedBallCandidate>,
+    expected: TableLayout,
+    ballSet: BallSetProfile,
+): VisionRectificationResult {
+    val detections = rawDetections.associateBy { it.id }
+    val located = rectification.identifiedBalls.mapNotNull { item ->
+        detections[item.candidateId]?.let { LocatedCandidate(it, item.ball.position) }
+    }
+    val assignment = BallIdentificationAndAssignment.assignToExpected(located, expected, ballSet)
+
+    val numbers = HashMap<Int, Int>()
+    val confidences = HashMap<Int, Double>()
+    val reviews = HashSet<Int>()
+    assignment.matches.forEach { match ->
+        numbers[match.candidateId] = match.ballNumber
+        confidences[match.candidateId] = match.confidence
+        if (match.needsUserReview) reviews.add(match.candidateId)
+    }
+    val used = numbers.values.toMutableSet()
+    val stillMissing = assignment.missingBallNumbers.toMutableList()
+    for (candidateId in assignment.extraCandidateIds) {
+        val candidate = detections[candidateId] ?: continue
+        val sameColour = stillMissing.filter { number ->
+            val colour = ballSet.colorForBall(number)
+            candidate.dominantColor == colour || candidate.secondaryColor == colour
+        }
+        val number = if (sameColour.isNotEmpty()) {
+            BallIdentificationAndAssignment.suggestBallNumberForCandidate(
+                candidate = candidate,
+                ballSet = ballSet,
+                excludedNumbers = (0..15).filter { it !in sameColour }.toSet(),
+            )
+        } else {
+            BallIdentificationAndAssignment.suggestBallNumberForCandidate(candidate, ballSet, excludedNumbers = used)
+        }
+        numbers[candidateId] = number
+        confidences[candidateId] = EXTRA_BALL_CONFIDENCE
+        reviews.add(candidateId)
+        used.add(number)
+        stillMissing.remove(number)
+    }
+
+    val identified = rectification.identifiedBalls.map { item ->
+        val number = numbers[item.candidateId] ?: return@map item
+        item.copy(
+            ball = item.ball.copy(number = number),
+            identificationConfidence = confidences[item.candidateId] ?: item.identificationConfidence,
+            needsUserReview = item.candidateId in reviews,
+        )
+    }
+    val layout = rectification.layout.copy(balls = identified.map { it.ball })
+    return rectification.copy(
+        layout = layout,
+        identifiedBalls = identified,
+        frozenBalls = BallIdentificationAndAssignment.detectFrozenBalls(layout),
+    )
+}
+
+/** The balls of [expected] that [layout] has no ball numbered like, in ascending order of number. */
+internal fun missingExpectedBalls(layout: TableLayout, expected: TableLayout): List<Ball> {
+    val present = layout.balls.map { it.number }.toSet()
+    return expected.balls.filter { it.number !in present }.sortedBy { it.number }
+}
+
+/**
+ * [layout] with each expected ball the photo did not show settled by [choices]: kept at its expected spot, or left off the
+ * table. `null` while one of them has no choice yet.
+ */
+internal fun layoutWithMissingBallsSettled(
+    layout: TableLayout,
+    expected: TableLayout,
+    choices: Map<Int, MissingBallChoice>,
+): TableLayout? {
+    val missing = missingExpectedBalls(layout, expected)
+    if (missing.any { it.number !in choices }) return null
+    val kept = missing.filter { choices[it.number] == MissingBallChoice.KEEP }
+    return layout.copy(balls = (layout.balls + kept).sortedBy { it.number })
+}
+
 private enum class PhotoWizardStep(val stepNumber: Int, val headline: String) {
     SOURCE_PICKER(1, "Choose a Table Photo"),
     REVIEW_TABLE(2, "Check Corners & Balls"),
     CONFIRM_GAME(3, "Confirm Game & Group"),
 }
+
+/** The wizard header for a step: the update has two steps, and its check step is "Check the table". */
+internal fun photoStepHeader(stepNumber: Int, headline: String, mode: PhotoScanMode): String = when (mode) {
+    PhotoScanMode.NEW_TABLE -> "Step $stepNumber of 3 • $headline"
+    PhotoScanMode.UPDATE ->
+        "Step $stepNumber of 2 • " + if (stepNumber == 2) UPDATE_CHECK_TITLE else headline
+}
+
+/** The title of the check step when the scan updates the table. */
+internal const val UPDATE_CHECK_TITLE: String = "Check the table"
+
+/** The button that hands the checked table back when the scan updates the table. */
+internal const val USE_THIS_TABLE_TEXT: String = "Use this table"
 
 private data class RawPixelDecodeState(
     val sourcePreset: CapturedTablePhoto,
@@ -253,7 +408,19 @@ private data class RawPixelDecodeState(
  * 1. Take Photo or Import from Gallery (or try a built-in sample)
  * 2. Check & drag the 4 table cushion corners and tap any ball to fix its number
  * 3. Confirm Game Type & 8-Ball Group (guarded by [PlanningReadinessValidator])
+ *
+ * In [PhotoScanMode.UPDATE] the photo is of the table after a shot and there are two steps: the balls are numbered as the
+ * balls of [expectedLayout] they sit on (by colour and distance, so every ball keeps its number), expected balls the photo
+ * does not show are settled one by one ("still on the table?"), and **Use this table** hands the layout to
+ * [onUpdatedLayout]. The game and group are not asked, and the ball set is the one in use.
+ *
+ * @param mode What the scan is for.
+ * @param expectedLayout The table the photo is compared with in [PhotoScanMode.UPDATE]; without one the scan is a new table.
+ * @param initialCorners The corners of the last scan: the corners of a new photo of the same size start there.
+ * @param onUpdatedLayout The checked table of an update.
+ * @param onScanCornersUsed The corners and photo size of a scan the player has accepted, for [initialCorners] next time.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PhotoCaptureAndConfirmScreen(
     ballSet: BallSetProfile,
@@ -262,7 +429,15 @@ fun PhotoCaptureAndConfirmScreen(
     modifier: Modifier = Modifier,
     displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     defaultTableSpec: TableSpec = TableSpec.nineFootPool(),
+    mode: PhotoScanMode = PhotoScanMode.NEW_TABLE,
+    expectedLayout: TableLayout? = null,
+    initialCorners: ScanCorners? = null,
+    onUpdatedLayout: (TableLayout) -> Unit = {},
+    onScanCornersUsed: (ScanCorners) -> Unit = {},
 ) {
+    val expected = expectedLayout.takeIf { mode == PhotoScanMode.UPDATE }
+    val isUpdate = expected != null
+    val effectiveMode = if (isUpdate) PhotoScanMode.UPDATE else PhotoScanMode.NEW_TABLE
     val cameraController = remember { PlatformCameraController() }
     val presets = remember { SampleCapturedPhotos.allPresets() }
     var selectedPresetIndex by remember { mutableIntStateOf(0) }
@@ -315,7 +490,7 @@ fun PhotoCaptureAndConfirmScreen(
                 importedClothSurface = bundle.summary.clothSurface
                 importedRawFrame = imported.frame
                 selectedPhoto = bundle.photo
-                activeBallSet = bundle.inferredBallSet
+                if (!isUpdate) activeBallSet = bundle.inferredBallSet
                 importError = null
                 pendingImportedFrame = null
                 wizardStep = PhotoWizardStep.REVIEW_TABLE
@@ -328,7 +503,14 @@ fun PhotoCaptureAndConfirmScreen(
     }
 
     var overriddenQuadCornersPx by remember(selectedPhoto.id) {
-        mutableStateOf(selectedPhoto.detectedQuadCornersPx)
+        mutableStateOf(
+            startingCorners(
+                detected = selectedPhoto.detectedQuadCornersPx,
+                frameWidthPx = importedRawFrame?.width,
+                frameHeightPx = importedRawFrame?.height,
+                remembered = initialCorners,
+            ),
+        )
     }
 
     LaunchedEffect(importedRawFrame, overriddenQuadCornersPx, selectedPhoto.id) {
@@ -350,10 +532,12 @@ fun PhotoCaptureAndConfirmScreen(
         } ?: return@LaunchedEffect
         selectedPhoto = selectedPhoto.copy(rawDetections = summary.detectedCandidates)
         importedClothSurface = summary.clothSurface
-        activeBallSet = BallSetProfile.inferFromDetectedColors(
-            summary.detectedCandidates.map { it.dominantColor },
-            ballSet,
-        )
+        if (!isUpdate) {
+            activeBallSet = BallSetProfile.inferFromDetectedColors(
+                summary.detectedCandidates.map { it.dominantColor },
+                ballSet,
+            )
+        }
     }
     var candidateNumberOverrides by remember(selectedPhoto.id) {
         mutableStateOf<Map<Int, Int>>(emptyMap())
@@ -443,7 +627,14 @@ fun PhotoCaptureAndConfirmScreen(
         }
     }
 
-    val activeRectification = rectificationOutcome.getOrNull() ?: fallbackRectification
+    val scannedRectification = rectificationOutcome.getOrNull() ?: fallbackRectification
+    val activeRectification = remember(scannedRectification, selectedPhoto.rawDetections, expected, activeBallSet) {
+        if (scannedRectification != null && expected != null) {
+            renumberAgainstExpected(scannedRectification, selectedPhoto.rawDetections, expected, activeBallSet)
+        } else {
+            scannedRectification
+        }
+    }
     val isQuadGeometryInvalid = rectificationOutcome.isFailure
 
     val displayedBallsWithIdentity = remember(activeRectification, candidateNumberOverrides) {
@@ -639,6 +830,15 @@ fun PhotoCaptureAndConfirmScreen(
         BallIdentificationAndAssignment.detectFrozenBalls(finalLayout)
     }
 
+    // Expected balls the photo does not show, and what the player said about each; the choices belong to the photo.
+    val missingBalls = remember(finalLayout, expected) {
+        if (expected != null) missingExpectedBalls(finalLayout, expected) else emptyList()
+    }
+    var missingBallChoices by remember(selectedPhoto.id) { mutableStateOf<Map<Int, MissingBallChoice>>(emptyMap()) }
+    val settledUpdateLayout = remember(finalLayout, expected, missingBallChoices) {
+        if (expected != null) layoutWithMissingBallsSettled(finalLayout, expected, missingBallChoices) else null
+    }
+
     val medianErrorMm = remember(activeRectification, finalLayout, effectiveFrozenBalls, selectedPhoto) {
         val base = activeRectification ?: return@remember 0.0
         val overriddenResult = base.copy(
@@ -703,7 +903,7 @@ fun PhotoCaptureAndConfirmScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Step ${wizardStep.stepNumber} of 3 • ${wizardStep.headline}",
+                    text = photoStepHeader(wizardStep.stepNumber, wizardStep.headline, effectiveMode),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary,
@@ -833,6 +1033,14 @@ fun PhotoCaptureAndConfirmScreen(
                             )
                         }
                     }
+                }
+
+                if (isUpdate) {
+                    Text(
+                        text = "Photograph the table as it is now. Every ball keeps the number it has on the table.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
 
                 // Quick Framing Tips
@@ -1016,23 +1224,33 @@ fun PhotoCaptureAndConfirmScreen(
                     )
                 }
 
-                CollapsibleSectionCard(
-                    title = "Table Speed & Rail Bounce",
-                    summary = PHOTO_SURFACE_PRESET_LABELS[matchingAssumedSurfacePreset(selectedClothParams)] ?: "Custom Surface",
-                    initiallyExpanded = false,
-                ) {
-                    AssumedSurfaceControlCard(
-                        title = "Assumed Cloth Roll & Rail Density",
-                        subtitle = "Adjust cloth roll or cushion bounce if your photo comes from an unfamiliar table.",
-                        clothParams = selectedClothParams,
-                        presetLabels = PHOTO_SURFACE_PRESET_LABELS,
-                        rollStepperTitle = "Cloth Roll (μr)",
-                        railStepperTitle = "Rail Bounce (ec)",
-                        onUpdateClothParams = { updated ->
-                            selectedClothParams = updated
-                            isClothEdited = true
-                        },
+                if (isUpdate && missingBalls.isNotEmpty()) {
+                    MissingBallsCard(
+                        missingBalls = missingBalls,
+                        choices = missingBallChoices,
+                        onChoose = { number, choice -> missingBallChoices = missingBallChoices + (number to choice) },
                     )
+                }
+
+                if (!isUpdate) {
+                    CollapsibleSectionCard(
+                        title = "Table Speed & Rail Bounce",
+                        summary = PHOTO_SURFACE_PRESET_LABELS[matchingAssumedSurfacePreset(selectedClothParams)] ?: "Custom Surface",
+                        initiallyExpanded = false,
+                    ) {
+                        AssumedSurfaceControlCard(
+                            title = "Assumed Cloth Roll & Rail Density",
+                            subtitle = "Adjust cloth roll or cushion bounce if your photo comes from an unfamiliar table.",
+                            clothParams = selectedClothParams,
+                            presetLabels = PHOTO_SURFACE_PRESET_LABELS,
+                            rollStepperTitle = "Cloth Roll (μr)",
+                            railStepperTitle = "Rail Bounce (ec)",
+                            onUpdateClothParams = { updated ->
+                                selectedClothParams = updated
+                                isClothEdited = true
+                            },
+                        )
+                    }
                 }
 
                 if (displayMode == AppDisplayMode.PRO || !qualityReport.isAcceptable) {
@@ -1064,14 +1282,32 @@ fun PhotoCaptureAndConfirmScreen(
                     ) {
                         Text("Back", fontWeight = FontWeight.SemiBold)
                     }
-                    Button(
-                        onClick = { wizardStep = PhotoWizardStep.CONFIRM_GAME },
-                        enabled = activeRectification != null && !isQuadGeometryInvalid,
-                        modifier = Modifier
-                            .weight(2f)
-                            .height(52.dp),
-                    ) {
-                        Text("Next: Confirm Game", fontWeight = FontWeight.Bold)
+                    if (isUpdate) {
+                        Button(
+                            onClick = {
+                                val settled = settledUpdateLayout ?: return@Button
+                                importedRawFrame?.let { frame ->
+                                    onScanCornersUsed(ScanCorners(overriddenQuadCornersPx, frame.width, frame.height))
+                                }
+                                onUpdatedLayout(settled)
+                            },
+                            enabled = activeRectification != null && !isQuadGeometryInvalid && settledUpdateLayout != null,
+                            modifier = Modifier
+                                .weight(2f)
+                                .height(52.dp),
+                        ) {
+                            Text(USE_THIS_TABLE_TEXT, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Button(
+                            onClick = { wizardStep = PhotoWizardStep.CONFIRM_GAME },
+                            enabled = activeRectification != null && !isQuadGeometryInvalid,
+                            modifier = Modifier
+                                .weight(2f)
+                                .height(52.dp),
+                        ) {
+                            Text("Next: Confirm Game", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -1092,6 +1328,9 @@ fun PhotoCaptureAndConfirmScreen(
                     canConfirm = activeRectification != null && !isQuadGeometryInvalid &&
                         (planningReadiness.isReady || planningReadiness.missingBallNumbers.isNotEmpty()),
                     onConfirm = {
+                        importedRawFrame?.let { frame ->
+                            onScanCornersUsed(ScanCorners(overriddenQuadCornersPx, frame.width, frame.height))
+                        }
                         onConfirmScannedLayout(
                             finalLayout.copy(table = finalLayout.table.withClothParams(selectedClothParams)),
                             candidateRulesState,
@@ -2594,6 +2833,77 @@ private fun DrawScope.drawImageSpaceBall(
         style = Stroke(width = 1.2f),
     )
 }
+
+/**
+ * The expected balls the photo did not show, each with the question "Not found — still on the table?" and two answers,
+ * Keep at last position and It was potted. Every answer is a tap of at least 48 dp; the chips wrap on a narrow screen.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun MissingBallsCard(
+    missingBalls: List<Ball>,
+    choices: Map<Int, MissingBallChoice>,
+    onChoose: (ballNumber: Int, choice: MissingBallChoice) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, WarningAmberColor.copy(alpha = 0.55f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Card),
+        ) {
+            missingBalls.forEach { ball ->
+                key(ball.number) {
+                    val name = if (ball.isCueBall) "Cue ball" else "Ball #${ball.number}"
+                    val choice = choices[ball.number]
+                    Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
+                        Text(
+                            text = "$name: $MISSING_BALL_QUESTION",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
+                            verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
+                        ) {
+                            listOf(
+                                MissingBallChoice.KEEP to KEEP_MISSING_BALL_TEXT,
+                                MissingBallChoice.POTTED to POTTED_MISSING_BALL_TEXT,
+                            ).forEach { (option, label) ->
+                                FilterChip(
+                                    selected = choice == option,
+                                    onClick = { onChoose(ball.number, option) },
+                                    modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (missingBalls.any { it.number !in choices }) {
+                Text(
+                    text = "Choose for each ball before using this table.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** The answer that keeps an expected ball the photo did not show where it was. */
+internal const val KEEP_MISSING_BALL_TEXT: String = "Keep at last position"
+
+/** The answer that takes an expected ball the photo did not show off the table. */
+internal const val POTTED_MISSING_BALL_TEXT: String = "It was potted"
 
 @Composable
 private fun RectificationAndIdentityCard(

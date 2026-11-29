@@ -59,6 +59,42 @@ data class VisionRectificationResult(
 )
 
 /**
+ * A detected [candidate] placed on the table: [positionMeters] is its centre in table metres (the ball-height-corrected
+ * position, as [BallIdentificationAndAssignment.rectifyAndIdentifyBalls] reports it).
+ */
+data class LocatedCandidate(
+    val candidate: DetectedBallCandidate,
+    val positionMeters: Vec2,
+)
+
+/**
+ * One detection matched to a ball of the expected table: [candidateId] is now ball [ballNumber], [distanceMeters] from where
+ * that ball was expected. [colourCost] is the colour and white-fraction part of the match cost (`0` for a perfect colour fit),
+ * [confidence] the detector's confidence reduced by it, and [needsUserReview] is set when the confidence is low.
+ */
+data class ExpectedBallMatch(
+    val candidateId: Int,
+    val ballNumber: Int,
+    val distanceMeters: Double,
+    val colourCost: Double,
+    val confidence: Double,
+    val needsUserReview: Boolean,
+)
+
+/**
+ * The detections of a photo matched to the balls of an expected table.
+ *
+ * @property matches The detections that took the number of an expected ball, in the order of the candidates given.
+ * @property missingBallNumbers Expected balls no detection matched, in ascending order.
+ * @property extraCandidateIds Detections that matched no expected ball, in the order given.
+ */
+data class ExpectedAssignment(
+    val matches: List<ExpectedBallMatch>,
+    val missingBallNumbers: List<Int>,
+    val extraCandidateIds: List<Int>,
+)
+
+/**
  * Ball identification via globally optimal (Hungarian) assignment of detected candidates to ball
  * numbers, followed by table-coordinate placement, overlap resolution and frozen-ball detection.
  */
@@ -81,6 +117,27 @@ object BallIdentificationAndAssignment {
     private const val SECONDARY_MATCH_COST = 0.35
     private const val CONFUSION_COST = 0.55
     private const val WHITE_FRACTION_SLOPE = 4.0
+    /**
+     * Cost of one metre between a detection and the ball it is matched to, in the units of the colour cost (a full colour
+     * mismatch is 2.5, the white-fraction term reaches 1.6). Ten per metre makes 25 cm as bad as a wrong colour and 1 cm
+     * cost 0.1, so two balls of one colour family (the yellow 1 and the yellow-striped 9: the same dominant colour, told
+     * apart only by the white fraction, at most 1.6) are decided by distance as soon as each detection is 16 cm nearer to
+     * its own spot than to the other's.
+     */
+    const val DISTANCE_COST_PER_METER: Double = 10.0
+
+    /**
+     * Cost of one metre for the cue ball, which travels far on every shot: the planned rest is only a guess, so the cue ball
+     * is matched by being the white ball, with only this weak pull towards the planned rest.
+     */
+    const val CUE_DISTANCE_COST_PER_METER: Double = 1.0
+
+    /** Default reach of a match: an object ball found further than this from an expected spot is not the ball of that spot. */
+    const val DEFAULT_MAX_MATCH_DISTANCE_METERS: Double = 0.35
+
+    /** What a detection pays, above a match at the farthest reach, to be left unmatched; it never takes a worse fit. */
+    private const val UNMATCHED_MARGIN = 0.25
+    private const val FORBIDDEN_MATCH_COST = 1000.0
     private const val PUSH_APART_MAX_ITERATIONS = 200
     private const val PUSH_APART_EPSILON = 1e-9
 
@@ -258,6 +315,90 @@ object BallIdentificationAndAssignment {
             frozenBalls = detectFrozenBalls(layout),
             cameraPositionMeters = cameraPositionMeters,
             rejectedCandidateIds = rejected,
+        )
+    }
+
+    /**
+     * Gives each detection the number of the ball it most likely is on the table [expected], so a photo taken after a shot
+     * keeps every ball's number.
+     *
+     * The assignment is a Hungarian matching of detections to expected balls. A pair costs the colour cost of
+     * [rectifyAndIdentifyBalls] (dominant and secondary colour, confusable pairs, white fraction) plus
+     * [DISTANCE_COST_PER_METER] times the distance from the detection to the expected spot; the cue ball, which moves far,
+     * pays only [CUE_DISTANCE_COST_PER_METER] and is matched at any distance. A detection can also stay unmatched at a fixed
+     * cost just above that of a colour-perfect match at [maxMatchDistanceMeters], and an object ball further than that from
+     * a spot is never matched to it. The result is the cheapest total, so a detection takes the near ball of its colour
+     * before a far one, and two balls of one colour family each take the spot they sit on, however the colour evidence is
+     * split between them.
+     *
+     * An expected ball nothing matched is in [ExpectedAssignment.missingBallNumbers] (hidden, potted, or moved far); a
+     * detection that matched nothing is in [ExpectedAssignment.extraCandidateIds] (a ball that was not expected, or one that
+     * moved further than the reach).
+     *
+     * @param candidates The detections with their table positions.
+     * @param expected The table the photo is compared with; its ball numbers are the numbers handed out.
+     * @param ballSet The ball colours of the game.
+     * @param maxMatchDistanceMeters How far from its expected spot an object ball may be found.
+     */
+    fun assignToExpected(
+        candidates: List<LocatedCandidate>,
+        expected: TableLayout,
+        ballSet: BallSetProfile = BallSetProfile.standardPool(),
+        maxMatchDistanceMeters: Double = DEFAULT_MAX_MATCH_DISTANCE_METERS,
+    ): ExpectedAssignment {
+        require(maxMatchDistanceMeters > 0.0 && maxMatchDistanceMeters.isFinite()) { "The match reach must be positive." }
+        val balls = expected.balls.sortedBy { it.number }
+        val unmatchedCost = DISTANCE_COST_PER_METER * maxMatchDistanceMeters + UNMATCHED_MARGIN
+
+        // One row per detection; the real columns are the expected balls, then one "unmatched" column per detection.
+        val costs = Array(candidates.size) { i ->
+            val located = candidates[i]
+            DoubleArray(balls.size + candidates.size) { j ->
+                if (j >= balls.size) {
+                    unmatchedCost
+                } else {
+                    val ball = balls[j]
+                    val distance = located.positionMeters.distanceTo(ball.position)
+                    val colour = assignmentCost(located.candidate, ball.number, ballSet)
+                    when {
+                        ball.isCueBall -> colour + CUE_DISTANCE_COST_PER_METER * distance
+                        distance > maxMatchDistanceMeters -> FORBIDDEN_MATCH_COST
+                        else -> colour + DISTANCE_COST_PER_METER * distance
+                    }
+                }
+            }
+        }
+        val assignment = solveHungarianAssignment(costs)
+
+        val matches = ArrayList<ExpectedBallMatch>()
+        val extra = ArrayList<Int>()
+        val matchedNumbers = HashSet<Int>()
+        for (i in candidates.indices) {
+            val column = assignment[i]
+            val candidate = candidates[i].candidate
+            if (column < 0 || column >= balls.size) {
+                extra.add(candidate.id)
+                continue
+            }
+            val ball = balls[column]
+            val colour = assignmentCost(candidate, ball.number, ballSet)
+            val confidence = (candidate.detectorConfidence * exp(-0.45 * colour)).coerceIn(0.05, 0.99)
+            matchedNumbers.add(ball.number)
+            matches.add(
+                ExpectedBallMatch(
+                    candidateId = candidate.id,
+                    ballNumber = ball.number,
+                    distanceMeters = candidates[i].positionMeters.distanceTo(ball.position),
+                    colourCost = colour,
+                    confidence = confidence,
+                    needsUserReview = confidence < LOW_CONFIDENCE_THRESHOLD,
+                ),
+            )
+        }
+        return ExpectedAssignment(
+            matches = matches,
+            missingBallNumbers = balls.map { it.number }.filter { it !in matchedNumbers },
+            extraCandidateIds = extra,
         )
     }
 

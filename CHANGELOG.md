@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.15] - 2026-11-28
+
+### Added
+- **Update the Table from a Photo:** After a shot, Played › now offers Take a photo. Photograph the table as the balls stopped and every ball keeps its number, even balls of the same colour, because each one is matched to where it was. A ball the photo doesn't show asks whether it is still on the table or was potted, and Use this table continues the plan from the photographed table. A second photo taken from the same spot starts with the same corners. The photo stays on your device and is not kept.
+
 ## [0.2.14] - 2026-11-28
 
 ### Added

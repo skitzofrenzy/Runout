@@ -63,7 +63,9 @@ internal data class TableUpdateResult(
  * @property rulesBefore The rules at that table.
  * @property made Whether the player says the target ball dropped.
  * @property missReason Why it missed, when the player said; always `null` for a made shot.
- * @property layout The balls as the player has placed them so far.
+ * @property layout The balls as the player has placed them so far, or as a photo of the table showed them.
+ * @property source How the balls got where they are: [UpdateSource.DRAG] while the player moves them,
+ *   [UpdateSource.PHOTO] once a photo of the table has been taken as the result.
  */
 internal data class TableUpdateSession(
     val step: PlannedShotStep,
@@ -72,6 +74,7 @@ internal data class TableUpdateSession(
     val made: Boolean,
     val missReason: MissReason?,
     val layout: TableLayout,
+    val source: UpdateSource = UpdateSource.DRAG,
 ) {
     /** Where the plan leaves the cue ball: the marker the table draws as a faint ring. */
     val plannedCueRest: Vec2
@@ -88,6 +91,14 @@ internal data class TableUpdateSession(
     /** [layout] changed by [edit] (a ball added or taken off through the Edit Balls tray); the table is kept as it is. */
     fun editBalls(edit: (TableLayout) -> TableLayout): TableUpdateSession =
         copy(layout = edit(layout).copy(table = layoutBefore.table))
+
+    /**
+     * The table as a photo showed it ([photoLayout], with every ball keeping the number it was given there) in place of the
+     * working table; the table itself stays the one the shot was planned on. The record of this update says it came from a
+     * photo.
+     */
+    fun withPhotoLayout(photoLayout: TableLayout): TableUpdateSession =
+        copy(layout = photoLayout.copy(table = layoutBefore.table), source = UpdateSource.PHOTO)
 
     /**
      * How far the cue ball is from the planned rest, `null` when the table has no cue ball. The side is read along the
@@ -117,8 +128,8 @@ internal data class TableUpdateSession(
 
     /**
      * The player is done: the record of the shot (the planned shot, what happened, the balls before and after, entered by
-     * dragging) and the table and rules the plan continues from. Done means "this is the table now", so the cue ball's
-     * final position is recorded whether or not it was moved from the planned rest.
+     * dragging or taken from a photo, as [source] says) and the table and rules the plan continues from. Done means "this
+     * is the table now", so the cue ball's final position is recorded whether or not it was moved from the planned rest.
      *
      * @param profile The player's profile at the time; its aim error and speed-accuracy slope are kept in the record.
      * @param tableProfileId The saved table the shot was played on, `null` for a table that was never saved.
@@ -146,7 +157,7 @@ internal data class TableUpdateSession(
                 actualCueRest = cue?.let { BallSpot(0, it.position.x, it.position.y) },
                 layoutAfter = LayoutSnapshot.from(layout),
             ),
-            source = UpdateSource.DRAG,
+            source = source,
         )
         return TableUpdateResult(
             record = record,

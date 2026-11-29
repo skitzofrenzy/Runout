@@ -141,6 +141,8 @@ import com.runout.app.ui.LearnSubTab
 import com.runout.app.ui.LockLandscapeEffect
 import com.runout.app.ui.OnboardingFlowScreen
 import com.runout.app.ui.PhotoCaptureAndConfirmScreen
+import com.runout.app.ui.PhotoScanMode
+import com.runout.app.ui.ScanCorners
 import com.runout.app.ui.PlayerProfileScreen
 import com.runout.app.ui.PlanningHorizonOption
 import com.runout.app.ui.PocketSelectorStrip
@@ -373,6 +375,10 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     // drags the balls on. The plan and the table session stay as they were until Done.
     var playedSheet by remember { mutableStateOf<PlayedSheetState?>(null) }
     var tableUpdate by remember { mutableStateOf<TableUpdateSession?>(null) }
+    // True while the photo scan is open to update the table (the working table above is what the photo is compared with).
+    var photoUpdateActive by remember { mutableStateOf(false) }
+    // The corners and photo size of the last accepted scan; memory only. A photo of the same size starts with them.
+    var lastScanCorners by remember { mutableStateOf<ScanCorners?>(null) }
 
     val planningReadiness = remember(currentLayout, rulesState, ballSetProfile) {
         PlanningReadinessValidator.evaluate(
@@ -646,6 +652,16 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
         playedSheet = null
     }
 
+    /** The balls as they stopped are to be photographed: the scan opens on the working table the photo is compared with. */
+    fun startPhotoUpdate() {
+        val sheet = playedSheet ?: return
+        val made = sheet.made ?: return
+        tableUpdate = TableUpdateSession.start(sheet.step, sheet.layoutBefore, sheet.rulesBefore, made, sheet.missReason)
+        playedSheet = null
+        photoUpdateActive = true
+        navigateToSubRoute(ActiveRoute.PhotoScan)
+    }
+
     fun skipPlayedShot() {
         // Exactly what Next does; nothing is recorded.
         playedSheet = null
@@ -653,8 +669,7 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     }
 
     @OptIn(ExperimentalUuidApi::class)
-    fun finishTableUpdate() {
-        val update = tableUpdate ?: return
+    fun completeTableUpdate(update: TableUpdateSession) {
         // A sample table is not stored, so a shot played on one is not tied to it.
         val tableId = tableSession.activeProfileId?.takeIf { it !in sampleTableProfileIds }
         val result = update.finish(
@@ -690,14 +705,32 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
         }
     }
 
+    fun finishTableUpdate() {
+        completeTableUpdate(tableUpdate ?: return)
+    }
+
+    /** The checked table of the photo update continues the update exactly as Done does after dragging the balls. */
+    fun finishPhotoUpdate(photoLayout: TableLayout) {
+        val update = tableUpdate ?: return
+        photoUpdateActive = false
+        completeTableUpdate(update.withPhotoLayout(photoLayout))
+        navigateToTab(PrimaryTab.PLAN)
+    }
+
     fun cancelTableUpdate() {
         tableUpdate = null
+        photoUpdateActive = false
         // The plan on screen is as it was. Only when something else changed the table meanwhile (the effect above
         // skipped its restart while the balls were being placed) is the plan restarted.
         if (activeRolling == null) planRestartToken += 1
     }
 
-    val tableUpdateUi = if (tableUpdate != null) {
+    // Leaving the scan any way but Use this table (Back, the drawer, a tab) cancels the update; nothing is recorded.
+    LaunchedEffect(activeRoute, photoUpdateActive) {
+        if (photoUpdateActive && activeRoute != ActiveRoute.PhotoScan) cancelTableUpdate()
+    }
+
+    val tableUpdateUi = if (tableUpdate != null && !photoUpdateActive) {
         TableUpdateUi(onCancel = ::cancelTableUpdate, onDone = ::finishTableUpdate)
     } else {
         null
@@ -1114,7 +1147,7 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                             PrimaryTab.LEARN -> "Learn"
                             PrimaryTab.RULES -> "Rules & FAQ"
                         }
-                        ActiveRoute.PhotoScan -> "Scan Table Photo"
+                        ActiveRoute.PhotoScan -> if (photoUpdateActive) "Update the Table" else "Scan Table Photo"
                         is ActiveRoute.LearnWalkthroughPlayer -> "8-Ball Walkthrough"
                         is ActiveRoute.LearnTutorialPlayer -> "Interactive Lesson"
                         ActiveRoute.Calibration -> "Table Calibration"
@@ -1482,6 +1515,11 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                             lastPlayedGameType = rulesState.gameType,
                             displayMode = displayMode,
                             defaultTableSpec = currentLayout.table,
+                            mode = if (photoUpdateActive) PhotoScanMode.UPDATE else PhotoScanMode.NEW_TABLE,
+                            expectedLayout = tableUpdate?.layout.takeIf { photoUpdateActive },
+                            initialCorners = lastScanCorners.takeIf { photoUpdateActive },
+                            onUpdatedLayout = ::finishPhotoUpdate,
+                            onScanCornersUsed = { lastScanCorners = it },
                             onConfirmScannedLayout = { scannedLayout, scannedRules, scannedBallSet, chosenCloth ->
                                 // The scan replaces the balls; the table keeps its calibration, cloth and pockets
                                 // unless another cloth was set on the scan screen.
@@ -1751,6 +1789,7 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                 },
                 onMissReasonChange = { reason -> playedSheet = sheet.copy(missReason = reason) },
                 onMoveBalls = ::startTableUpdate,
+                onTakePhoto = ::startPhotoUpdate,
                 onSkip = if (activeRolling?.canAdvance == true) ::skipPlayedShot else null,
                 onDismiss = { playedSheet = null },
             )

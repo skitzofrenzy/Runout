@@ -599,12 +599,12 @@ class CoreFeaturesComposeUiTest {
         assertTrue(composeRule.onAllNodes(hasContentDescription("Next shot")).fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithText("Played ›").performClick()
 
-        // The sheet: Move balls waits for Made or Missed; there is no photo button yet.
+        // The sheet: Move balls and Take a photo wait for Made or Missed.
         waitForText("Did it drop?")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Move balls on table").assertIsNotEnabled()
+        composeRule.onNodeWithText("Take a photo").assertIsNotEnabled()
         composeRule.onNodeWithText("Skip, don't record").assertIsDisplayed()
-        assertTrue(composeRule.onAllNodesWithText("Take a photo").fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithText(tableUpdateTitle(firstStep)).assertIsDisplayed()
         clickInSheet("Made")
         composeRule.onNodeWithText("Made").assertIsSelected()
@@ -691,6 +691,93 @@ class CoreFeaturesComposeUiTest {
         waitForNoText("Did it drop?")
         waitForText("Shot 2 · ", substring = true)
         assertEquals(0, runBlocking { storage.shotHistory.count() })
+    }
+
+    /** Opens the built-in sample photo on the scan screen that the sheet's Take a photo opened. */
+    private fun openSamplePhotoInTheScan() {
+        composeRule.onNodeWithText("No table nearby? Try a built-in sample photo").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("9-ft 9-Ball (Foot-End Angled)").performScrollTo().performClick()
+        composeRule.waitForIdle()
+    }
+
+    /** Taps "It was potted" for every expected ball the photo did not show. */
+    private fun settleEveryMissingBallAsPotted() {
+        val count = composeRule.onAllNodesWithText(POTTED_MISSING_BALL_TEXT).fetchSemanticsNodes().size
+        for (index in 0 until count) {
+            composeRule.onAllNodesWithText(POTTED_MISSING_BALL_TEXT)[index].performScrollTo().performClick()
+            composeRule.waitForIdle()
+        }
+    }
+
+    @Test
+    fun playedPhotoUpdateRecordsThePhotoSourceAndPlansAgainFromThePhotographedTable() {
+        val prefs = playedPrefs(tipSeen = true)
+        val storage = RunoutStorage.inMemory()
+        val firstStep = assertNotNull(startingPlan(prefs).focusStep)
+        launchApp(MemorySetupStore(prefs), storage)
+
+        waitForEnabled("Played ›")
+        composeRule.onNodeWithText("Played ›").performClick()
+        waitForText("Did it drop?")
+        clickInSheet("Made")
+        clickInSheet("Take a photo")
+
+        // The scan opens in update mode: two steps, no game step, nothing recorded yet.
+        waitForText("Step 1 of 2", substring = true)
+        composeRule.onNodeWithText("Update the Table").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("Step 1 of 3", substring = true).fetchSemanticsNodes().isEmpty())
+        openSamplePhotoInTheScan()
+        composeRule.onNodeWithText("Step 2 of 2", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 2 of 2 • $UPDATE_CHECK_TITLE").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("Next: Confirm Game").fetchSemanticsNodes().isEmpty())
+        assertEquals(0, runBlocking { storage.shotHistory.count() })
+
+        // Any expected ball the sample photo does not show needs an answer before the table can be used.
+        if (composeRule.onAllNodesWithText(MISSING_BALL_QUESTION, substring = true).fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithText(USE_THIS_TABLE_TEXT).performScrollTo().assertIsNotEnabled()
+        }
+        settleEveryMissingBallAsPotted()
+        composeRule.onNodeWithText(USE_THIS_TABLE_TEXT).performScrollTo().assertIsEnabled().assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText(USE_THIS_TABLE_TEXT).performClick()
+
+        composeRule.waitUntil(timeoutMillis = 30_000L) { runBlocking { storage.shotHistory.count() } == 1 }
+        waitForText("Shot recorded")
+        val record = storedRecords(storage).single()
+        assertEquals(UpdateSource.PHOTO, record.source)
+        assertEquals(true, record.made)
+        assertEquals(firstStep.targetBall.number, record.planned.targetBall)
+        assertTrue(record.outcome.layoutAfter != null)
+
+        // Back on the Plan tab, planning again from the photographed table.
+        waitForNoText(TABLE_UPDATE_BANNER_TEXT)
+        waitForEnabled("Played ›")
+    }
+
+    @Test
+    fun leavingThePhotoUpdateWithBackRecordsNothingAndLeavesThePlanAsItWas() {
+        val prefs = playedPrefs(tipSeen = true)
+        val storage = RunoutStorage.inMemory()
+        val firstStep = assertNotNull(startingPlan(prefs).focusStep)
+        launchApp(MemorySetupStore(prefs), storage)
+
+        waitForEnabled("Played ›")
+        composeRule.onNodeWithText("Played ›").performClick()
+        waitForText("Did it drop?")
+        clickInSheet("Missed")
+        clickInSheet("Take a photo")
+        waitForText("Step 1 of 2", substring = true)
+
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        waitForNoText("Step 1 of 2")
+        composeRule.waitForIdle()
+
+        assertEquals(0, runBlocking { storage.shotHistory.count() })
+        assertTrue(composeRule.onAllNodesWithText(TABLE_UPDATE_BANNER_TEXT).fetchSemanticsNodes().isEmpty())
+        waitForEnabled("Played ›")
+        composeRule.onNodeWithText("Played ›").performClick()
+        waitForText("Did it drop?")
+        composeRule.onNodeWithText(tableUpdateTitle(firstStep)).assertIsDisplayed()
     }
 
     @Test
