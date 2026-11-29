@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.18] - 2026-11-28
+
+### Added
+- **How Does This Table Play?:** Tell Runout whether a table runs fast or slow, whether its pockets are tight or generous, whether its cushions are lively or dead, and whether hard shots sometimes jump off, plus an optional note. Plans then use those values for that table. Open it from the Plan menu, from Played ›, or with Feedback on a saved table. A table without a saved profile gets one when you name it. A table measured with the calibration drills keeps its measured speed and cushions. Your notes stay on this device.
+
 ## [0.2.17] - 2026-11-28
 
 ### Changed

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -30,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -95,6 +97,7 @@ fun CalibrationScreen(
     modifier: Modifier = Modifier,
     sampleProfileIds: Set<String> = emptySet(),
     onSaveProfile: ((SavedTableProfile) -> Unit)? = null,
+    onTableFeedback: ((SavedTableProfile) -> Unit)? = null,
 ) {
     val sessions = remember { SampleCalibrationSessions.allSessions() }
     val tiltController = remember { PlatformTiltSensorController() }
@@ -120,6 +123,7 @@ fun CalibrationScreen(
             activeProfileId = activeProfileId,
             sampleProfileIds = sampleProfileIds,
             onApplyProfile = onSelectOrSaveProfile,
+            onTableFeedback = onTableFeedback,
         )
 
         if (selectedPreset != null) {
@@ -218,6 +222,7 @@ private fun SavedTableProfilesCard(
     activeProfileId: String?,
     sampleProfileIds: Set<String>,
     onApplyProfile: (SavedTableProfile) -> Unit,
+    onTableFeedback: ((SavedTableProfile) -> Unit)?,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -255,6 +260,7 @@ private fun SavedTableProfilesCard(
                     isActive = profile.id == activeProfileId,
                     isSample = profile.id in sampleProfileIds,
                     onApply = { onApplyProfile(profile) },
+                    onFeedback = onTableFeedback?.takeUnless { profile.id in sampleProfileIds }?.let { open -> { open(profile) } },
                 )
             }
         }
@@ -267,6 +273,7 @@ private fun SavedProfileItemCard(
     isActive: Boolean,
     isSample: Boolean,
     onApply: () -> Unit,
+    onFeedback: (() -> Unit)?,
 ) {
     val isUnlevel = profile.slopeMap.isNoticeablyUnlevel
     val levelBadgeText = if (isUnlevel) "Unlevel roll-off warning" else "Level"
@@ -378,6 +385,18 @@ private fun SavedProfileItemCard(
                 } else {
                     Button(onClick = onApply) {
                         Text("Apply to Table Planner")
+                    }
+                }
+            }
+
+            // A sample table is never changed, so it offers no feedback.
+            if (onFeedback != null) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(
+                        onClick = onFeedback,
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                    ) {
+                        Text("Feedback")
                     }
                 }
             }

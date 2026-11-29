@@ -28,7 +28,8 @@ import kotlin.math.abs
  * - The cloth and the ball-ball contact of the table in use survive a photo scan, which replaces the balls (and the
  *   table size, only when the scanned table is another one), unless the person set another cloth on the scan screen.
  * - A calibration profile stays active until the table stops being the one it describes: a size change, an edit of
- *   the cloth, or a layout that brings its own table.
+ *   the cloth, or a layout that brings its own table. What the player says about how the table plays ([applyFeedback])
+ *   goes into the profile itself, so it does not end the profile.
  *
  * @property presetIndex Index of the sample layout the balls came from, or `-1` for balls placed another way.
  */
@@ -89,6 +90,22 @@ internal data class TableSession(
         if (!canApply(profile)) return this
         val effective = profile.toEffectiveTableSpec(table)
         return copy(layout = SampleLayouts.resizeTableLayout(layout, effective), activeProfileId = profile.id)
+    }
+
+    /**
+     * The table set from [profile] after the player described how it plays: its cloth and ball friction as the profile
+     * now holds them, the pocket cut [pocketPreset] (`null` keeps the table's) and the hard-shot limit
+     * [hardShotLimitMps] (`null` means none). [profile] is then the active profile, whether or not it was before.
+     *
+     * Unlike [withCloth] this does not end the profile: the feedback went into the profile itself, so the profile
+     * describes the table as it now is. A profile for the other kind of table is refused and the session is returned as
+     * it is ([canApply] says in advance).
+     */
+    fun applyFeedback(profile: SavedTableProfile, pocketPreset: PocketPreset?, hardShotLimitMps: Double?): TableSession {
+        if (!canApply(profile)) return this
+        val profiled = applyProfile(profile)
+        val pocketed = if (pocketPreset != null) profiled.choosePocketPreset(pocketPreset) else profiled
+        return pocketed.copy(layout = pocketed.layout.copy(table = pocketed.table.withHardShotLimit(hardShotLimitMps)))
     }
 
     /** The table forgets which calibration profile it came from. Its cloth, ball contact and pockets stay as they are. */

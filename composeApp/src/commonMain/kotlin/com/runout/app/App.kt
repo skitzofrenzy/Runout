@@ -98,6 +98,8 @@ import com.runout.app.planning.PlanCommand
 import com.runout.app.planning.RollingPlanSession
 import com.runout.app.planning.RunoutSimulationSession
 import com.runout.app.planning.RunoutSimulationState
+import com.runout.app.planning.TableFeedbackChoice
+import com.runout.app.planning.TableFeedbackEffects
 import com.runout.app.planning.TableSession
 import com.runout.app.planning.TableUpdateSession
 import com.runout.app.planning.showsFocusEdit
@@ -109,6 +111,7 @@ import com.runout.app.storage.SetupPreferencesStore
 import com.runout.app.storage.currentEpochMillis
 import com.runout.app.storage.db.dto.ShotAttemptPayloads
 import com.runout.app.storage.SavedSetupPreferences
+import com.runout.app.storage.TableFeedback
 import com.runout.app.storage.TableSizePreset
 import com.runout.app.storage.isTermsAcceptanceCurrent
 import com.runout.app.storage.rememberRunoutStorage
@@ -125,6 +128,8 @@ import com.runout.app.ui.CueBallHitGuide
 import com.runout.app.ui.CueBallSandboxPanel
 import com.runout.app.ui.CueTipSelectorCanvas
 import com.runout.app.ui.DefaultsScreen
+import com.runout.app.ui.TABLE_FEEDBACK_TITLE
+import com.runout.app.ui.TableFeedbackSheet
 import com.runout.app.ui.TableUpdateBanner
 import com.runout.app.ui.TableUpdateSheet
 import com.runout.app.ui.TableUpdateUi
@@ -214,6 +219,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.round
 import kotlin.math.roundToInt
+import com.runout.engine.calibration.SavedTableProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -269,6 +275,15 @@ private data class PlayedSheetState(
     val rulesBefore: GameRulesState,
     val made: Boolean? = null,
     val missReason: MissReason? = null,
+)
+
+/**
+ * What the table feedback sheet holds while it is open: the saved table the feedback is about (`null` when the table in
+ * use has none yet, so the sheet asks for a name) and the last feedback saved for it.
+ */
+private data class FeedbackSheetState(
+    val profile: SavedTableProfile?,
+    val latest: TableFeedback?,
 )
 
 @Composable
@@ -385,6 +400,8 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     // drags the balls on. The plan and the table session stay as they were until Done.
     var playedSheet by remember { mutableStateOf<PlayedSheetState?>(null) }
     var tableUpdate by remember { mutableStateOf<TableUpdateSession?>(null) }
+    // The table feedback sheet ("How does this table play?"), open from the Plan menu, the Played sheet or a saved table.
+    var feedbackSheet by remember { mutableStateOf<FeedbackSheetState?>(null) }
     // True while the photo scan is open to update the table (the working table above is what the photo is compared with).
     var photoUpdateActive by remember { mutableStateOf(false) }
     // The corners and photo size of the last accepted scan; memory only. A photo of the same size starts with them.
@@ -742,6 +759,81 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
 
     fun finishTableUpdate() {
         completeTableUpdate(tableUpdate ?: return)
+    }
+
+    /**
+     * Opens the table feedback sheet for [target], or for the saved table in use (a sample table is never changed, so a
+     * sample counts as none). Not while the balls are being placed after a shot: the working table is not the session's.
+     */
+    fun openTableFeedback(target: SavedTableProfile? = null) {
+        if (tableUpdate != null) {
+            scope.launch { snackbarHostState.showSnackbar("Finish moving the balls first") }
+            return
+        }
+        val profile = target ?: TableFeedbackEffects.profileInUse(
+            savedTableProfiles,
+            tableSession.activeProfileId,
+            sampleTableProfileIds,
+        )
+        scope.launch {
+            val latest = if (profile == null) {
+                null
+            } else {
+                try {
+                    withContext(Dispatchers.Default) { runoutStorage.tableFeedback.latestFor(profile.id) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    null
+                }
+            }
+            feedbackSheet = FeedbackSheetState(profile, latest)
+        }
+    }
+
+    /**
+     * Saves what the player said about the table in [sheet]: the saved table (made from the table in use when it had
+     * none) and the feedback go to the device, then, when that table is the one in use, the table takes the new values
+     * and the plan starts again from it.
+     */
+    @OptIn(ExperimentalUuidApi::class)
+    fun saveTableFeedback(sheet: FeedbackSheetState, choice: TableFeedbackChoice, name: String) {
+        val profile = sheet.profile
+        val inUse = profile == null || profile.id == tableSession.activeProfileId
+        val save = TableFeedbackEffects.prepareSave(
+            profile = profile,
+            previous = sheet.latest,
+            choice = choice,
+            sessionTable = if (inUse) tableSession.table else null,
+            newTableName = name,
+            newProfileId = Uuid.random().toString(),
+            feedbackId = Uuid.random().toString(),
+            nowEpochMs = currentEpochMillis(),
+        )
+        feedbackSheet = null
+        scope.launch {
+            val saved = try {
+                withContext(Dispatchers.Default) {
+                    runoutStorage.tableProfiles.upsert(save.profile)
+                    runoutStorage.tableFeedback.add(save.feedback)
+                }
+                true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                false
+            }
+            if (saved && inUse) {
+                tableSession = tableSession.applyFeedback(save.profile, save.result.pocketPreset, save.result.hardShotLimitMps)
+                hasActiveSession = true
+                selectedShotIndex = 0
+                planRestartToken += 1
+            }
+            snackbarHostState.showSnackbar(
+                message = if (saved) "Table notes saved" else "Couldn't save the table notes on this device",
+                duration = SnackbarDuration.Short,
+            )
+        }
     }
 
     /** The checked table of the photo update continues the update exactly as Done does after dragging the balls. */
@@ -1352,6 +1444,13 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                                                 },
                                             )
                                             DropdownMenuItem(
+                                                text = { Text(TABLE_FEEDBACK_TITLE) },
+                                                onClick = {
+                                                    showPlanOverflowMenu = false
+                                                    openTableFeedback()
+                                                },
+                                            )
+                                            DropdownMenuItem(
                                                 text = { Text("Game, Table & Presets") },
                                                 onClick = {
                                                     showPlanOverflowMenu = false
@@ -1600,6 +1699,7 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                             savedProfiles = savedTableProfiles,
                             activeProfileId = activeTableProfileId,
                             sampleProfileIds = sampleTableProfileIds,
+                            onTableFeedback = { profile -> openTableFeedback(profile) },
                             onSelectOrSaveProfile = { profile ->
                                 if (tableSession.canApply(profile)) {
                                     tableSession = tableSession.applyProfile(profile)
@@ -1823,6 +1923,24 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
             )
         }
 
+        feedbackSheet?.let { sheet ->
+            val profile = sheet.profile
+            val inUse = profile == null || profile.id == tableSession.activeProfileId
+            val base = TableFeedbackEffects.baseOf(
+                profile = profile ?: TableFeedbackEffects.profileFromTable("", "", tableSession.table, ""),
+                previous = sheet.latest,
+                sessionTable = if (inUse) tableSession.table else null,
+            )
+            TableFeedbackSheet(
+                initial = TableFeedbackEffects.choiceOf(sheet.latest),
+                tableName = profile?.profileName,
+                base = base,
+                displayMode = displayMode,
+                onSave = { choice, name -> saveTableFeedback(sheet, choice, name) },
+                onDismiss = { feedbackSheet = null },
+            )
+        }
+
         playedSheet?.let { sheet ->
             TableUpdateSheet(
                 title = tableUpdateTitle(sheet.step),
@@ -1834,6 +1952,7 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                 onMissReasonChange = { reason -> playedSheet = sheet.copy(missReason = reason) },
                 onMoveBalls = ::startTableUpdate,
                 onTakePhoto = ::startPhotoUpdate,
+                onTableFeedback = { openTableFeedback() },
                 onSkip = if (activeRolling?.canAdvance == true) ::skipPlayedShot else null,
                 onDismiss = { playedSheet = null },
             )
