@@ -63,6 +63,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -363,6 +364,9 @@ internal fun baseToScreenCanvasOffset(
     )
 }
 
+/** Test tag of the table's drawing surface, which takes the drag gestures. */
+internal const val POOL_TABLE_CANVAS_TAG: String = "poolTableCanvas"
+
 /**
  * Renders a top-down pool or snooker table in accurate `length : width` proportions, mapping SI metres
  * from [layout], [selectedShot], and [activeRunoutPlan] to canvas pixels at the UI boundary and
@@ -391,6 +395,7 @@ fun PoolTableCanvas(
     isFullscreen: Boolean = false,
     onToggleFullscreen: (() -> Unit)? = null,
     fallbackAdvice: FallbackAdvice? = null,
+    plannedRestMarker: Vec2? = null,
 ) {
     val table = layout.table
     val tableAspectRatio = (table.lengthMeters / table.widthMeters).toFloat()
@@ -674,6 +679,7 @@ fun PoolTableCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
+                .testTag(POOL_TABLE_CANVAS_TAG)
                 .onSizeChanged { measured ->
                     lastCanvasSize = Size(measured.width.toFloat(), measured.height.toFloat())
                 }
@@ -839,6 +845,26 @@ fun PoolTableCanvas(
                     toCanvasOffset = ::toCanvasOffset,
                 )
             }
+        }
+
+        // 6b. Where the plan leaves the cue ball, as a faint ring under the balls (while the player moves them after a shot)
+        if (plannedRestMarker != null) {
+            val restCenter = toCanvasOffset(plannedRestMarker)
+            val restRadiusPx = (table.ballRadiusMeters * pxPerMeter).toFloat()
+            drawCircle(
+                color = Color.White.copy(alpha = 0.10f),
+                radius = restRadiusPx,
+                center = restCenter,
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.60f),
+                radius = restRadiusPx,
+                center = restCenter,
+                style = Stroke(
+                    width = max(1.5f, restRadiusPx * 0.16f),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(restRadiusPx * 0.45f, restRadiusPx * 0.35f)),
+                ),
+            )
         }
 
         // 7. Balls on the playing surface

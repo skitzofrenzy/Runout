@@ -95,9 +95,15 @@ import com.runout.app.navigation.backActionFor
 import com.runout.app.planning.PlanCommand
 import com.runout.app.planning.RollingPlanSession
 import com.runout.app.planning.TableSession
+import com.runout.app.planning.TableUpdateSession
 import com.runout.app.planning.showsFocusEdit
 import com.runout.app.storage.LocalRunoutStorage
 import com.runout.app.storage.DefaultPlanLength
+import com.runout.app.storage.NextButtonMode
+import com.runout.app.storage.RunoutStorage
+import com.runout.app.storage.SetupPreferencesStore
+import com.runout.app.storage.currentEpochMillis
+import com.runout.app.storage.db.dto.ShotAttemptPayloads
 import com.runout.app.storage.SavedSetupPreferences
 import com.runout.app.storage.TableSizePreset
 import com.runout.app.storage.isTermsAcceptanceCurrent
@@ -115,6 +121,11 @@ import com.runout.app.ui.CueBallHitGuide
 import com.runout.app.ui.CueBallSandboxPanel
 import com.runout.app.ui.CueTipSelectorCanvas
 import com.runout.app.ui.DefaultsScreen
+import com.runout.app.ui.TableUpdateBanner
+import com.runout.app.ui.TableUpdateSheet
+import com.runout.app.ui.TableUpdateUi
+import com.runout.app.ui.shotRecordedMessage
+import com.runout.app.ui.tableUpdateTitle
 import com.runout.app.ui.DrillGuidePickerDialog
 import com.runout.app.ui.DrillGuideScreen
 import com.runout.app.ui.DrillGuideState
@@ -161,6 +172,7 @@ import com.runout.app.ui.spinColor
 import com.runout.app.version.AppVersion
 import com.runout.app.version.WhatsNewScreen
 import com.runout.engine.math.Vec2
+import com.runout.engine.profile.MissReason
 import com.runout.engine.model.AssumedSurfacePreset
 import com.runout.engine.model.Ball
 import com.runout.engine.model.BallSetProfile
@@ -192,7 +204,12 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.round
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 private const val METERS_TO_CM: Double = 100.0
 private const val METERS_TO_FEET: Double = 3.28084
@@ -235,16 +252,31 @@ private val TIP_QUICK_PRESETS = listOf(
     TipQuickPreset("Draw + Right", TipOffset(sideRatio = 0.18, verticalRatio = -0.24)),
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** What the Played sheet holds while it is open: the shot that was played and the player's answers so far. */
+private data class PlayedSheetState(
+    val step: PlannedShotStep,
+    val layoutBefore: TableLayout,
+    val rulesBefore: GameRulesState,
+    val made: Boolean? = null,
+    val missReason: MissReason? = null,
+)
+
 @Composable
 fun App() {
+    AppContent(setupStore = rememberSetupPreferencesStore(), runoutStorage = rememberRunoutStorage())
+}
+
+/**
+ * The app on the given preferences and storage: [App] with the device's own, and the tests with in-memory ones.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: RunoutStorage) {
     val scenarios = remember { SampleLayouts.all }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val setupStore = rememberSetupPreferencesStore()
-    val runoutStorage = rememberRunoutStorage()
     val initialSavedSetup = remember(setupStore) { setupStore.load() }
     // The stored preferences as last saved; each save changes the fields it owns and keeps the rest.
     var storedPrefs by remember { mutableStateOf(initialSavedSetup ?: SavedSetupPreferences()) }
@@ -337,6 +369,11 @@ fun App() {
     val planSession = remember { RollingPlanSession() }
     var planRestartToken by remember { mutableIntStateOf(0) }
 
+    // Updating the table after a played shot: the sheet that asks what happened, then the working table the player
+    // drags the balls on. The plan and the table session stay as they were until Done.
+    var playedSheet by remember { mutableStateOf<PlayedSheetState?>(null) }
+    var tableUpdate by remember { mutableStateOf<TableUpdateSession?>(null) }
+
     val planningReadiness = remember(currentLayout, rulesState, ballSetProfile) {
         PlanningReadinessValidator.evaluate(
             layout = currentLayout,
@@ -363,6 +400,10 @@ fun App() {
         }
         if (isDraggingBall) {
             // Keep finger dragging at 60 fps and defer heavy multi-shot tree search until release.
+            return@LaunchedEffect
+        }
+        if (tableUpdate != null) {
+            // The player is placing the balls after a shot: the plan waits for Done (or goes on as it was after Cancel).
             return@LaunchedEffect
         }
         planSession.submit(
@@ -394,7 +435,7 @@ fun App() {
     } else {
         null
     }
-    val displayedLayout = activeRolling?.focusLayout ?: currentLayout
+    val displayedLayout = tableUpdate?.layout ?: activeRolling?.focusLayout ?: currentLayout
     val rankedShots = if (activeRolling != null) planSession.rankedShots else emptyList()
     // Advice beside a weak pot, or for a table with no direct pot; hidden while the planner is catching up, like the plan.
     val fallbackAdvice = if (activeRolling != null && !planSession.isBusy) planSession.fallbackAdvice else null
@@ -410,8 +451,9 @@ fun App() {
     // What the planner picks at the focus when nothing is forced, for the default markers.
     val plannerPick = activeRolling?.defaultFocusStep
 
-    val playablePockets = remember(displayedLayout, activeRolling?.focusRules, rulesState, planningReadiness.isReady) {
-        if (!planningReadiness.isReady) {
+    val isUpdatingTable = tableUpdate != null
+    val playablePockets = remember(displayedLayout, activeRolling?.focusRules, rulesState, planningReadiness.isReady, isUpdatingTable) {
+        if (!planningReadiness.isReady || isUpdatingTable) {
             emptyList()
         } else {
             val focusRules = activeRolling?.focusRules ?: rulesState
@@ -434,6 +476,10 @@ fun App() {
             ?: selectedShot?.let { DrillGuideAim(it.targetBall.number, it.pocket.id) },
         cueTarget = activeRolling?.focusStep?.resultingLayout?.cueBall()?.position,
     )
+
+    // "Played" replaces Next on the step bar when the player has chosen to record what they played.
+    val recordsPlayedShots = storedPrefs.nextButtonMode == NextButtonMode.RECORD
+    val plannedRestMarker = tableUpdate?.plannedCueRest
 
     fun navigateToTab(tab: PrimaryTab) {
         lastPrimaryTab = tab
@@ -464,6 +510,11 @@ fun App() {
     }
 
     fun handleMoveBall(ballNumber: Int, newPosition: Vec2) {
+        // While the balls are placed after a shot the move belongs to the working table; the plan is left alone.
+        tableUpdate?.let { update ->
+            tableUpdate = update.moveBall(ballNumber, newPosition)
+            return
+        }
         // Moving a ball while a later shot is shown makes that table the new start of the plan; the group an
         // accepted 8-ball shot assigned stays with it.
         val focus = activeRolling
@@ -550,6 +601,8 @@ fun App() {
         tableSpec: TableSpec = currentLayout.table,
         mode: AppDisplayMode = displayMode,
         planLength: DefaultPlanLength? = storedPrefs.defaultPlanLength,
+        nextButtonMode: NextButtonMode = storedPrefs.nextButtonMode,
+        playedTipSeen: Boolean = storedPrefs.playedTipSeen,
     ) {
         val next = storedPrefs.copy(
             hasCompletedSetup = hasCompletedSetup,
@@ -560,9 +613,94 @@ fun App() {
             tableSizePreset = TableSizePreset.fromTableSpec(tableSpec),
             displayMode = mode,
             defaultPlanLength = planLength,
+            nextButtonMode = nextButtonMode,
+            playedTipSeen = playedTipSeen,
         )
         storedPrefs = next
         setupStore.save(next)
+    }
+
+    /** Balls added or taken off through the Edit Balls tray: on the working table while it is being placed, else on the session. */
+    fun editBalls(edit: (TableLayout) -> TableLayout) {
+        val update = tableUpdate
+        if (update != null) {
+            tableUpdate = update.editBalls(edit)
+        } else {
+            tableSession = tableSession.editBalls(edit)
+            hasActiveSession = true
+        }
+    }
+
+    fun handlePlayed() {
+        val focus = activeRolling ?: return
+        val step = focus.focusStep ?: return
+        if (planSession.isBusy || focus.isRackComplete || tableUpdate != null) return
+        playedSheet = PlayedSheetState(step = step, layoutBefore = focus.focusLayout, rulesBefore = focus.focusRules)
+        if (!storedPrefs.playedTipSeen) persistSetupPreferences(playedTipSeen = true)
+    }
+
+    fun startTableUpdate() {
+        val sheet = playedSheet ?: return
+        val made = sheet.made ?: return
+        tableUpdate = TableUpdateSession.start(sheet.step, sheet.layoutBefore, sheet.rulesBefore, made, sheet.missReason)
+        playedSheet = null
+    }
+
+    fun skipPlayedShot() {
+        // Exactly what Next does; nothing is recorded.
+        playedSheet = null
+        handleNextStep()
+    }
+
+    @OptIn(ExperimentalUuidApi::class)
+    fun finishTableUpdate() {
+        val update = tableUpdate ?: return
+        // A sample table is not stored, so a shot played on one is not tied to it.
+        val tableId = tableSession.activeProfileId?.takeIf { it !in sampleTableProfileIds }
+        val result = update.finish(
+            profile = playerProfile,
+            tableProfileId = tableId,
+            id = Uuid.random().toString(),
+            nowEpochMs = currentEpochMillis(),
+        )
+        tableUpdate = null
+        // The real table is the new start of the plan: the accepted shots are dropped when the planner restarts from it.
+        tableSession = tableSession.afterPlayedShot(result.layoutAfter, result.rulesAfter)
+        hasActiveSession = true
+        selectedShotIndex = 0
+        planRestartToken += 1
+        val stored = ShotAttemptPayloads.toStored(result.record)
+        scope.launch {
+            val saved = try {
+                withContext(Dispatchers.Default) { runoutStorage.shotHistory.add(stored) }
+                true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                false
+            }
+            snackbarHostState.showSnackbar(
+                message = if (saved) {
+                    shotRecordedMessage(displayMode, result.cueRestComparison)
+                } else {
+                    "Couldn't save the shot on this device"
+                },
+                duration = SnackbarDuration.Short,
+            )
+        }
+    }
+
+    fun cancelTableUpdate() {
+        tableUpdate = null
+        // The plan on screen is as it was. Only when something else changed the table meanwhile (the effect above
+        // skipped its restart while the balls were being placed) is the plan restarted.
+        if (activeRolling == null) planRestartToken += 1
+    }
+
+    val tableUpdateUi = if (tableUpdate != null) {
+        TableUpdateUi(onCancel = ::cancelTableUpdate, onDone = ::finishTableUpdate)
+    } else {
+        null
     }
 
     CompositionLocalProvider(LocalRunoutStorage provides runoutStorage) {
@@ -658,13 +796,15 @@ fun App() {
                     lastPrimaryTab = lastPrimaryTab,
                     isFullscreenTableShowing = showFullscreenLandscape,
                     isDrawerOpen = drawerState.isOpen,
-                    isSheetOpen = showGameSetupSheet || showEditBallsSheet || showShotOptionsSheet || showQuickSpinSheet,
+                    isSheetOpen = showGameSetupSheet || showEditBallsSheet || showShotOptionsSheet || showQuickSpinSheet ||
+                        playedSheet != null,
                     drillGuideStep = drillGuideState.step,
                 ),
             )
             PlatformBackHandler(enabled = backAction != BackAction.LeaveApp) {
                 when (backAction) {
                     BackAction.CloseSheet -> {
+                        playedSheet = null
                         showGameSetupSheet = false
                         showEditBallsSheet = false
                         showShotOptionsSheet = false
@@ -682,6 +822,12 @@ fun App() {
                     is BackAction.Navigate -> goToRoute(backAction.route)
                     BackAction.LeaveApp -> Unit
                 }
+            }
+            // Back while the balls are being placed after a shot cancels the update; nothing is recorded.
+            PlatformBackHandler(
+                enabled = tableUpdate != null && playedSheet == null && activeRoute == ActiveRoute.MainTab(PrimaryTab.PLAN),
+            ) {
+                cancelTableUpdate()
             }
 
             if (showFullscreenLandscape) {
@@ -739,6 +885,10 @@ fun App() {
                     onUpdateCustomTip = ::handleUpdateSandboxTip,
                     onSelectSpeedUnits = ::handleUpdateSandboxSpeed,
                     onResetSandboxDefaults = ::resetSandboxToPlanDefaults,
+                    onPlayed = if (recordsPlayedShots) ::handlePlayed else null,
+                    showPlayedTip = !storedPrefs.playedTipSeen,
+                    tableUpdateUi = tableUpdateUi,
+                    plannedRestMarker = plannedRestMarker,
                 )
 
                 SnackbarHost(
@@ -1231,7 +1381,7 @@ fun App() {
                             PrimaryTab.PLAN -> RunoutPracticeScreen(
                                 displayMode = displayMode,
                                 currentLayout = displayedLayout,
-                                totalObjectBallsCount = currentLayout.objectBalls().size,
+                                totalObjectBallsCount = (tableUpdate?.layout ?: currentLayout).objectBalls().size,
                                 rulesState = rulesState,
                                 onSelectRules = { nextRules ->
                                     tableSession = tableSession.withRules(nextRules)
@@ -1251,8 +1401,7 @@ fun App() {
                                 playerProfile = playerProfile,
                                 ballSetProfile = ballSetProfile,
                                 onAddMissingBall = { ballNumber ->
-                                    tableSession = tableSession.editBalls { SampleLayouts.addMissingBall(it, ballNumber) }
-                                    hasActiveSession = true
+                                    editBalls { SampleLayouts.addMissingBall(it, ballNumber) }
                                 },
                                 onMoveBall = ::handleMoveBall,
                                 isDraggingBall = isDraggingBall,
@@ -1298,6 +1447,10 @@ fun App() {
                                     tableSession = tableSession.withCloth(updatedCloth)
                                     hasActiveSession = true
                                 },
+                                onPlayed = if (recordsPlayedShots) ::handlePlayed else null,
+                                showPlayedTip = !storedPrefs.playedTipSeen,
+                                tableUpdateUi = tableUpdateUi,
+                                plannedRestMarker = plannedRestMarker,
                             )
 
                             PrimaryTab.LEARN -> LearnHubScreen(
@@ -1442,6 +1595,31 @@ fun App() {
                                 selectedHorizon = choice.option
                                 persistSetupPreferences(planLength = choice)
                             },
+                            nextButtonMode = storedPrefs.nextButtonMode,
+                            onNextButtonModeChange = { mode ->
+                                playedSheet = null
+                                tableUpdate = null
+                                persistSetupPreferences(nextButtonMode = mode)
+                            },
+                            onDeleteShotHistory = {
+                                scope.launch {
+                                    val deleted = try {
+                                        withContext(Dispatchers.Default) {
+                                            runoutStorage.shotHistory.deleteAll()
+                                            runoutStorage.tableFeedback.deleteAll()
+                                        }
+                                        true
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (failure: Exception) {
+                                        false
+                                    }
+                                    snackbarHostState.showSnackbar(
+                                        message = if (deleted) "Shot history deleted" else "Couldn't delete the shot history",
+                                        duration = SnackbarDuration.Short,
+                                    )
+                                }
+                            },
                         )
 
                         ActiveRoute.AboutLegal -> AboutLegalScreen(
@@ -1550,18 +1728,31 @@ fun App() {
 
         if (showEditBallsSheet) {
             EditBallsSheet(
-                currentLayout = currentLayout,
+                currentLayout = tableUpdate?.layout ?: currentLayout,
                 ballSet = ballSetProfile,
                 onToggleBall = { num ->
-                    tableSession = tableSession.editBalls { SampleLayouts.toggleObjectBall(it, num) }
-                    hasActiveSession = true
+                    editBalls { SampleLayouts.toggleObjectBall(it, num) }
                 },
                 onAddMissingCueBall = {
-                    tableSession = tableSession.editBalls { SampleLayouts.addMissingBall(it, 0) }
-                    hasActiveSession = true
+                    editBalls { SampleLayouts.addMissingBall(it, 0) }
                 },
                 onRequestReset = { showResetConfirmDialog = true },
                 onDismiss = { showEditBallsSheet = false },
+            )
+        }
+
+        playedSheet?.let { sheet ->
+            TableUpdateSheet(
+                title = tableUpdateTitle(sheet.step),
+                made = sheet.made,
+                missReason = sheet.missReason,
+                onMadeChange = { made ->
+                    playedSheet = sheet.copy(made = made, missReason = if (made) null else sheet.missReason)
+                },
+                onMissReasonChange = { reason -> playedSheet = sheet.copy(missReason = reason) },
+                onMoveBalls = ::startTableUpdate,
+                onSkip = if (activeRolling?.canAdvance == true) ::skipPlayedShot else null,
+                onDismiss = { playedSheet = null },
             )
         }
 
@@ -1706,11 +1897,17 @@ fun RunoutPracticeScreen(
     onSelectSpeedUnits: (Double?) -> Unit = {},
     onResetSandboxDefaults: () -> Unit = {},
     onUpdateClothParams: (ClothParams) -> Unit,
+    onPlayed: (() -> Unit)? = null,
+    showPlayedTip: Boolean = false,
+    tableUpdateUi: TableUpdateUi? = null,
+    plannedRestMarker: Vec2? = null,
     modifier: Modifier = Modifier,
 ) {
     val activePlan = rollingPlan?.window
     val activeStep = rollingPlan?.focusStep
     val activeTargetPocketId = activeStep?.pocketId ?: selectedShot?.pocket?.id
+    // While the balls are being moved after a shot, the table shows the player's balls only: no plan lines, no pocket picks.
+    val isUpdatingTable = tableUpdateUi != null
     // The plan from the focused shot, then the other routes the planner found for that shot.
     val routePlans = remember(rollingPlan) {
         listOfNotNull(rollingPlan?.window) + rollingPlan?.alternatives.orEmpty()
@@ -1774,32 +1971,37 @@ fun RunoutPracticeScreen(
                         .padding(RunoutSpacing.Card),
                     verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
                 ) {
+                    if (tableUpdateUi != null) {
+                        TableUpdateBanner(ui = tableUpdateUi)
+                    }
+
                     PoolTableCanvas(
                         layout = currentLayout,
-                        selectedShot = selectedShot,
+                        selectedShot = if (isUpdatingTable) null else selectedShot,
                         modifier = Modifier.fillMaxWidth(),
                         ballSet = ballSetProfile,
                         onMoveBall = onMoveBall,
                         onDragStateChanged = onDragStateChanged,
                         visibleSpins = visibleSpins,
-                        activeRunoutPlan = activePlan,
+                        activeRunoutPlan = if (isUpdatingTable) null else activePlan,
                         // The window starts at the focused shot: one line set in Step mode, all of it in All mode.
                         focusedStepIndex = if (showAllStepsOverlay) null else 0,
                         isDraggingBall = isDraggingBall,
-                        availablePockets = if (planningReadiness.isReady) playablePockets else emptyList(),
-                        onSelectPocket = if (planningReadiness.isReady) { pocketId ->
+                        availablePockets = if (planningReadiness.isReady && !isUpdatingTable) playablePockets else emptyList(),
+                        onSelectPocket = if (planningReadiness.isReady && !isUpdatingTable) { pocketId ->
                             onSelectPocketOverride(if (customPocketOverride == pocketId) null else pocketId)
                         } else null,
-                        onTapCueBall = if (planningReadiness.isReady) onToggleCueSandbox else null,
-                        highlightCueBall = showCueSandboxPanel || hasSandboxOverrides,
+                        onTapCueBall = if (planningReadiness.isReady && !isUpdatingTable) onToggleCueSandbox else null,
+                        highlightCueBall = !isUpdatingTable && (showCueSandboxPanel || hasSandboxOverrides),
                         showHeatZone = displayMode == AppDisplayMode.PRO && showHeatZone,
                         showLandingCloud = if (displayMode == AppDisplayMode.SIMPLE) true else showLandingCloud,
                         displayMode = displayMode,
                         onToggleFullscreen = onEnterFullscreen,
-                        fallbackAdvice = fallbackAdvice,
+                        fallbackAdvice = if (isUpdatingTable) null else fallbackAdvice,
+                        plannedRestMarker = plannedRestMarker,
                     )
 
-                    if (planningReadiness.isReady) {
+                    if (planningReadiness.isReady && !isUpdatingTable) {
                         StepPlaybackControlBar(
                             rollingPlan = rollingPlan,
                             selectedShot = selectedShot,
@@ -1813,6 +2015,8 @@ fun RunoutPracticeScreen(
                             onResetStep = onResetStep,
                             onTapCueHitGuide = onToggleCueSandbox,
                             fallbackAdvice = fallbackAdvice,
+                            onPlayed = onPlayed,
+                            showPlayedTip = showPlayedTip,
                         )
 
                         if (rollingPlan != null && (playablePockets.size > 1 || customPocketOverride != null)) {
@@ -1879,6 +2083,7 @@ fun RunoutPracticeScreen(
                     ) {
                         Text(
                             text = when {
+                                isUpdatingTable -> "Drag balls to where they stopped • Done records the shot"
                                 isDraggingBall -> "Release ball to re-plan"
                                 isPlanning -> "Updating runout plan…"
                                 playablePockets.size > 1 && rollingPlan != null ->
@@ -1895,7 +2100,7 @@ fun RunoutPracticeScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        if (hasSandboxOverrides) {
+                        if (hasSandboxOverrides && !isUpdatingTable) {
                             FilterChip(
                                 selected = true,
                                 onClick = onResetSandboxDefaults,
@@ -1909,7 +2114,7 @@ fun RunoutPracticeScreen(
                                     )
                                 },
                             )
-                        } else if (displayMode == AppDisplayMode.PRO && showHeatZone) {
+                        } else if (displayMode == AppDisplayMode.PRO && showHeatZone && !isUpdatingTable) {
                             Text(
                                 text = "Heat Zone ON",
                                 style = MaterialTheme.typography.labelSmall,

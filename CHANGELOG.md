@@ -2,6 +2,12 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.14] - 2026-11-28
+
+### Added
+- **Record What You Played:** Turn on "Record what I played" in Defaults and Next becomes Played ›. After a shot, say whether it dropped (and, if you like, why it missed), drag the balls to where they stopped, and the plan continues from the real table. Each shot you record is kept only on your device, as ball positions and numbers.
+- **Delete My Shot History:** A Defaults button deletes every recorded shot and table note after you confirm.
+
 ## [0.2.13] - 2026-11-28
 
 ### Improved

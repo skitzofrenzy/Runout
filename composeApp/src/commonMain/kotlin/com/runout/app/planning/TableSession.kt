@@ -115,6 +115,14 @@ internal data class TableSession(
         copy(layout = layout, rules = rules, activeProfileId = null, presetIndex = -1)
 
     /**
+     * The table the player reports after playing a planned shot: [layout] and [rules] are the new start of the plan.
+     * Unlike [loadLayout] the table itself stays the one in use (its calibration profile, cloth and pocket size are
+     * kept); only the balls and the rules change.
+     */
+    fun afterPlayedShot(layout: TableLayout, rules: GameRulesState): TableSession =
+        copy(layout = layout.copy(table = table), rules = rules, presetIndex = -1)
+
+    /**
      * A confirmed photo scan: [scanned] holds the detected balls on the table the scan screen chose. The table in use
      * keeps its calibration profile, cloth, ball contact and pocket size; only the balls are replaced. When the scanned
      * table is another size of the same kind, the table takes that size (the cut, cloth and contact are kept, and the

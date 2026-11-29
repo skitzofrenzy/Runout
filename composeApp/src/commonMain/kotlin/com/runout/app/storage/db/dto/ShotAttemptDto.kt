@@ -1,0 +1,200 @@
+package com.runout.app.storage.db.dto
+
+import com.runout.app.storage.StoredShotAttempt
+import com.runout.engine.model.GameType
+import com.runout.engine.model.PocketPreset
+import com.runout.engine.profile.BallSpot
+import com.runout.engine.profile.LayoutSnapshot
+import com.runout.engine.profile.MissReason
+import com.runout.engine.profile.PlannedShotSnapshot
+import com.runout.engine.profile.ShotAttemptRecord
+import com.runout.engine.profile.ShotOutcome
+import com.runout.engine.profile.UpdateSource
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
+
+/**
+ * The versioned JSON of one shot record, the `payload` column of `shot_attempt`. Only positions in metres, ball numbers,
+ * probabilities and enum names are written: no identifier of a person, image or free text. Enums travel by name so a
+ * reader built later can still decode a record written by an earlier build.
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class ShotAttemptDto(
+    @EncodeDefault val v: Int = PAYLOAD_SCHEMA_VERSION,
+    val id: String,
+    val recordedAtEpochMs: Long,
+    val tableProfileId: String? = null,
+    val gameType: String,
+    val tableLengthMeters: Double,
+    val tableWidthMeters: Double,
+    val pocketPreset: String,
+    val layoutBefore: LayoutSnapshotDto,
+    val planned: PlannedShotDto,
+    val outcome: ShotOutcomeDto,
+    val source: String,
+    val aimErrorStdRadAtTime: Double,
+    val speedAccuracySlopeAtTime: Double,
+) {
+    /** The record this payload holds; throws when the game, pocket preset or source is not one this build knows. */
+    fun toDomain(): ShotAttemptRecord = ShotAttemptRecord(
+        id = id,
+        recordedAtEpochMs = recordedAtEpochMs,
+        tableProfileId = tableProfileId,
+        gameType = GameType.valueOf(gameType),
+        tableLengthMeters = tableLengthMeters,
+        tableWidthMeters = tableWidthMeters,
+        pocketPreset = PocketPreset.valueOf(pocketPreset),
+        layoutBefore = layoutBefore.toDomain(),
+        planned = planned.toDomain(),
+        outcome = outcome.toDomain(),
+        source = UpdateSource.valueOf(source),
+        aimErrorStdRadAtTime = aimErrorStdRadAtTime,
+        speedAccuracySlopeAtTime = speedAccuracySlopeAtTime,
+    )
+
+    companion object {
+        fun fromDomain(r: ShotAttemptRecord): ShotAttemptDto = ShotAttemptDto(
+            v = PAYLOAD_SCHEMA_VERSION,
+            id = r.id,
+            recordedAtEpochMs = r.recordedAtEpochMs,
+            tableProfileId = r.tableProfileId,
+            gameType = r.gameType.name,
+            tableLengthMeters = r.tableLengthMeters,
+            tableWidthMeters = r.tableWidthMeters,
+            pocketPreset = r.pocketPreset.name,
+            layoutBefore = LayoutSnapshotDto.fromDomain(r.layoutBefore),
+            planned = PlannedShotDto.fromDomain(r.planned),
+            outcome = ShotOutcomeDto.fromDomain(r.outcome),
+            source = r.source.name,
+            aimErrorStdRadAtTime = r.aimErrorStdRadAtTime,
+            speedAccuracySlopeAtTime = r.speedAccuracySlopeAtTime,
+        )
+    }
+}
+
+@Serializable
+data class BallSpotDto(
+    val number: Int,
+    val x: Double,
+    val y: Double,
+) {
+    fun toDomain(): BallSpot = BallSpot(number = number, x = x, y = y)
+
+    companion object {
+        fun fromDomain(s: BallSpot): BallSpotDto = BallSpotDto(number = s.number, x = s.x, y = s.y)
+    }
+}
+
+@Serializable
+data class LayoutSnapshotDto(
+    val balls: List<BallSpotDto>,
+) {
+    fun toDomain(): LayoutSnapshot = LayoutSnapshot(balls.map { it.toDomain() })
+
+    companion object {
+        fun fromDomain(l: LayoutSnapshot): LayoutSnapshotDto = LayoutSnapshotDto(l.balls.map { BallSpotDto.fromDomain(it) })
+    }
+}
+
+@Serializable
+data class PlannedShotDto(
+    val targetBall: Int,
+    val pocketIndex: Int,
+    val cueSpeedMps: Double,
+    val tipSide: Double,
+    val tipVertical: Double,
+    val cutAngleRad: Double,
+    val cueToObjectMeters: Double,
+    val objectToPocketMeters: Double,
+    val plannedMakeProbability: Double,
+    val plannedPositionProbability: Double? = null,
+    val plannedCueRest: BallSpotDto? = null,
+) {
+    fun toDomain(): PlannedShotSnapshot = PlannedShotSnapshot(
+        targetBall = targetBall,
+        pocketIndex = pocketIndex,
+        cueSpeedMps = cueSpeedMps,
+        tipSide = tipSide,
+        tipVertical = tipVertical,
+        cutAngleRad = cutAngleRad,
+        cueToObjectMeters = cueToObjectMeters,
+        objectToPocketMeters = objectToPocketMeters,
+        plannedMakeProbability = plannedMakeProbability,
+        plannedPositionProbability = plannedPositionProbability,
+        plannedCueRest = plannedCueRest?.toDomain(),
+    )
+
+    companion object {
+        fun fromDomain(p: PlannedShotSnapshot): PlannedShotDto = PlannedShotDto(
+            targetBall = p.targetBall,
+            pocketIndex = p.pocketIndex,
+            cueSpeedMps = p.cueSpeedMps,
+            tipSide = p.tipSide,
+            tipVertical = p.tipVertical,
+            cutAngleRad = p.cutAngleRad,
+            cueToObjectMeters = p.cueToObjectMeters,
+            objectToPocketMeters = p.objectToPocketMeters,
+            plannedMakeProbability = p.plannedMakeProbability,
+            plannedPositionProbability = p.plannedPositionProbability,
+            plannedCueRest = p.plannedCueRest?.let { BallSpotDto.fromDomain(it) },
+        )
+    }
+}
+
+@Serializable
+data class ShotOutcomeDto(
+    val made: Boolean? = null,
+    val missReason: String? = null,
+    val actualCueRest: BallSpotDto? = null,
+    val layoutAfter: LayoutSnapshotDto? = null,
+) {
+    /** A miss reason this build does not know reads as no reason given. */
+    fun toDomain(): ShotOutcome = ShotOutcome(
+        made = made,
+        missReason = missReason?.let { name -> MissReason.entries.firstOrNull { it.name == name } },
+        actualCueRest = actualCueRest?.toDomain(),
+        layoutAfter = layoutAfter?.toDomain(),
+    )
+
+    companion object {
+        fun fromDomain(o: ShotOutcome): ShotOutcomeDto = ShotOutcomeDto(
+            made = o.made,
+            missReason = o.missReason?.name,
+            actualCueRest = o.actualCueRest?.let { BallSpotDto.fromDomain(it) },
+            layoutAfter = o.layoutAfter?.let { LayoutSnapshotDto.fromDomain(it) },
+        )
+    }
+}
+
+/** Encoding of a [ShotAttemptRecord] into the `payload` of a [StoredShotAttempt] and back. */
+object ShotAttemptPayloads {
+    /** The versioned JSON of [record]. */
+    fun encode(record: ShotAttemptRecord): String =
+        StoragePayloads.json.encodeToString(ShotAttemptDto.serializer(), ShotAttemptDto.fromDomain(record))
+
+    /** The record in [payload]; throws when the JSON is malformed or names a value this build does not know. */
+    fun decode(payload: String): ShotAttemptRecord =
+        StoragePayloads.json.decodeFromString(ShotAttemptDto.serializer(), payload).toDomain()
+
+    /** The record in [payload], or `null` when it cannot be read. */
+    fun decodeOrNull(payload: String): ShotAttemptRecord? =
+        try {
+            decode(payload)
+        } catch (_: IllegalArgumentException) {
+            // Malformed JSON and unknown enum names both surface as IllegalArgumentException subclasses.
+            null
+        }
+
+    /** [record] as a database row: the columns the table indexes, and the payload. */
+    fun toStored(record: ShotAttemptRecord): StoredShotAttempt = StoredShotAttempt(
+        id = record.id,
+        recordedAtEpochMs = record.recordedAtEpochMs,
+        tableProfileId = record.tableProfileId,
+        gameType = record.gameType.name,
+        made = record.made,
+        source = record.source.name,
+        payloadJson = encode(record),
+    )
+}

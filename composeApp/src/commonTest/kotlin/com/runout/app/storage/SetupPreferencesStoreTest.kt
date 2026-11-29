@@ -418,4 +418,21 @@ class SetupPreferencesStoreTest {
             assertEquals(maxUnits, prefs.toPlayerProfile().maxSuggestedSpeedUnits, level.name)
         }
     }
+
+    @Test
+    fun thePlayedTipFlagDefaultsToNotSeenRoundTripsAndIsAStoredKey() {
+        assertFalse(SavedSetupPreferences().playedTipSeen)
+        assertEquals("played_tip_seen", SavedSetupPreferences.KEY_PLAYED_TIP_SEEN)
+        assertTrue(SavedSetupPreferences.KEY_PLAYED_TIP_SEEN in SavedSetupPreferences.ALL_KEYS)
+
+        val seen = SavedSetupPreferences(hasCompletedSetup = true, nextButtonMode = NextButtonMode.RECORD, playedTipSeen = true)
+        val encoded = seen.toKeyValueMap()
+        assertEquals("true", encoded[SavedSetupPreferences.KEY_PLAYED_TIP_SEEN])
+        assertEquals(seen, SavedSetupPreferences.fromKeyValueMap(encoded))
+
+        val without = encoded - SavedSetupPreferences.KEY_PLAYED_TIP_SEEN
+        assertFalse(assertNotNull(SavedSetupPreferences.fromKeyValueMap(without)).playedTipSeen)
+        val unreadable = encoded + (SavedSetupPreferences.KEY_PLAYED_TIP_SEEN to "yes")
+        assertFalse(assertNotNull(SavedSetupPreferences.fromKeyValueMap(unreadable)).playedTipSeen)
+    }
 }

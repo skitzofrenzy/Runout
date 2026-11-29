@@ -12,10 +12,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.moveBy
+import androidx.compose.ui.test.up
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -28,6 +43,22 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.runout.app.App
+import com.runout.app.AppContent
+import com.runout.app.legal.LegalConfig
+import com.runout.app.storage.NextButtonMode
+import com.runout.app.storage.RunoutStorage
+import com.runout.app.storage.SavedSetupPreferences
+import com.runout.app.storage.SetupPreferencesStore
+import com.runout.app.storage.TableSizePreset
+import com.runout.app.storage.db.dto.ShotAttemptPayloads
+import com.runout.engine.planner.RollingPlanState
+import com.runout.engine.planner.RollingRunoutPlanner
+import com.runout.engine.profile.UpdateSource
+import kotlin.math.hypot
+import kotlinx.coroutines.runBlocking
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import com.runout.app.legal.AboutLegalScreen
 import com.runout.app.legal.LegalCopy
 import com.runout.app.navigation.DrillGuideSource
@@ -492,4 +523,298 @@ class CoreFeaturesComposeUiTest {
         composeRule.onNodeWithText("Shot Options").performScrollTo().performClick()
         composeRule.waitForIdle()
     }
+
+    // ---- Played: update the table after a shot ----------------------------------------------------------------
+
+    private fun playedPrefs(mode: NextButtonMode = NextButtonMode.RECORD, tipSeen: Boolean = false) = SavedSetupPreferences(
+        hasCompletedSetup = true,
+        gameType = GameType.NINE_BALL,
+        tableSizePreset = TableSizePreset.NINE_FOOT,
+        defaultPlanLength = DefaultPlanLength.TWO,
+        nextButtonMode = mode,
+        playedTipSeen = tipSeen,
+    )
+
+    private fun launchApp(store: MemorySetupStore, storage: RunoutStorage) {
+        composeRule.setContent { AppContent(setupStore = store, runoutStorage = storage) }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Plan").onFirst().performClick()
+    }
+
+    private fun waitForEnabled(text: String) {
+        composeRule.waitUntil(timeoutMillis = 60_000L) {
+            composeRule.onAllNodes(hasText(text) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun waitForText(text: String, substring: Boolean = false) {
+        composeRule.waitUntil(timeoutMillis = 60_000L) {
+            composeRule.onAllNodes(hasText(text, substring = substring)).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    /**
+     * Clicks [text] in the bottom sheet through its click action: Robolectric delivers injected touches to the activity
+     * window, not to the sheet's own dialog window, so a touch click on a sheet control never arrives.
+     */
+    private fun clickInSheet(text: String) {
+        composeRule.onNodeWithText(text).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+    }
+
+    private fun waitForNoText(text: String) {
+        composeRule.waitUntil(timeoutMillis = 60_000L) {
+            composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    /** The plan the app starts from for [playedPrefs]: the same table, rules, player and plan length. */
+    private fun startingPlan(prefs: SavedSetupPreferences): RollingPlanState {
+        val scenario = SampleLayouts.all.first { it.rulesState.gameType == prefs.gameType }
+        return RollingRunoutPlanner.start(
+            layout = SampleLayouts.resizeTableLayout(scenario.layout, prefs.tableSizePreset.toTableSpec()),
+            rules = prefs.toRulesState(),
+            profile = prefs.toPlayerProfile(),
+            horizon = prefs.toPlanningHorizon().horizonShots,
+        )
+    }
+
+    private fun storedRecords(storage: RunoutStorage) =
+        runBlocking { storage.shotHistory.all() }.map { ShotAttemptPayloads.decode(it.payloadJson) }
+
+    @Test
+    fun playedFlowRecordsTheShotAndPlansAgainFromTheTableThePlayerLeft() {
+        val prefs = playedPrefs()
+        val store = MemorySetupStore(prefs)
+        val storage = RunoutStorage.inMemory()
+        val plan = startingPlan(prefs)
+        val firstStep = assertNotNull(plan.focusStep)
+        val plannedRest = assertNotNull(firstStep.resultingLayout?.cueBall()).position
+        launchApp(store, storage)
+
+        // RECORD mode: the bar offers Played, with the one-time tip under it.
+        waitForEnabled("Played ›")
+        composeRule.onNodeWithText("Played ›").assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        composeRule.onNodeWithText(PLAYED_TIP_TEXT).assertIsDisplayed()
+        assertTrue(composeRule.onAllNodes(hasContentDescription("Next shot")).fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithText("Played ›").performClick()
+
+        // The sheet: Move balls waits for Made or Missed; there is no photo button yet.
+        waitForText("Did it drop?")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Move balls on table").assertIsNotEnabled()
+        composeRule.onNodeWithText("Skip, don't record").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("Take a photo").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithText(tableUpdateTitle(firstStep)).assertIsDisplayed()
+        clickInSheet("Made")
+        composeRule.onNodeWithText("Made").assertIsSelected()
+        composeRule.onNodeWithText("Move balls on table").assertIsEnabled()
+        clickInSheet("Move balls on table")
+
+        // Update mode: the banner, no plan; the cue ball sits at the planned rest and can be dragged.
+        waitForText(TABLE_UPDATE_BANNER_TEXT)
+        composeRule.onNodeWithText("Cancel").assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Done").assertHeightIsAtLeast(48.dp)
+        val canvas = composeRule.onNodeWithTag(POOL_TABLE_CANVAS_TAG)
+        val size = canvas.fetchSemanticsNode().size
+        val geometry = computeTableCanvasGeometry(size.width.toFloat(), size.height.toFloat(), plan.baseLayout.table)
+        val cueOnScreen = geometry.toCanvasOffset(plannedRest)
+        canvas.performTouchInput {
+            down(cueOnScreen)
+            moveBy(Offset(30f, 0f))
+            moveBy(Offset(30f, 20f))
+            moveBy(Offset(30f, 20f))
+            up()
+        }
+        composeRule.waitForIdle()
+        // Nothing is recorded until Done.
+        assertEquals(0, runBlocking { storage.shotHistory.count() })
+
+        composeRule.onNodeWithText("Done").performClick()
+        composeRule.waitUntil(timeoutMillis = 30_000L) { runBlocking { storage.shotHistory.count() } == 1 }
+        waitForText("Shot recorded")
+        waitForNoText(TABLE_UPDATE_BANNER_TEXT)
+
+        val record = storedRecords(storage).single()
+        assertEquals(UpdateSource.DRAG, record.source)
+        assertEquals(true, record.made)
+        assertEquals(GameType.NINE_BALL, record.gameType)
+        assertEquals(firstStep.targetBall.number, record.planned.targetBall)
+        val actual = assertNotNull(record.outcome.actualCueRest)
+        val movedBy = hypot(actual.x - plannedRest.x, actual.y - plannedRest.y)
+        assertTrue("the dragged cue ball is recorded where it was left ($movedBy m from the plan)", movedBy in 0.03..0.5)
+        assertNull(record.outcome.layoutAfter?.spotOf(firstStep.targetBall.number))
+        assertTrue(store.saved.last().playedTipSeen)
+
+        // The plan starts again from the real table: the next shot is for the next ball, numbered from 1.
+        waitForEnabled("Played ›")
+        assertTrue(composeRule.onAllNodesWithText(PLAYED_TIP_TEXT).fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithText("Played ›").performClick()
+        waitForText("Did it drop?")
+        val secondTarget = firstStep.targetBall.number + 1
+        waitForText("Shot 1 · #$secondTarget into", substring = true)
+    }
+
+    @Test
+    fun playedCancelRecordsNothingAndSkipIsExactlyTodaysNext() {
+        val prefs = playedPrefs(tipSeen = true)
+        val storage = RunoutStorage.inMemory()
+        val firstStep = assertNotNull(startingPlan(prefs).focusStep)
+        launchApp(MemorySetupStore(prefs), storage)
+
+        waitForEnabled("Played ›")
+        assertTrue(composeRule.onAllNodesWithText(PLAYED_TIP_TEXT).fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithText("Played ›").performClick()
+        waitForText("Did it drop?")
+        clickInSheet("Missed")
+        // The reasons are optional and appear under Missed only.
+        for (label in listOf("Thin", "Thick", "Soft", "Hard", "Rattled")) {
+            composeRule.onNodeWithText(label).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        }
+        clickInSheet("Thin")
+        composeRule.onNodeWithText("Thin").assertIsSelected()
+        clickInSheet("Move balls on table")
+        waitForText(TABLE_UPDATE_BANNER_TEXT)
+
+        // Cancel: the table and the plan are as before, and nothing was recorded.
+        composeRule.onNodeWithText("Cancel").performClick()
+        waitForNoText(TABLE_UPDATE_BANNER_TEXT)
+        composeRule.waitForIdle()
+        assertEquals(0, runBlocking { storage.shotHistory.count() })
+        waitForEnabled("Played ›")
+        composeRule.onNodeWithText("Played ›").performClick()
+        waitForText("Did it drop?")
+        composeRule.onNodeWithText(tableUpdateTitle(firstStep)).assertIsDisplayed()
+
+        // Skip: the planned outcome is accepted like Next, the plan moves to the second shot, nothing is recorded.
+        clickInSheet("Skip, don't record")
+        waitForNoText("Did it drop?")
+        waitForText("Shot 2 · ", substring = true)
+        assertEquals(0, runBlocking { storage.shotHistory.count() })
+    }
+
+    @Test
+    fun previewModeKeepsNextAndNeverOffersPlayed() {
+        val storage = RunoutStorage.inMemory()
+        launchApp(MemorySetupStore(playedPrefs(mode = NextButtonMode.PREVIEW)), storage)
+
+        composeRule.waitUntil(timeoutMillis = 60_000L) {
+            composeRule.onAllNodes(hasContentDescription("Next shot") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(composeRule.onAllNodesWithText("Played ›").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText(PLAYED_TIP_TEXT).fetchSemanticsNodes().isEmpty())
+        composeRule.onNode(hasContentDescription("Next shot")).performClick()
+        waitForText("Shot 2 · ", substring = true)
+        assertTrue(composeRule.onAllNodesWithText("Did it drop?").fetchSemanticsNodes().isEmpty())
+        assertEquals(0, runBlocking { storage.shotHistory.count() })
+    }
+
+    @Test
+    fun playedControlsFitA384dpScreenWithTouchTargetsOfAtLeast48dp() {
+        val layout = nineBallRackLayout()
+        val step = assertNotNull(
+            RollingRunoutPlanner.start(layout, nineBallRackRules, PlayerProfile(), horizon = 3).focusStep,
+        )
+        composeRule.setContent {
+            MaterialTheme(colorScheme = RunoutDarkColorScheme) {
+                val session = remember { newPlanSession() }
+                LaunchedEffect(session) { session.run() }
+                LaunchedEffect(session) {
+                    session.submit(PlanCommand.Restart(layout, nineBallRackRules, PlayerProfile(), 3, false))
+                }
+                var made by remember { mutableStateOf<Boolean?>(false) }
+                Column(modifier = Modifier.width(384.dp)) {
+                    TableUpdateBanner(ui = TableUpdateUi(onCancel = {}, onDone = {}))
+                    StepPlaybackControlBar(
+                        rollingPlan = session.state,
+                        selectedShot = null,
+                        ballSetProfile = BallSetProfile.standardPool(),
+                        tableSpec = layout.table,
+                        showAllStepsOverlay = false,
+                        isPlanning = session.isBusy,
+                        onPrevStep = {},
+                        onNextStep = {},
+                        onToggleAllSteps = {},
+                        onResetStep = {},
+                        onPlayed = {},
+                        showPlayedTip = true,
+                    )
+                    TableUpdateSheetContent(
+                        title = tableUpdateTitle(step),
+                        made = made,
+                        missReason = null,
+                        onMadeChange = { made = it },
+                        onMissReasonChange = {},
+                        onMoveBalls = {},
+                        onSkip = {},
+                        onTakePhoto = {},
+                        onTableFeedback = {},
+                    )
+                }
+            }
+        }
+        waitForEnabled("Played ›")
+        composeRule.onNodeWithText("Played ›").assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        composeRule.onNodeWithText(PLAYED_TIP_TEXT).assertIsDisplayed()
+        composeRule.onNodeWithText(TABLE_UPDATE_BANNER_TEXT).assertIsDisplayed()
+        for (label in listOf("Cancel", "Done")) {
+            composeRule.onNodeWithText(label).assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        }
+        for (label in listOf("Made", "Missed", "Thin", "Thick", "Soft", "Hard", "Rattled", "Move balls on table", "Take a photo")) {
+            composeRule.onNodeWithText(label).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        }
+        composeRule.onNodeWithText("Skip, don't record").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Table feels off? Tell Runout how it plays").performScrollTo().assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun defaultsOffersTheNextButtonModeAndAConfirmedDeleteOfTheShotHistory() {
+        var mode by mutableStateOf(NextButtonMode.PREVIEW)
+        var deleted = 0
+        composeRule.setContent {
+            MaterialTheme(colorScheme = RunoutDarkColorScheme) {
+                Box(modifier = Modifier.width(384.dp).height(700.dp)) {
+                    DefaultsScreen(
+                        planLength = DefaultPlanLength.THREE,
+                        onPlanLengthChange = {},
+                        nextButtonMode = mode,
+                        onNextButtonModeChange = { mode = it },
+                        onDeleteShotHistory = { deleted += 1 },
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("Preview the plan").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Record what I played").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.waitForIdle()
+        assertEquals(NextButtonMode.RECORD, mode)
+
+        composeRule.onNodeWithText("Delete my shot history …").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.onNodeWithText("Delete all recorded shots and table notes?").assertIsDisplayed()
+        composeRule.onNodeWithText("Keep").assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, deleted)
+        assertTrue(composeRule.onAllNodesWithText("Delete all recorded shots and table notes?").fetchSemanticsNodes().isEmpty())
+
+        composeRule.onNodeWithText("Delete my shot history …").performClick()
+        composeRule.onNodeWithText("Delete").assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, deleted)
+    }
+}
+
+/** Setup preferences held in memory; every save is kept, and the terms are already accepted. */
+private class MemorySetupStore(initial: SavedSetupPreferences) : SetupPreferencesStore {
+    val saved = mutableListOf(initial)
+
+    override fun load(): SavedSetupPreferences = saved.last()
+
+    override fun save(preferences: SavedSetupPreferences) {
+        saved += preferences
+    }
+
+    override fun loadAcceptedTermsVersion(): String = LegalConfig.TERMS_VERSION
+
+    override fun saveAcceptedTermsVersion(version: String) = Unit
 }

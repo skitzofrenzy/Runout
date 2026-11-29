@@ -28,6 +28,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -125,11 +127,17 @@ fun FullscreenTableScreen(
     onResetSandboxDefaults: () -> Unit = {},
     fallbackAdvice: FallbackAdvice? = null,
     planError: String? = null,
+    onPlayed: (() -> Unit)? = null,
+    showPlayedTip: Boolean = false,
+    tableUpdateUi: TableUpdateUi? = null,
+    plannedRestMarker: Vec2? = null,
     modifier: Modifier = Modifier,
 ) {
     val activePlan = rollingPlan?.window
     val activeStep = rollingPlan?.focusStep
     val activeTargetPocketId = activeStep?.pocketId ?: selectedShot?.pocket?.id
+    // While the balls are being moved after a shot, the table shows the player's balls only: no plan lines, no pocket picks.
+    val isUpdatingTable = tableUpdateUi != null
 
     Box(
         modifier = modifier
@@ -197,7 +205,7 @@ fun FullscreenTableScreen(
                         }
                     }
 
-                    if (rollingPlan != null && (playablePockets.size > 1 || customPocketOverride != null)) {
+                    if (!isUpdatingTable && rollingPlan != null && (playablePockets.size > 1 || customPocketOverride != null)) {
                         PocketSelectorStrip(
                             playablePockets = playablePockets,
                             activePocketId = activeTargetPocketId,
@@ -235,10 +243,14 @@ fun FullscreenTableScreen(
                     )
                 }
 
+                if (tableUpdateUi != null) {
+                    TableUpdateBanner(ui = tableUpdateUi)
+                }
+
                 // Expanded Pool Table Canvas
                 PoolTableCanvas(
                     layout = displayedLayout,
-                    selectedShot = selectedShot,
+                    selectedShot = if (isUpdatingTable) null else selectedShot,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
@@ -246,15 +258,15 @@ fun FullscreenTableScreen(
                     onMoveBall = onMoveBall,
                     onDragStateChanged = onDragStateChanged,
                     visibleSpins = visibleSpins,
-                    activeRunoutPlan = activePlan,
+                    activeRunoutPlan = if (isUpdatingTable) null else activePlan,
                     // The window starts at the focused shot: one line set in Step mode, all of it in All mode.
                     focusedStepIndex = if (showAllStepsOverlay) null else 0,
                     isDraggingBall = isDraggingBall,
-                    availablePockets = playablePockets,
-                    onSelectPocket = { pocketId ->
+                    availablePockets = if (isUpdatingTable) emptyList() else playablePockets,
+                    onSelectPocket = if (isUpdatingTable) null else { pocketId ->
                         onSelectPocketOverride(if (customPocketOverride == pocketId) null else pocketId)
                     },
-                    onTapCueBall = if (planningReadiness.isReady) onToggleCueSandbox else null,
+                    onTapCueBall = if (planningReadiness.isReady && !isUpdatingTable) onToggleCueSandbox else null,
                     highlightCueBall = showCueSandboxPanel || hasSandboxOverrides,
                     showHeatZone = displayMode == AppDisplayMode.PRO && showHeatZone,
                     showLandingCloud = if (displayMode == AppDisplayMode.SIMPLE) true else showLandingCloud,
@@ -262,25 +274,30 @@ fun FullscreenTableScreen(
                     fitContainer = true,
                     isFullscreen = true,
                     onToggleFullscreen = onToggleFullscreen,
-                    fallbackAdvice = fallbackAdvice,
+                    fallbackAdvice = if (isUpdatingTable) null else fallbackAdvice,
+                    plannedRestMarker = plannedRestMarker,
                 )
 
-                // Floating Prev / Next Step Playback Bar
-                StepPlaybackControlBar(
-                    rollingPlan = rollingPlan,
-                    selectedShot = selectedShot,
-                    ballSetProfile = ballSetProfile,
-                    tableSpec = displayedLayout.table,
-                    showAllStepsOverlay = showAllStepsOverlay,
-                    isPlanning = isPlanning,
-                    onPrevStep = onPrevStep,
-                    onNextStep = onNextStep,
-                    onToggleAllSteps = onToggleAllStepsOverlay,
-                    onResetStep = onResetStep,
-                    onTapCueHitGuide = onToggleCueSandbox,
-                    fallbackAdvice = fallbackAdvice,
-                    compactLandscape = true,
-                )
+                // Floating Prev / Next Step Playback Bar; the banner above the table takes its place while balls are moved.
+                if (!isUpdatingTable) {
+                    StepPlaybackControlBar(
+                        rollingPlan = rollingPlan,
+                        selectedShot = selectedShot,
+                        ballSetProfile = ballSetProfile,
+                        tableSpec = displayedLayout.table,
+                        showAllStepsOverlay = showAllStepsOverlay,
+                        isPlanning = isPlanning,
+                        onPrevStep = onPrevStep,
+                        onNextStep = onNextStep,
+                        onToggleAllSteps = onToggleAllStepsOverlay,
+                        onResetStep = onResetStep,
+                        onTapCueHitGuide = onToggleCueSandbox,
+                        fallbackAdvice = fallbackAdvice,
+                        compactLandscape = true,
+                        onPlayed = onPlayed,
+                        showPlayedTip = showPlayedTip,
+                    )
+                }
             }
 
             // Collapsible Live Cue-Ball Sandbox Panel side-by-side with table
@@ -490,6 +507,10 @@ private fun FullscreenRailButton(
  * while the planner is working, and Next also while the focused shot cannot be accepted (the reason is shown under
  * the bar). Below the controls a strip lists the accepted shots (locked), the focused shot and the ones planned after
  * it, marking the shots a re-plan changed.
+ *
+ * With [onPlayed] set the Next button reads "Played ›" and calls [onPlayed] instead of [onNextStep]: the player says what
+ * really happened rather than accepting the planned outcome. It is on offer for any shot on screen, since the shot may
+ * be played whether or not the plan could move on from it. [showPlayedTip] adds the one-line tip under the bar.
  */
 @Composable
 fun StepPlaybackControlBar(
@@ -506,6 +527,8 @@ fun StepPlaybackControlBar(
     onTapCueHitGuide: (() -> Unit)? = null,
     compactLandscape: Boolean = false,
     fallbackAdvice: FallbackAdvice? = null,
+    onPlayed: (() -> Unit)? = null,
+    showPlayedTip: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val steps = rollingPlan?.window?.steps.orEmpty()
@@ -514,6 +537,7 @@ fun StepPlaybackControlBar(
     val isRackComplete = rollingPlan?.isRackComplete == true
     val canGoBack = rollingPlan?.canGoBack == true && !isPlanning
     val canAdvance = rollingPlan?.canAdvance == true && !isPlanning
+    val canPlay = currentStep != null && !isRackComplete && !isPlanning
     // Why Next is unavailable for a shot that is on screen (a miss, a scratch, a cue ball that stops short).
     val refusal = if (rollingPlan != null && currentStep != null && !isRackComplete && !isPlanning) {
         RollingRunoutPlanner.advanceRefusal(rollingPlan)
@@ -720,29 +744,33 @@ fun StepPlaybackControlBar(
                     )
                 }
 
-                FilledTonalIconButton(
-                    onClick = onNextStep,
-                    enabled = canAdvance,
-                    modifier = Modifier
-                        .defaultMinSize(
-                            minWidth = RunoutSpacing.MinTouchTarget,
-                            minHeight = RunoutSpacing.MinTouchTarget,
+                if (onPlayed != null) {
+                    PlayedButton(onClick = onPlayed, enabled = canPlay)
+                } else {
+                    FilledTonalIconButton(
+                        onClick = onNextStep,
+                        enabled = canAdvance,
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = RunoutSpacing.MinTouchTarget,
+                                minHeight = RunoutSpacing.MinTouchTarget,
+                            )
+                            .semantics { contentDescription = "Next shot" },
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = RunoutColors.SurfaceLow,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    ) {
+                        RunoutVectorIcon(
+                            icon = RunoutIcon.NEXT,
+                            tint = if (canAdvance) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.size(18.dp),
                         )
-                        .semantics { contentDescription = "Next shot" },
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = RunoutColors.SurfaceLow,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                ) {
-                    RunoutVectorIcon(
-                        icon = RunoutIcon.NEXT,
-                        tint = if (canAdvance) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                        },
-                        modifier = Modifier.size(18.dp),
-                    )
+                    }
                 }
             }
 
@@ -786,7 +814,45 @@ fun StepPlaybackControlBar(
                     }
                 }
             }
+
+            if (onPlayed != null && showPlayedTip) {
+                Text(
+                    text = PLAYED_TIP_TEXT,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
+    }
+}
+
+/** The step bar's "Played ›" button: at least 48 dp square, as wide as its label needs. */
+@Composable
+private fun PlayedButton(onClick: () -> Unit, enabled: Boolean) {
+    FilledTonalButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier
+            .defaultMinSize(
+                minWidth = RunoutSpacing.MinTouchTarget,
+                minHeight = RunoutSpacing.MinTouchTarget,
+            ),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+    ) {
+        Text(
+            text = "Played ›",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
