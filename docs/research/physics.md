@@ -98,7 +98,7 @@ Inputs: cue speed, tip offset (side *a* and vertical *b*), cue elevation and aim
 
 ### Pockets
 
-- Each pocket is modelled by its mouth width, jaw (facing) angle and shelf depth.
+- Each pocket is modelled by its mouth width, jaw (facing) angle and shelf depth. Today the shelf depth only positions the hole; the shelf itself, the facings as walls and the fall edge are described in [Pockets: mouth, shelf and fall edge](#pockets-mouth-shelf-and-fall-edge).
 - A ball is pocketed if its centre crosses the mouth inside an acceptance window. The window narrows with the approach angle and with speed: fast balls that touch a jaw rattle out more often.
 - Pocket geometry differs a lot between bar tables, professional 9 ft tables and snooker tables, so it is part of the table profile.
 - **Implemented (`PocketSpec`, `PocketPreset`, `PocketGeometry.kt`).** A pocket is an opening cut into the cushions, not a circle on the corner: two jaw tips where the cushion noses end (corner tips *m/√2* along each rail from the corner, side tips *m/2* either side of the middle), the mouth between them (inside the nose rectangle for a corner, on the nose line for a side pocket), the facings at the tips at the facing angle, and the hole behind the nose line at the shelf depth. Presets: WPA tournament (4.5 in corners, 5 in sides, 142° / 104° facings, 1.75 in / 0.19 in shelves), a tighter pro cut, a looser bar box, and an approximate snooker cut (real snooker pockets have rounded falls). A `TableSpec` names the cut its pockets were built from (`pocketPreset`, `null` for a custom set) and its `kind` (pool or snooker); `withPocketPreset` and `withSize` rebuild the pockets consistently.
@@ -106,6 +106,92 @@ Inputs: cue speed, tip offset (side *a* and vertical *b*), cue elevation and aim
   - **Aim point:** where the window's bisector crosses the mouth line, which gives equal angular room on both sides. It is the middle of the mouth on the pocket's axis and stays within about a millimetre of it at other angles: the near tip needs a larger clearance angle, but seen obliquely the angular middle of the mouth falls toward the near tip, and the two nearly cancel.
   - **Jaw tolerance:** a fraction of the ball radius that rises linearly with arrival speed between 1 and 4 m/s: corners 0.60 → 1.05, sides 0.85 → 1.10. Below 1 a slow ball that brushes a facing still drops; above 1 a fast one that only just clears a point rattles out. At medium speed it puts the effective size of a pocket near the mouth less about two inches, the usual rule of thumb, and it narrows a corner approached along the rail by close to two to one between soft and firm, in line with published measurements. These are modelling values; calibrating them is owed.
   - **Capture on the real path:** the simulation checks every ball's closed-form path against each pocket: a corner mouth crossed on the cloth, or a cushion line reached where the nose is cut away by a mouth (for a side pocket that is the mouth moved one radius toward the table). There the ball drops if its line clears both tips by the tolerance for its speed at that moment, and it goes to the hole; otherwise it is a jaw hit and comes off the facing of the tip it passes closest to through the cushion impulse (off the tip itself if it is not moving into the facing). A cushion line inside a mouth gives no cushion bounce. A ball that starts past a capture line, or over the hole, is in the pocket.
+
+### Pockets: mouth, shelf and fall edge
+
+On a real table the slate does not stop at the mouth. It carries on between the facings up to the *fall edge*, where it ends in a vertical cut and the cloth is wrapped down over it. A ball can come to rest on that shelf, hang on the lip, or bounce between the facings before it drops. This section gives the numbers and the rule for that region, with the source of each number ([references](references.md)).
+
+**Terms**
+
+- **Mouth line:** the segment between the two jaw tips. The WPA measures the mouth "between opposing cushion noses where the direction changes into the pocket".
+- **Facing:** the rubber wall that runs back from each tip. Its angle *α* is the angle at the tip between the cushion nose (pointing away from the pocket) and the facing, measured through the cushion. The facing's angle to the pocket's centreline is *θ = α − 135°* for a corner pocket (Alciatore, TP B.15, eq. 2) and *α − 90°* for a side pocket. Both are positive for every preset, so the facings close in toward the back like a funnel.
+- **Shelf:** the slate between the mouth line and the fall edge. The WPA measures its depth from the middle of the mouth line to the vertical cut of the slate, bevel included.
+- **Throat:** the width between the facings where they end. With *c* the width of the cloth-covered cushion (WPA: 1⅞ to 2 in; TP B.15 uses 2 in) the facing is *ℓ = c / sin α* long and the throat is *t = m − 2ℓ sin θ* (TP B.15, eqs. 4 and 5).
+- **Fall edge:** where the slate ends, seen from above. No source gives its plan shape in words. Alciatore's pocket models (TP 3.5 to 3.8) draw it as an arc of radius *R_hole* whose nearest point to the table is on the pocket's axis, at the shelf depth *b* from the mouth line. Runout's `holeCenter` and `holeRadiusMeters` already have that form.
+
+#### The numbers per preset
+
+Lengths are millimetres, with the inches the sources use in brackets. "WPA" is the *Recommended Equipment Specifications* §9, "TP" is a technical proof by Alciatore, "Long" is Roger Long's article on pro-cut pockets (all in [references](references.md)). A number marked **estimate** has no published figure behind it.
+
+| Preset | Pocket | Mouth | Facing *α* (*θ*) | Shelf | Fall edge (*R_hole*) | Basis |
+|---|---|---|---|---|---|---|
+| Tournament | corner | 114.3 (4.5) | 142° (7°) | 44.5 (1.75) | arc, 69.9 (2.75) | Mouth: WPA allows 4.5–4.625 in (114.3–117.5). Angle: WPA 142°, tolerance 1°. Shelf: WPA allows 1–2.25 in (25.4–57.2); 1.75 in is a value inside that range, **estimate** (TP 3.6 uses 1.125 in). *R_hole*: TP 3.6 model parameter, not stated as measured. |
+| Tournament | side | 127.0 (5.0) | 104° (14°) | 4.8 (0.1875) | arc, 76.2 (3.0) | Mouth: WPA 5–5.125 in (127.0–130.2). Angle: WPA 104°, tolerance 1°; TP 3.5 uses a 14° wall angle. Shelf: WPA 0–0.375 in (0–9.5), and 0.1875 in is the *b* of TP 3.5. *R_hole*: TP 3.5 model parameter. |
+| Pro-cut | corner | 108.0 (4.25) | 143° (8°) | 57.2 (2.25) | arc, 69.9 | Mouth: **estimate**, below the WPA minimum. It stands for a tight or shimmed pocket (Alciatore notes that pockets are shimmed; Long: professional tables have narrow openings, narrow throats and deep shelves). Angle: **estimate**, the top of the WPA tolerance. Shelf: the WPA maximum; the deepest Long found was 2 in (50.8). |
+| Pro-cut | side | 123.8 (4.875) | 105° (15°) | 9.5 (0.375) | arc, 76.2 | Mouth and angle: **estimate**, as above. Shelf: the WPA maximum. |
+| Bar box | corner | 123.8 (4.875) | 141° (6°) | 25.4 (1.0) | arc, 69.9 | Mouth and angle: **estimate**. Alciatore: coin-operated tables are often out of specification with generous pockets, and he gives no figures. Long: casual-play tables have wide openings, wide throats and narrow shelves. Shelf: the WPA minimum; the narrowest Long found was ¾ in (19.1). |
+| Bar box | side | 136.5 (5.375) | 103° (13°) | 0 | arc, 76.2 | **Estimate**, as above. |
+| Snooker | corner | 86.0 | 140° (5°) | 30.0 | arc, 64.2 | **Estimate.** The WPBSA rules give no pocket size and the pocket templates are not public. 86 mm is the corner mouth one third-party model uses as a tournament convention, by its author's own account. Snooker jaws are curved (see below); straight facings are an approximation. *R_hole* is TP 3.6 scaled by the ball radius. |
+| Snooker | side | 100.0 | 100° (10°) | 10.0 | arc, 70.0 | **Estimate.** The same third-party model uses 96 mm and calls it its weakest figure; it also notes a 4 in (101.6) figure measured at the top of the cushion. Runout uses 105 today. |
+
+Derived from the table with *c* = 50.8 mm (2 in): the facing is 82.5 mm long for a Tournament corner and 52.4 mm for a Tournament side; the throat is 94.2 mm for the corner and 101.7 mm for the side (Pro-cut 84.5 and 96.6, Bar box 106.9 and 113.0, Snooker 72.2 and 87.1 with the pool cushion width, so only indicative). TP B.15's own worked example uses a 3.75 in throat for a 4.5 in mouth, close to the 3.71 in the formula gives at 142°. Every throat is wider than the ball (57.15 mm, 52.5 mm for snooker), so a ball cannot wedge between the facings.
+
+Two geometry facts follow from the table.
+
+- A Tournament corner's fall edge is 44.5 mm past the mouth line, while the corner of the nose rectangle is *m/2* = 57.2 mm past it. The whole shelf lies inside the nose rectangle, 12.7 mm short of its corner. For the Pro-cut corner the edge is 3.2 mm past the rectangle's corner.
+- The arc recedes toward the facings. For a Tournament corner, at 45 mm from the axis it lies 16 mm farther back than on the axis; for a side pocket, at 51 mm from the axis, 19 mm farther. A ball near a facing therefore has more slate under it than one on the axis.
+
+**What the sources do not give.** The WPA lists no pocket radius, no plan shape for the slate cut and no drop depth. The "vertical pocket angle (back draft)", 12° to 15°, is listed without a figure showing which surface it belongs to, and the pocket liner must direct a ball that hits it below the rail top downward (§10). A 2D engine does not need either. For snooker the WPBSA rulebook (2022) says only that there is a pocket at each corner and one at the middle of each long side (Section 1, Rule 1(g)); its English Billiards definitions add that the curved face of the cushion is the part cut into a curve to form the pocket opening (Section 2, Rule 4). No source I could open gives a snooker shelf, fall radius or jaw curve.
+
+#### The drop rule
+
+**A ball drops when its centre passes the fall edge, at any speed.** Alciatore's effective-target-size proofs use the same criterion: their figures end each pocketed path at the rim arc, and for fast shots into a side pocket a ball counts as pocketed if it rebounds at least to the centre of the rim after up to three wall rattles (TP 3.7). The WPBSA rules likewise count a ball that "balances momentarily on the edge of a pocket and then falls in" as pocketed (Section 3, Rule 9(c)). The derivation below is this note's own; it is a rigid-body argument, not a measurement.
+
+*Where the ball can stay.* A ball is in equilibrium while the vertical through its centre of mass passes through its support. On the shelf the support is the slate under the contact point, which is straight below the centre. The support ends where the centre is over the fall edge. Behind that line the ball is stable and can stop anywhere between the mouth line and the edge, which is how a ball hangs on the lip. A rounded edge of radius *ρ* (the WPA shelf includes the bevel) does not move that line: a ball resting on the bend touches it along the line from the bend's centre of curvature through the ball's centre, and that line is vertical exactly where the flat top ends. A circular fall edge of radius *R_hole* acts the same way on its plan-view boundary. A ball can only sit in a round hole if the hole is smaller than the ball, and *R_hole* is 2.4 to 2.7 ball radii.
+
+*What speed changes.* Let a ball of radius *R* roll at speed *v* straight at a straight edge. When its centre passes the edge it turns about the edge point *E*. Its moment of inertia about *E* is *(2/5 + 1) mR² = (7/5) mR²*. Let *φ* be the angle from the vertical of the line from *E* to the centre. Energy gives *ω² = v²/R² + (10/7)(g/R)(1 − cos φ)*. The radial equation is *N = mg cos φ − mRω²*. The ball leaves the edge where *N = 0*:
+
+*cos φ_c = (10 + 7v²/(gR)) / 17*
+
+- **At or above v\* = √(gR)** (0.529 m/s for a pool ball, 0.507 m/s for a snooker ball) *cos φ_c* is 1 or more, so the ball leaves the slate at the edge and flies.
+- **Below v\*** it pivots over the edge first: to 54° when it starts from rest, 35° at 0.4 m/s, 17° at 0.5 m/s. The centre is then 23, 16 and 8 mm past the edge.
+- **With limited friction at the edge** the ball slips before that. The friction needed is *F = (2/7) mg sin φ*, so with a coefficient of 0.2 (the default cloth sliding friction, an **estimate** for the edge) it slips at 29° from rest.
+
+In every case gravity's torque about *E* is *mgR sin φ*, positive once the centre is past the edge, so the ball keeps turning outward. It does not come back onto the slate. So speed decides how the ball goes over (pivot or flight), not whether. A rule that let a fast ball "skim" over the lip would be wrong: the slate is not there to carry it.
+
+*What speed does change on the shelf.* A ball that arrives with too little speed stops short of the edge. A rolling ball stops after *v²/(2 μ_r g)*, so one that enters the mouth line at *v* reaches an edge a depth *s* away only if *v > √(2 μ_r g s)*. With μ_r = 0.010 that is 0.093 m/s for a Tournament corner (*s* = 44.5 mm), 0.106 for a Pro-cut corner, 0.031 for a Tournament side and 0 for a Bar box side. The speed dependence of real pockets comes from here and from the facings (below): Jewett measured soft shots going in more often than firm ones, and explains it by follow carrying a soft ball to a better place on the second facing and "over the brink", where a firm ball has little follow to help it.
+
+#### A ball rolling over the edge
+
+Once past the edge the ball is a projectile with the horizontal velocity it had, falling *½ g t²*. Take 0.11 m as the distance a centre travels over the hole of a corner pocket before the ball touches the far side (*2 R_hole − R*, with the Tournament radius; an illustration, not a measured distance). Crossing it takes 0.11 s at 1 m/s, when it falls 59 mm; 0.037 s at 3 m/s, when it falls 7 mm; 0.022 s at 5 m/s, 2 mm. A fast ball therefore crosses the hole almost level and meets the back or far side of the pocket structure; a slow ball drops into the hole before it gets there.
+
+What it hits is the pocket liner and boot. The WPA requires the liner wall below the rail top to direct a ball that hits it downward (§10), and requires drop pockets and ball returns that do not "trampoline" a ball back onto the table (§11). No source I read describes a ball leaving a pocket after the edge, so there is nothing to calibrate a bounce-out against, and Runout does not model one: a ball whose centre has passed the fall edge is out of play. The cost is that a fast ball which passes the edge near a facing and still touches the facing's rubber before it has fallen is counted as made. The proofs make the same simplification.
+
+#### Facings compared with cushions
+
+- **What is known.** The WPA requires facings of hard reinforced rubber, 1/16 to ¼ in thick (preferred at most ⅛ in), glued to the cushion and the rail and fastened to the wood liner, and says their rubber "should be somewhat harder than that of the cushions" (§9). The cloth covers the facings, and the corner facings must have no folds in it (§13). So a ball meets cloth over a thin, hard layer on wood, as it does at a cushion, with a stiffer backing.
+- **What is not known.** I found no source that measures the restitution or the friction of facings, or compares them with the cushion. The WPA gives hardness only as "somewhat harder". Alciatore's pocket proofs treat each wall as ideal (equal angles of approach and rebound, TP 3.7), which is an idealisation, not a measurement.
+- **Proposal, an estimate.** Use the cushion model unchanged, with the table's own cushion restitution (default 0.75) and cushion friction. The cloth is the same, so equal friction is the best-supported choice. The harder, thinner rubber argues for a restitution at or slightly above the cushion's, but by an amount nothing here can size, so start at equal and keep the facing value as its own constant. The only data to calibrate against are Jewett's measured pocket widths at 8.5° to the rail on a corner pocket: 2.8 in for soft shots and 1.6 in for hard ones (the range of ball-centre positions that go in; the table had extra facings fitted to tighten it, so it is a rough target), and the general finding of about two-to-one tightening between soft and firm at 5 to 20°.
+- **Rattles.** Each bounce between facings that close in at *θ* per side steepens the ball's path to the axis by 2*θ*, so a ball that enters along the axis is turned back out after about *90° / (2θ)* bounces: six or seven in a 7° corner and three in a 14° side pocket. Alciatore's fast-shot proof for side pockets stops at three wall rattles, which is consistent with that.
+
+#### What Runout does today and what should change
+
+Today (`engine/src/commonMain/kotlin/com/runout/engine`):
+
+- `model/TableSpec.kt` (`PocketPreset`): mouths, facing angles and shelves for Tournament match the WPA ranges above. Pro-cut, Bar box and Snooker values are estimates, as the table says. The hole radii (58 and 62 mm for Tournament) are smaller than the only published model values (69.9 and 76.2 mm). The shelf depth only positions the hole centre (`PocketSpec.holeCenter`); nothing uses it as an edge. The jaw tolerances (0.60 to 1.05 and 0.85 to 1.10) are estimates with no source.
+- `physics/PocketGeometry.kt` (`captureLine`): a ball drops when its centre crosses the jaw-tip line (corner) or a line one radius in front of the mouth (side). `captureOnSegment`, `containsRestingBall` and the planner's `distanceToCaptureLine` use it. A ball therefore drops 44.5 mm early at a Tournament corner and about 33 mm early (*R* plus the shelf) at a Tournament side.
+- `physics/TableCollisionSimulator.kt`: `earliestPocketEntry` finds the entry; a ball that does not clear the jaw tolerance gets an instant bounce off `jawNormal` at the capture line; `clampToBounds` keeps every centre inside the nose rectangle, which also stops a ball reaching the fall edge of a corner.
+- `composeApp/src/commonMain/kotlin/com/runout/app/ui/TableRendering.kt` draws the hole behind the nose line and fills the mouth with the hole colour from the jaw-tip line back, with no slate in the mouth.
+
+What should change:
+
+1. **Fall edge:** use the arc already described by `holeCenter` and `holeRadiusMeters`, with the radii in the table. A ball drops when its centre is within *R_hole* of `holeCenter`. No speed test.
+2. **Playing surface:** the nose rectangle plus, for each pocket, the shelf bounded by the mouth line, the two facings and the arc. Drop the clamp to the nose rectangle inside a mouth.
+3. **Facings:** real segments from each tip, length *c / sin α* with *c* = 50.8 mm, at the facing angle, handled as walls for a ball of radius *R* (the tip itself as a rounded end). They use the cushion contact model (above).
+4. **Stopping on the shelf:** with the shelf in place a slow ball stops between the mouth line and the arc and stays on the table, and the stop-speed formula above is an analytic test.
+5. **Jaw tolerance:** with real facings, the speed ramp that stands in for rattling should be retired or re-fitted; the speed dependence then comes from the facings and the shelf. Re-fit against Jewett's measured widths before keeping any of it.
+6. **Placement:** a ball can legally sit anywhere on the shelf: outside the hole circle and at least *R* from every facing and cushion. A corner drag then stays on the table.
+7. **Not modelled:** the back draft and liner geometry, bounce-out, rounded snooker jaws.
 
 ## Simulation method
 
