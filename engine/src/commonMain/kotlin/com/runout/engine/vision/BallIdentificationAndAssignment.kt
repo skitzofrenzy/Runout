@@ -117,6 +117,21 @@ object BallIdentificationAndAssignment {
     private const val SECONDARY_MATCH_COST = 0.35
     private const val CONFUSION_COST = 0.55
     private const val WHITE_FRACTION_SLOPE = 4.0
+
+    /** Least gap between the white fractions of a photo's solids and stripes for [solidStripeSplit] to use it. */
+    private const val MIN_SOLID_STRIPE_GAP = 0.08
+
+    /**
+     * Fewest detections on each side of a photo's solid/stripe split. With one or two balls on a side the gap may be a
+     * solid showing its number disc (a 9-ball layout has a single stripe, and a solid's disc can read 0.25).
+     */
+    private const val MIN_SOLID_STRIPE_GROUP = 3
+
+    /** Range a photo's solid/stripe split may take; outside it the gap is not between solids and stripes. */
+    private val SOLID_STRIPE_SPLIT_RANGE = 0.10..0.45
+
+    /** Half the band around the split in which neither a solid nor a stripe pays (as 0.35 to 0.40 around 0.375). */
+    private const val SOLID_STRIPE_HALF_BAND = 0.025
     /**
      * Cost of one metre between a detection and the ball it is matched to, in the units of the colour cost (a full colour
      * mismatch is 2.5, the white-fraction term reaches 1.6). Ten per metre makes 25 cm as bad as a wrong colour and 1 cm
@@ -264,8 +279,9 @@ object BallIdentificationAndAssignment {
             }
         }
 
+        val split = if (ballSet.isUkBlackball) null else solidStripeSplit(onTable)
         val costMatrix = Array(onTable.size) { i ->
-            DoubleArray(pool.size) { j -> assignmentCost(onTable[i], pool[j], ballSet) }
+            DoubleArray(pool.size) { j -> assignmentCost(onTable[i], pool[j], ballSet, split) }
         }
         val assignment = solveHungarianAssignment(costMatrix)
 
@@ -456,8 +472,38 @@ object BallIdentificationAndAssignment {
         candidate: DetectedBallCandidate,
         number: Int,
         ballSet: BallSetProfile,
+        solidStripeSplit: Double? = null,
     ): Double = colourCost(candidate, ballSet.colorForBall(number)) +
-        whiteFractionCost(candidate.whiteFraction, number, ballSet.name == "UK Blackball")
+        whiteFractionCost(candidate.whiteFraction, number, ballSet.name == "UK Blackball", solidStripeSplit)
+
+    /**
+     * The white fraction that separates the solids from the stripes of one photo, or null to keep the fixed limits.
+     *
+     * The white fraction a stripe shows depends on the photo: on small balls (a radius of a dozen pixels) the white caps
+     * near the rim are partly outside the sampled disc, so on the blue broadcast photo the stripes read 0.27 to 0.45 and
+     * the solids 0.05 to 0.13, and the fixed limits (solids up to 0.35, stripes from 0.40) take a stripe for a solid.
+     * Coloured detections (not white, not black) of one photo fall into two groups with a clear gap; the middle of the
+     * widest gap between their sorted white fractions is the split when the gap is at least [MIN_SOLID_STRIPE_GAP], each
+     * side holds at least [MIN_SOLID_STRIPE_GROUP] detections and the split lies within [SOLID_STRIPE_SPLIT_RANGE]. Otherwise (few balls,
+     * only solids or only stripes, no clear gap) the fixed limits apply.
+     */
+    internal fun solidStripeSplit(candidates: List<DetectedBallCandidate>): Double? {
+        val values = candidates
+            .filter { it.dominantColor != BallPaletteColor.WHITE && it.dominantColor != BallPaletteColor.BLACK }
+            .map { it.whiteFraction }
+            .sorted()
+        if (values.size < 2 * MIN_SOLID_STRIPE_GROUP) return null
+        var bestGap = 0.0
+        var split = Double.NaN
+        for (i in MIN_SOLID_STRIPE_GROUP - 1 until values.size - MIN_SOLID_STRIPE_GROUP) {
+            val gap = values[i + 1] - values[i]
+            if (gap > bestGap) {
+                bestGap = gap
+                split = 0.5 * (values[i] + values[i + 1])
+            }
+        }
+        return split.takeIf { bestGap >= MIN_SOLID_STRIPE_GAP && it in SOLID_STRIPE_SPLIT_RANGE }
+    }
 
     private fun colourCost(
         candidate: DetectedBallCandidate,
@@ -476,18 +522,21 @@ object BallIdentificationAndAssignment {
         whiteFraction: Double,
         number: Int,
         isUkBlackball: Boolean = false,
+        solidStripeSplit: Double? = null,
     ): Double = when (number) {
         0 -> max(0.0, 0.78 - whiteFraction) * WHITE_FRACTION_SLOPE
         8 -> max(0.0, whiteFraction - 0.30) * WHITE_FRACTION_SLOPE
         in 1..7 -> if (isUkBlackball) {
             max(0.0, whiteFraction - 0.65) * WHITE_FRACTION_SLOPE
         } else {
-            max(0.0, whiteFraction - 0.35) * WHITE_FRACTION_SLOPE
+            val solidMax = solidStripeSplit?.let { it - SOLID_STRIPE_HALF_BAND } ?: 0.35
+            max(0.0, whiteFraction - solidMax) * WHITE_FRACTION_SLOPE
         }
         in 9..15 -> if (isUkBlackball) {
             max(0.0, whiteFraction - 0.65) * WHITE_FRACTION_SLOPE
         } else {
-            max(0.0, 0.40 - whiteFraction) * WHITE_FRACTION_SLOPE
+            val stripeMin = solidStripeSplit?.let { it + SOLID_STRIPE_HALF_BAND } ?: 0.40
+            max(0.0, stripeMin - whiteFraction) * WHITE_FRACTION_SLOPE
         }
         else -> 0.0
     }

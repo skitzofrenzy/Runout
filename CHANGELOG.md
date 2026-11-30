@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.27] - 2026-11-30
+
+### Improved
+- **8-Ball Photos on Blue Cloth:** The photo scan now finds blue balls on blue cloth and the black 8 even when its gloss reflects the cloth, and looks again for the 8 before saying it is missing. It tells orange from maroon by brightness, judges solids and stripes against the photo itself, and no longer mistakes a green ball's shadow for blue.
+
 ## [0.2.26] - 2026-11-30
 
 ### Changed

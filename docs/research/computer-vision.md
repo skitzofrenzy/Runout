@@ -93,6 +93,24 @@ Some standard colours are easy to confuse under warm or dim light:
 
 Balls with low confidence are highlighted on the confirm screen. Each numbered ball appears at most once, so assign identities jointly (the Hungarian algorithm on a detections × identities cost matrix) rather than one ball at a time.
 
+**Balls the first pass misses, and colours under broadcast light.**
+- **Why the first pass misses them:** on saturated cloth, a ball of the cloth's own colour passes the cloth test on its lit side and the drop-shadow test on its shaded side. A glossy black ball mirrors the cloth, so most of its surface reads as dark cloth colour. Neither forms a blob.
+- **The second pass:** it looks for discs of the expected radius that:
+  - are not plain cloth (judged against the cloth of their own image block);
+  - are darker than that cloth;
+  - show something paler or brighter inside (a highlight, the number disc, a stripe);
+  - stand in plain cloth.
+
+  When no black ball has been found, it looks once more for a dark disc without the highlight.
+- **Black and cloth-coloured pixels:** inside a ball on saturated cloth, dark pixels of the cloth's hue count as black when the ball already has a fair share of truly black pixels. Pixels of the cloth's hue are left out as shadow or rim when they are a minority.
+- **Orange and maroon:** under bright light they share their hue (about 25°) and differ in value. An orange-hued ball below 0.85 of the photo's white level is read as brown (the maroon). Values are taken relative to that white level, so a dim photo does not darken orange into brown.
+- **Solids and stripes:** the white-fraction limit between them follows the photo when its white fractions split clearly into two groups of at least three.
+- **Tried and rejected:** a per-channel white balance from the balls' whites. On saturated cloth the white balls reflect the cloth, so their colour is not the light's.
+
+On the local test photos this found the 8 and the blue balls on blue cloth and corrected the orange and maroon mix-ups, with no photo detecting worse. Remaining limits:
+- balls the second pass finds are centred about a third of a radius low, because the drop shadow pulls the centre;
+- a strong colour cast can still turn yellow into orange.
+
 ### Ball sets vary
 
 Not every set uses the standard colours; TV-style sets and some brands use different shades. The player's colour-to-number mapping (the drag-to-reorder screen) is stored per ball set and used during identification.

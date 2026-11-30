@@ -271,6 +271,129 @@ object RawImageTableDetector {
      */
     private const val MAX_CORNER_SHIFT_METERS = 0.30
 
+    /**
+     * Cloth saturation from which the cloth's hue is treated as ambiguous inside a ball (see
+     * [estimateBallColorsCore]). Saturated blue, green and red cloth tints the shadows beside a ball,
+     * the ball's rim and the reflection in a black ball; grey cloth (saturation about 0.2 and less on
+     * the local photos) tints nothing measurably.
+     */
+    private const val TINTED_CLOTH_MIN_SATURATION = 0.40
+
+    /**
+     * Hue distance from the cloth within which a ball pixel counts as cloth-hued. The drop shadows on
+     * the blue broadcast cloth of the local photos lie within 10 degrees of the cloth hue (their hue
+     * drifts as the red channel goes to zero) and the bodies of the dark green balls 30 to 37 degrees away.
+     */
+    private const val CLOTH_HUE_VOTE_DEGREES = 20.0
+
+    /**
+     * Least share of a ball's sampled pixels voting for colours other than the cloth's before its
+     * cloth-hued pixels are left out as shadow or rim. A ball whose own colour is barely seen (a blob
+     * that is mostly the white number disc of a blue ball) keeps them, as they may be its body.
+     */
+    private const val CLOTH_HUE_DROP_MIN_OWN_SHARE = 0.30
+
+    /**
+     * Value up to which a cloth-hued ball pixel may be the cloth reflected in a black ball. On the
+     * blue broadcast photos the black ball's surface reads value 0.25 to 0.48 in the cloth hue at
+     * saturation 0.9, while the blue balls' lit bodies stay above 0.6.
+     */
+    private const val TINTED_BLACK_MAX_VALUE = 0.50
+
+    /**
+     * Share of truly black pixels (value at most 0.24) a ball must already have before its dark
+     * cloth-hued pixels count as black. The black balls of the blue broadcast photos have 0.13 (far
+     * from the camera, where the ball mirrors more cloth) to 0.41; blue and green balls, even dark ones, 0 to 0.01.
+     */
+    private const val TINTED_BLACK_MIN_BLACK_SHARE = 0.10
+
+    /**
+     * Median value of an orange-hued ball's coloured pixels, relative to the photo's white level
+     * ([measureWhiteLevel]), below which the ball is brown rather than orange. On the local photos
+     * orange balls read 0.95 to 1.00 of the white and the brown or maroon balls of the same sets 0.45
+     * to 0.80.
+     */
+    private const val WARM_BROWN_MAX_VALUE = 0.85
+
+    /**
+     * Median hue of those pixels up to which the brown test applies. Brown and maroon balls read 15
+     * to 30 degrees on the local photos; a yellow ball near the orange boundary (about 38 to 42
+     * degrees under a warm light) is darker on its shaded side, which must not make it brown.
+     */
+    private const val WARM_BROWN_MAX_HUE = 33.0
+
+    /**
+     * Lowest hue of a yellow ball pixel. The yellow balls of the local photos read 39 to 58 degrees
+     * (the deep yellow of a broadcast set 39 to 43 under a warm light) and the orange balls 20 to 38.
+     */
+    private const val YELLOW_MIN_HUE = 39.0
+
+    /** Share of a blob's radius sampled for the photo's white in [measureWhiteLevel]. */
+    private const val WHITE_LEVEL_SAMPLE_FRACTION = 0.85
+
+    /** Highest saturation of a pixel taken as white (a white under a tinted light, or tinted by the cloth, is not grey). */
+    private const val WHITE_LEVEL_MAX_SATURATION = 0.30
+
+    /** Lowest value of a pixel taken as white. */
+    private const val WHITE_LEVEL_MIN_VALUE = 0.50
+
+    /** Fewest white pixels from which the photo's white level is measured. */
+    private const val WHITE_LEVEL_MIN_SAMPLES = 12
+
+    /** Lowest white level used: below it the photo is too dark to tell the white from a pale colour. */
+    private const val WHITE_LEVEL_MIN = 0.60
+
+    /**
+     * Tolerances of "plain cloth" in [findMissedBallDiscs], against the cloth of the pixel's block.
+     * Lit cloth on the local photos varies by about 0.02 in value and saturation within a block and
+     * by a degree in hue; the lit side of a blue ball on blue cloth differs by 0.1 or more in
+     * saturation and 8 to 15 degrees in hue.
+     */
+    private const val PLAIN_CLOTH_VALUE_TOLERANCE = 0.08
+    private const val PLAIN_CLOTH_SATURATION_TOLERANCE = 0.12
+    private const val PLAIN_CLOTH_HUE_TOLERANCE_DEGREES = 8.0
+
+    /** Half-width of the seed square in [findMissedBallDiscs], in expected radii (its corners touch the disc). */
+    private const val MISSED_DISC_SQUARE_FRACTION = 0.7
+
+    /** Least share of a missed disc (and of its seed square) that is not plain cloth. */
+    private const val MISSED_DISC_MIN_COVER = 0.80
+
+    /** Least share of a missed disc darker than the local cloth by [MISSED_DISC_DARK_DROP] in value. */
+    private const val MISSED_DISC_MIN_DARK = 0.20
+    private const val MISSED_DISC_DARK_DROP = 0.15
+
+    /**
+     * Least share of a missed disc darker than the local cloth when looking only for the black ball (see
+     * [findMissedBallDiscs]); the black balls of the local photos measure 0.94 to 1.00, a blue ball's body 0.78.
+     */
+    private const val MISSED_BLACK_MIN_DARK = 0.90
+
+    /** Least share of a missed disc that is white or paler than the cloth (highlight, number disc, stripe). */
+    private const val MISSED_DISC_MIN_PALE = 0.02
+
+    /**
+     * On saturated cloth, a pixel this much less saturated than the local cloth and at least this bright counts as
+     * paler (a grey number disc or highlight seen small); shadows on such cloth are more saturated than the cloth.
+     */
+    private const val MISSED_DISC_PALER_DROP = 0.25
+    private const val MISSED_DISC_PALE_MIN_VALUE = 0.45
+
+    /** Rise in value over the local cloth from which a pixel counts as brighter (a lit top or a highlight). */
+    private const val MISSED_DISC_BRIGHTER_RISE = 0.05
+
+    /** Most of the ring around a missed disc that may be other than plain cloth. */
+    private const val MISSED_DISC_MAX_RING_COVER = 0.50
+
+    /**
+     * How far inside the nose quad, in radii, a missed disc's centre must lie. Letting it reach the nose line found
+     * cushion tops on four of the local photos.
+     */
+    private const val MISSED_DISC_INSIDE_NOSE = 0.5
+
+    /** Least distance from a ball already found, in radii, of a missed disc's centre (touching balls are 2 apart). */
+    private const val MISSED_DISC_MIN_SEPARATION = 1.7
+
     private val PALETTE: Array<BallPaletteColor> = BallPaletteColor.values()
 
     // ---------------------------------------------------------------------------------------
@@ -2279,7 +2402,7 @@ object RawImageTableDetector {
                     val inBand = !pointInQuad(comp.sumX / area, comp.sumY / area, noseQuad, 0.0)
                     if (inBand && area > BAND_MAX_AREA_PER_PEAK * splitCenters.size * localExpectedArea) continue
                     for ((center, estR) in splitCenters) {
-                        val estimate = estimateBallColors(frame, center.x, center.y, estR) ?: continue
+                        val estimate = estimateBallColors(frame, center.x, center.y, estR, cloth) ?: continue
                         if (isRailOrPocketArtifact(center, estimate)) continue
                         rawBlobs.add(RawCandidateBlob(center, (PI * estR * estR).toInt(), estR, estimate))
                     }
@@ -2314,7 +2437,8 @@ object RawImageTableDetector {
                 continue
             }
             val sampleRadius = max(radiusPx, 3.2)
-            val estimate = if (comp.startType == 1.toByte() && radiusPx < effectiveRadiusRange.start) {
+            val unmeasured = comp.startType == 1.toByte() && radiusPx < effectiveRadiusRange.start
+            val estimate = if (unmeasured) {
                 BallColorEstimate(
                     dominant = BallPaletteColor.WHITE,
                     secondary = null,
@@ -2322,7 +2446,7 @@ object RawImageTableDetector {
                     darkFraction = 0.0,
                 )
             } else {
-                estimateBallColors(frame, centerX, centerY, sampleRadius) ?: continue
+                estimateBallColors(frame, centerX, centerY, sampleRadius, cloth) ?: continue
             }
             if (radiusPx < effectiveRadiusRange.start &&
                 !(estimate.dominant == BallPaletteColor.WHITE && estimate.whiteFraction >= 0.75)
@@ -2332,11 +2456,54 @@ object RawImageTableDetector {
             if (isRailOrPocketArtifact(center, estimate)) {
                 continue
             }
-            rawBlobs.add(RawCandidateBlob(center, area, radiusPx, estimate))
+            rawBlobs.add(RawCandidateBlob(center, area, radiusPx, estimate, measured = !unmeasured))
         }
 
         // Suppress any smaller inner dot/highlight or drop-shadow blob near a larger ball blob
-        return suppressOverlappingRawBlobs(rawBlobs)
+        val kept = suppressOverlappingRawBlobs(rawBlobs)
+        val missed = findMissedBallDiscs(
+            frame = frame,
+            cloth = cloth,
+            fgType = fgType,
+            maskQuad = quad,
+            noseQuad = noseQuad,
+            found = kept,
+            estimatedBallRadius = estimatedBallRadius,
+            localExpectedRadius = ::localExpectedRadius,
+            isArtifact = ::isRailOrPocketArtifact,
+        )
+        val searched = kept + missed
+        // No black ball yet: look once more for a dark disc without asking for a highlight, which a black ball seen
+        // small or far away does not always show (its number disc reads grey, not white).
+        val blobs = if (searched.any { it.estimate.dominant == BallPaletteColor.BLACK }) {
+            searched
+        } else {
+            searched + findMissedBallDiscs(
+                frame = frame,
+                cloth = cloth,
+                fgType = fgType,
+                maskQuad = quad,
+                noseQuad = noseQuad,
+                found = searched,
+                estimatedBallRadius = estimatedBallRadius,
+                localExpectedRadius = ::localExpectedRadius,
+                isArtifact = ::isRailOrPocketArtifact,
+                blackBallOnly = true,
+            )
+        }
+        // Tell orange from brown relative to the photo's own white rather than in absolute value.
+        val whiteLevel = measureWhiteLevel(frame, blobs)
+        val measured = if (whiteLevel >= 1.0) {
+            blobs
+        } else {
+            blobs.map { blob ->
+                if (!blob.measured) return@map blob
+                val estimate = estimateBallColors(frame, blob.center.x, blob.center.y, max(blob.radiusPx, 3.2), cloth, whiteLevel)
+                    ?: return@map blob
+                RawCandidateBlob(blob.center, blob.area, blob.radiusPx, estimate)
+            }
+        }
+        return measured
             .sortedWith(compareBy<RawCandidateBlob> { it.center.y }.thenBy { it.center.x })
             .mapIndexed { idx, blob ->
                 DetectedBallCandidate(
@@ -2355,7 +2522,262 @@ object RawImageTableDetector {
         val area: Int,
         val radiusPx: Double,
         val estimate: BallColorEstimate,
+        /** False for a blob whose colour was not measured (a tiny white blob), so it is not measured again. */
+        val measured: Boolean = true,
     )
+
+    /**
+     * Looks for balls the blob pass missed: discs of about the expected ball radius on the bed that are not plain cloth,
+     * are darker than the cloth around them, show something brighter or paler than the cloth inside (a specular
+     * highlight, the number disc, the white of a stripe, the lit top) and stand in plain cloth.
+     *
+     * The blob pass misses two kinds of ball. A ball of the cloth's own colour (a blue ball on blue cloth) splits into
+     * pixels that pass the cloth test (its lit side), pixels taken for its own drop shadow and a few that are neither,
+     * so no blob looks like a ball. A black ball on saturated cloth mirrors the cloth, so its surface reads as dark
+     * cloth-hued pixels that are taken for shadow, and its truly black core does not connect to the rest of it. Both
+     * are still a round patch that is not plain cloth, which is what this pass measures.
+     *
+     * A pixel is plain cloth when it passes the cloth test and is within [PLAIN_CLOTH_VALUE_TOLERANCE] in value and
+     * [PLAIN_CLOTH_SATURATION_TOLERANCE] in saturation of the cloth in its block of the image (and, on saturated cloth,
+     * within [PLAIN_CLOTH_HUE_TOLERANCE_DEGREES] of the cloth hue), so lighting that changes across the table does not
+     * count. The discs of the balls already found are cleared first, so their drop shadows, thin crescents, cannot
+     * fill a disc. A disc is accepted when, at the expected radius for its image row ([localExpectedRadius]):
+     * - at least [MISSED_DISC_MIN_COVER] of a square of half-width [MISSED_DISC_SQUARE_FRACTION] of the radius, and of
+     *   the disc itself, is not plain cloth;
+     * - at least [MISSED_DISC_MIN_DARK] of the disc is darker than the local cloth by [MISSED_DISC_DARK_DROP] in value;
+     * - at least [MISSED_DISC_MIN_PALE] of it (and three pixels) is white or paler than the cloth;
+     * - at most [MISSED_DISC_MAX_RING_COVER] of the ring from 1.4 to 2.0 radii (inside the nose quad) is not plain
+     *   cloth, so the disc is not part of a cushion face, a pocket or a larger dark area;
+     * - its centre is inside the nose quad by [MISSED_DISC_INSIDE_NOSE] of a radius and passes [isArtifact] (pocket
+     *   mouths and the rail). Cushion tops and faces next to the nose can pass the other tests, so a disc centred on
+     *   the cushion band is not taken; a ball frozen to the far cushion, whose image centre lies on the nose line,
+     *   is then found centred up to half a radius too far into the table.
+     *
+     * A disc that reads black with a colour other than the cloth's as the second colour is a dark coloured ball with its
+     * shadow, not the black ball, and is not taken. With [blackBallOnly] (used when no black ball was found at all) the
+     * highlight is not asked for, at least [MISSED_BLACK_MIN_DARK] of the disc must be dark, the disc must read black
+     * and only the first such disc is returned.
+     */
+    private fun findMissedBallDiscs(
+        frame: ArgbImageFrame,
+        cloth: DetectedClothSurface,
+        fgType: ByteArray,
+        maskQuad: List<Vec2>,
+        noseQuad: List<Vec2>,
+        found: List<RawCandidateBlob>,
+        estimatedBallRadius: Double,
+        localExpectedRadius: (Double) -> Double,
+        isArtifact: (Vec2, BallColorEstimate) -> Boolean,
+        blackBallOnly: Boolean = false,
+    ): List<RawCandidateBlob> {
+        if (maskQuad.size != 4 || noseQuad.size != 4) return emptyList()
+        val w = frame.width
+        val h = frame.height
+        val bx0 = floor(maskQuad.minOf { it.x }).toInt().coerceIn(0, w - 1)
+        val bx1 = ceil(maskQuad.maxOf { it.x }).toInt().coerceIn(bx0, w - 1)
+        val by0 = floor(maskQuad.minOf { it.y }).toInt().coerceIn(0, h - 1)
+        val by1 = ceil(maskQuad.maxOf { it.y }).toInt().coerceIn(by0, h - 1)
+        val bw = bx1 - bx0 + 1
+        val bh = by1 - by0 + 1
+        val hsv = DoubleArray(3)
+        val saturatedCloth = cloth.category != ClothHueCategory.GREY && cloth.meanSaturation >= TINTED_CLOTH_MIN_SATURATION
+        val clothColour = if (saturatedCloth) {
+            chromaticColorOf(cloth.dominantHueDegrees, cloth.meanSaturation, cloth.meanValue)
+        } else {
+            null
+        }
+
+        // The cloth's value and saturation per block, from the pixels that pass the cloth test.
+        val block = max(8, (2.5 * estimatedBallRadius).roundToInt())
+        val nbx = (bw + block - 1) / block
+        val nby = (bh + block - 1) / block
+        val sumV = DoubleArray(nbx * nby)
+        val sumS = DoubleArray(nbx * nby)
+        val clothCount = IntArray(nbx * nby)
+        val insideCount = IntArray(nbx * nby)
+        // Only two masks are kept per pixel; colours are read again from the frame where needed, so a large photo does not
+        // hold three more full-size arrays.
+        val inside = BooleanArray(bw * bh)
+        for (ly in 0 until bh) {
+            for (lx in 0 until bw) {
+                val x = bx0 + lx
+                val y = by0 + ly
+                if (!pointInQuad(x.toDouble(), y.toDouble(), maskQuad)) continue
+                inside[ly * bw + lx] = true
+                val argb = frame.argbPixels[y * w + x]
+                hsvInto(argb, hsv)
+                val b = (ly / block) * nbx + lx / block
+                insideCount[b]++
+                if (isClothArgbHsv(argb, hsv[0], hsv[1], hsv[2], cloth)) {
+                    clothCount[b]++
+                    sumV[b] += hsv[2]
+                    sumS[b] += hsv[1]
+                }
+            }
+        }
+        val refV = DoubleArray(nbx * nby) { b ->
+            if (clothCount[b] > 0 && clothCount[b] >= 0.25 * insideCount[b]) sumV[b] / clothCount[b] else cloth.meanValue
+        }
+        val refS = DoubleArray(nbx * nby) { b ->
+            if (clothCount[b] > 0 && clothCount[b] >= 0.25 * insideCount[b]) sumS[b] / clothCount[b] else cloth.meanSaturation
+        }
+        fun blockOf(li: Int): Int = ((li / bw) / block) * nbx + (li % bw) / block
+        fun pixelOf(li: Int): Int = frame.argbPixels[(by0 + li / bw) * w + bx0 + li % bw]
+
+        val occupied = BooleanArray(bw * bh)
+        for (li in 0 until bw * bh) {
+            if (!inside[li]) continue
+            if (fgType[(by0 + li / bw) * w + bx0 + li % bw] != 0.toByte()) {
+                occupied[li] = true
+                continue
+            }
+            val argb = pixelOf(li)
+            hsvInto(argb, hsv)
+            val b = blockOf(li)
+            val plain = isClothArgbHsv(argb, hsv[0], hsv[1], hsv[2], cloth) &&
+                abs(hsv[2] - refV[b]) <= PLAIN_CLOTH_VALUE_TOLERANCE &&
+                abs(hsv[1] - refS[b]) <= PLAIN_CLOTH_SATURATION_TOLERANCE &&
+                (!saturatedCloth || hueDistance(hsv[0], cloth.dominantHueDegrees) <= PLAIN_CLOTH_HUE_TOLERANCE_DEGREES)
+            occupied[li] = !plain
+        }
+        // Clear the balls already found, so their shadows are left as thin crescents.
+        for (blob in found) {
+            val r = 1.15 * max(blob.radiusPx, localExpectedRadius(blob.center.y))
+            val rSq = r * r
+            for (y in floor(blob.center.y - r).toInt()..ceil(blob.center.y + r).toInt()) {
+                if (y < by0 || y > by1) continue
+                for (x in floor(blob.center.x - r).toInt()..ceil(blob.center.x + r).toInt()) {
+                    if (x < bx0 || x > bx1) continue
+                    val dx = x - blob.center.x
+                    val dy = y - blob.center.y
+                    if (dx * dx + dy * dy <= rSq) occupied[(y - by0) * bw + (x - bx0)] = false
+                }
+            }
+        }
+        val integral = IntArray((bw + 1) * (bh + 1))
+        for (ly in 0 until bh) {
+            var row = 0
+            for (lx in 0 until bw) {
+                if (occupied[ly * bw + lx]) row++
+                integral[(ly + 1) * (bw + 1) + lx + 1] = integral[ly * (bw + 1) + lx + 1] + row
+            }
+        }
+        fun squareCover(cx: Int, cy: Int, half: Int): Double {
+            val x0 = (cx - half - bx0).coerceIn(0, bw)
+            val x1 = (cx + half + 1 - bx0).coerceIn(0, bw)
+            val y0 = (cy - half - by0).coerceIn(0, bh)
+            val y1 = (cy + half + 1 - by0).coerceIn(0, bh)
+            val area = (x1 - x0) * (y1 - y0)
+            if (area <= 0) return 0.0
+            val sum = integral[y1 * (bw + 1) + x1] - integral[y0 * (bw + 1) + x1] -
+                integral[y1 * (bw + 1) + x0] + integral[y0 * (bw + 1) + x0]
+            return sum.toDouble() / area
+        }
+
+        class Seed(val x: Int, val y: Int, val cover: Double)
+        val seeds = ArrayList<Seed>()
+        val step = max(2, (estimatedBallRadius / 3.0).roundToInt())
+        var sy = by0
+        while (sy <= by1) {
+            var sx = bx0
+            val r = localExpectedRadius(sy.toDouble())
+            val half = max(1, (MISSED_DISC_SQUARE_FRACTION * r).roundToInt())
+            while (sx <= bx1) {
+                if (pointInQuad(sx.toDouble(), sy.toDouble(), noseQuad, MISSED_DISC_INSIDE_NOSE * r)) {
+                    val cover = squareCover(sx, sy, half)
+                    if (cover >= MISSED_DISC_MIN_COVER) seeds.add(Seed(sx, sy, cover))
+                }
+                sx += step
+            }
+            sy += step
+        }
+        seeds.sortByDescending { it.cover }
+
+        val accepted = ArrayList<RawCandidateBlob>()
+        val tried = ArrayList<Vec2>()
+        for (seed in seeds) {
+            val seedPoint = Vec2(seed.x.toDouble(), seed.y.toDouble())
+            val r0 = localExpectedRadius(seedPoint.y)
+            if (tried.any { it.distanceTo(seedPoint) < 1.5 * r0 }) continue
+            if (found.any { it.center.distanceTo(seedPoint) < MISSED_DISC_MIN_SEPARATION * max(it.radiusPx, r0) }) continue
+            tried.add(seedPoint)
+            // Centre the disc on the not-plain pixels around the seed.
+            var center = seedPoint
+            repeat(2) {
+                var sx2 = 0.0
+                var sy2 = 0.0
+                var n = 0
+                val rSq = r0 * r0
+                for (y in floor(center.y - r0).toInt()..ceil(center.y + r0).toInt()) {
+                    if (y < by0 || y > by1) continue
+                    for (x in floor(center.x - r0).toInt()..ceil(center.x + r0).toInt()) {
+                        if (x < bx0 || x > bx1) continue
+                        val dx = x - center.x
+                        val dy = y - center.y
+                        if (dx * dx + dy * dy > rSq || !occupied[(y - by0) * bw + (x - bx0)]) continue
+                        sx2 += x
+                        sy2 += y
+                        n++
+                    }
+                }
+                if (n > 0) center = Vec2(sx2 / n, sy2 / n)
+            }
+            val r = localExpectedRadius(center.y)
+            if (!pointInQuad(center.x, center.y, noseQuad, MISSED_DISC_INSIDE_NOSE * r)) continue
+            if (found.any { it.center.distanceTo(center) < MISSED_DISC_MIN_SEPARATION * max(it.radiusPx, r) }) continue
+            if (accepted.any { it.center.distanceTo(center) < MISSED_DISC_MIN_SEPARATION * r }) continue
+            val discR = 0.85 * r
+            val ringIn = 1.4 * r
+            val ringOut = 2.0 * r
+            var discN = 0
+            var discOcc = 0
+            var dark = 0
+            var pale = 0
+            var ringN = 0
+            var ringOcc = 0
+            for (y in floor(center.y - ringOut).toInt()..ceil(center.y + ringOut).toInt()) {
+                if (y < by0 || y > by1) continue
+                for (x in floor(center.x - ringOut).toInt()..ceil(center.x + ringOut).toInt()) {
+                    if (x < bx0 || x > bx1) continue
+                    val li = (y - by0) * bw + (x - bx0)
+                    if (!inside[li]) continue
+                    val d = hypot(x - center.x, y - center.y)
+                    if (d <= discR) {
+                        discN++
+                        if (occupied[li]) discOcc++
+                        val b = blockOf(li)
+                        hsvInto(pixelOf(li), hsv)
+                        val sat = hsv[1]
+                        val value = hsv[2]
+                        if (value <= refV[b] - MISSED_DISC_DARK_DROP) dark++
+                        val white = value >= 0.75 && sat <= 0.30
+                        val paler = saturatedCloth && sat <= refS[b] - MISSED_DISC_PALER_DROP && value >= MISSED_DISC_PALE_MIN_VALUE
+                        val brighter = value >= refV[b] + MISSED_DISC_BRIGHTER_RISE
+                        if (white || paler || brighter) pale++
+                    } else if (d in ringIn..ringOut && pointInQuad(x.toDouble(), y.toDouble(), noseQuad)) {
+                        ringN++
+                        if (occupied[li]) ringOcc++
+                    }
+                }
+            }
+            if (discN == 0 || ringN == 0) continue
+            if (discOcc < MISSED_DISC_MIN_COVER * discN) continue
+            if (dark < (if (blackBallOnly) MISSED_BLACK_MIN_DARK else MISSED_DISC_MIN_DARK) * discN) continue
+            if (!blackBallOnly && pale < max(3.0, MISSED_DISC_MIN_PALE * discN)) continue
+            if (ringOcc > MISSED_DISC_MAX_RING_COVER * ringN) continue
+            val estimate = estimateBallColors(frame, center.x, center.y, r, cloth) ?: continue
+            // A dark coloured ball (maroon, purple) with its drop shadow can read black overall, but keeps its own colour
+            // as the second one; the black ball's coloured pixels are the cloth's.
+            if (estimate.dominant == BallPaletteColor.BLACK && estimate.secondary != null && estimate.secondary != clothColour) {
+                continue
+            }
+            if (blackBallOnly && estimate.dominant != BallPaletteColor.BLACK) continue
+            if (isArtifact(center, estimate)) continue
+            accepted.add(RawCandidateBlob(center, (PI * r * r).roundToInt(), r, estimate))
+            if (blackBallOnly) break
+        }
+        return accepted
+    }
 
     private fun suppressOverlappingRawBlobs(
         blobs: List<RawCandidateBlob>,
@@ -2743,12 +3165,12 @@ object RawImageTableDetector {
     )
 
     private fun chromaticColorOf(hue: Double, sat: Double, value: Double): BallPaletteColor? = when {
-        hue >= 42.0 && hue < 72.0 -> BallPaletteColor.YELLOW
-        hue >= 10.0 && hue < 42.0 && (value < 0.58 || (value < 0.78 && sat < 0.70)) -> BallPaletteColor.BROWN
+        hue >= YELLOW_MIN_HUE && hue < 72.0 -> BallPaletteColor.YELLOW
+        hue >= 10.0 && hue < YELLOW_MIN_HUE && (value < 0.58 || (value < 0.78 && sat < 0.70)) -> BallPaletteColor.BROWN
         (hue < 20.0 || hue >= 335.0) && value < 0.48 -> BallPaletteColor.MAROON
         (hue >= 300.0 || hue < 12.0) && value >= 0.55 && sat < 0.62 -> BallPaletteColor.PINK
         (hue < 16.0 || hue >= 340.0) && value >= 0.48 -> BallPaletteColor.RED
-        hue >= 16.0 && hue < 42.0 -> BallPaletteColor.ORANGE
+        hue >= 16.0 && hue < YELLOW_MIN_HUE -> BallPaletteColor.ORANGE
         hue >= 300.0 && hue < 340.0 && value >= 0.50 -> BallPaletteColor.PINK
         (hue >= 170.0 && hue < 245.5) || (hue >= 245.5 && hue < 255.0 && sat >= 0.72) -> BallPaletteColor.BLUE
         hue >= 245.5 && hue < 312.0 && (hue < 300.0 || value < 0.55) -> BallPaletteColor.PURPLE
@@ -2786,14 +3208,95 @@ object RawImageTableDetector {
         cx: Double,
         cy: Double,
         radiusPx: Double,
+        cloth: DetectedClothSurface? = null,
+        whiteLevel: Double = 1.0,
     ): BallColorEstimate? = estimateBallColorsCore(
         frame = frame,
         cx = cx,
         cy = cy,
         radiusPx = radiusPx,
         excludeCloth = null,
+        cloth = cloth,
+        whiteLevel = whiteLevel,
     )
 
+    /**
+     * The brightness of the photo's white, `0..1`: the value of its whitest ball pixels. The cue ball, the white of the
+     * stripes and the number discs are white whatever the light, so ball colours measured relative to it do not depend
+     * on the exposure (a dim photo makes an orange ball as dark as a brown one in absolute value). The colour of that
+     * white is not used to correct the ball colours: on saturated cloth the white balls reflect the cloth (on red cloth
+     * they read pink-orange), so it is not the colour of the light, and correcting by it moved an orange ball to yellow
+     * on the local red-cloth photo.
+     *
+     * The white is taken from the balls classified white when there are any, else from all balls: pixels within
+     * [WHITE_LEVEL_SAMPLE_FRACTION] of a radius of each centre with saturation at most [WHITE_LEVEL_MAX_SATURATION]
+     * and value at least [WHITE_LEVEL_MIN_VALUE], without clipped pixels (every channel at least 250, whose level is
+     * unknown); the quarter that is brightest and least saturated is the white, and its median value the level.
+     * Returns 1 when fewer than [WHITE_LEVEL_MIN_SAMPLES] such pixels are seen, and never less than [WHITE_LEVEL_MIN].
+     */
+    private fun measureWhiteLevel(frame: ArgbImageFrame, blobs: List<RawCandidateBlob>): Double {
+        val whiteBalls = blobs.filter { it.measured && it.estimate.dominant == BallPaletteColor.WHITE }
+        return whiteBalls.takeIf { it.isNotEmpty() }?.let { whiteLevelOf(frame, it) }
+            ?: whiteLevelOf(frame, blobs)
+            ?: 1.0
+    }
+
+    private fun whiteLevelOf(frame: ArgbImageFrame, blobs: List<RawCandidateBlob>): Double? {
+        val w = frame.width
+        val h = frame.height
+        val hsv = DoubleArray(3)
+        val levels = ArrayList<Double>()
+        val scores = ArrayList<Double>()
+        for (blob in blobs) {
+            val r = WHITE_LEVEL_SAMPLE_FRACTION * blob.radiusPx
+            val rSq = r * r
+            val x0 = floor(blob.center.x - r).toInt().coerceIn(0, w - 1)
+            val x1 = ceil(blob.center.x + r).toInt().coerceIn(x0, w - 1)
+            val y0 = floor(blob.center.y - r).toInt().coerceIn(0, h - 1)
+            val y1 = ceil(blob.center.y + r).toInt().coerceIn(y0, h - 1)
+            for (y in y0..y1) {
+                for (x in x0..x1) {
+                    val dx = x - blob.center.x
+                    val dy = y - blob.center.y
+                    if (dx * dx + dy * dy > rSq) continue
+                    val argb = frame.argbPixels[y * w + x]
+                    val red = (argb ushr 16) and 0xFF
+                    val green = (argb ushr 8) and 0xFF
+                    val blue = argb and 0xFF
+                    if (min(red, min(green, blue)) >= 250) continue
+                    hsvInto(argb, hsv)
+                    if (hsv[1] > WHITE_LEVEL_MAX_SATURATION || hsv[2] < WHITE_LEVEL_MIN_VALUE) continue
+                    levels.add(hsv[2])
+                    scores.add(hsv[2] - hsv[1])
+                }
+            }
+        }
+        if (levels.size < WHITE_LEVEL_MIN_SAMPLES) return null
+        val order = scores.indices.sortedByDescending { scores[it] }
+        val white = order.take(max(WHITE_LEVEL_MIN_SAMPLES / 2, levels.size / 4)).map { levels[it] }.sorted()
+        return white[white.size / 2].coerceIn(WHITE_LEVEL_MIN, 1.0)
+    }
+
+    /**
+     * Classifies the colours of the ball centred at ([cx], [cy]).
+     *
+     * With [cloth] given and the cloth saturated (blue, green or red cloth), pixels of the cloth's own hue are read with
+     * care, because on such cloth they are not always the ball's colour: the drop shadow beside the ball, the rim where
+     * the ball blends with the cloth and the cloth mirrored in a glossy black ball all have that hue.
+     * - Dark pixels of the cloth hue count as black when the ball already has a fair share of black pixels: the black
+     *   ball reflects the bright cloth around it, so on blue cloth most of its surface reads dark blue.
+     * - Otherwise pixels of the cloth hue vote for their colour only when they are the majority of the coloured pixels
+     *   (a blue ball on blue cloth); as a minority they are the shadow or rim and are left out, so a dark green ball on
+     *   blue cloth is not called blue.
+     *
+     * [whiteLevel] is the brightness of the photo's white ([measureWhiteLevel]); the white and ivory tests and the brown
+     * test below compare values relative to it, so a dim photo's white caps still count as white.
+     *
+     * An orange-hued ball whose coloured pixels have a median value below [WARM_BROWN_MAX_VALUE] is brown rather than
+     * orange: the orange and the brown or maroon ball of a set share their hue under bright light (both read about
+     * 25 degrees on broadcast photos) and differ in value (the orange ball's body reaches full value, the darker ball's
+     * stays near 0.75 of it).
+     */
     private fun estimateBallColorsCore(
         frame: ArgbImageFrame,
         cx: Double,
@@ -2802,6 +3305,8 @@ object RawImageTableDetector {
         excludeCloth: DetectedClothSurface?,
         minSamplesRequired: Int = 1,
         minSampleFraction: Double = 0.0,
+        cloth: DetectedClothSurface? = null,
+        whiteLevel: Double = 1.0,
     ): BallColorEstimate? {
         val w = frame.width
         val h = frame.height
@@ -2811,8 +3316,16 @@ object RawImageTableDetector {
         val x1 = ceil(cx + sampleRadius).toInt().coerceIn(x0, w - 1)
         val y0 = floor(cy - sampleRadius).toInt().coerceIn(0, h - 1)
         val y1 = ceil(cy + sampleRadius).toInt().coerceIn(y0, h - 1)
+        val tintCloth = cloth?.takeIf {
+            it.category != ClothHueCategory.GREY && it.meanSaturation >= TINTED_CLOTH_MIN_SATURATION
+        }
 
         val votes = IntArray(PALETTE.size)
+        val clothHueVotes = IntArray(PALETTE.size)
+        val clothHueDarkVotes = IntArray(PALETTE.size)
+        var clothHueDarkPixels = 0
+        val warmValues = ArrayList<Double>()
+        val warmHues = ArrayList<Double>()
         val hsv = DoubleArray(3)
         var visitedDiskPixels = 0
         var totalPixels = 0
@@ -2829,17 +3342,19 @@ object RawImageTableDetector {
                 visitedDiskPixels++
                 val argb = frame.argbPixels[y * w + x]
                 hsvInto(argb, hsv)
+                if (excludeCloth != null && isClothArgbHsv(argb, hsv[0], hsv[1], hsv[2], excludeCloth)) continue
+                val clothHued = tintCloth != null && hsv[1] >= 0.25 &&
+                    hueDistance(hsv[0], tintCloth.dominantHueDegrees) <= CLOTH_HUE_VOTE_DEGREES
                 val hue = hsv[0]
                 val sat = hsv[1]
                 val value = hsv[2]
-                if (excludeCloth != null && isClothArgbHsv(argb, hue, sat, value, excludeCloth)) continue
                 totalPixels++
                 valueSum += value
-                if (value >= 0.75 && sat <= 0.22) {
+                if (value >= 0.75 * whiteLevel && sat <= 0.22) {
                     whitePixels++
                 } else if (
-                    (value >= 0.72 && sat <= 0.42 && hue in 18.0..54.0) ||
-                    (value >= 0.78 && sat <= 0.34 && hue in 54.0..95.0)
+                    (value >= 0.72 * whiteLevel && sat <= 0.42 && hue in 18.0..54.0) ||
+                    (value >= 0.78 * whiteLevel && sat <= 0.34 && hue in 54.0..95.0)
                 ) {
                     warmIvoryPixels++
                 } else if (value <= 0.24 || (value <= 0.35 && sat * value <= 0.16)) {
@@ -2847,13 +3362,36 @@ object RawImageTableDetector {
                 } else if (sat > 0.20) {
                     if (sat >= 0.48) strongChromaticPixels++
                     val color = chromaticColorOf(hue, sat, value)
-                    if (color != null) votes[color.ordinal]++
+                    when {
+                        color == null -> Unit
+                        clothHued && value <= TINTED_BLACK_MAX_VALUE -> {
+                            clothHueDarkPixels++
+                            clothHueDarkVotes[color.ordinal]++
+                        }
+                        clothHued -> clothHueVotes[color.ordinal]++
+                        else -> {
+                            votes[color.ordinal]++
+                            if (color == BallPaletteColor.ORANGE || color == BallPaletteColor.BROWN) {
+                                warmValues.add(value)
+                                warmHues.add(hue)
+                            }
+                        }
+                    }
                 }
             }
         }
         if (totalPixels < minSamplesRequired) return null
         if (excludeCloth != null && visitedDiskPixels > 0 && totalPixels.toDouble() / visitedDiskPixels < minSampleFraction) {
             return null
+        }
+        if (clothHueDarkPixels > 0 && blackPixels >= TINTED_BLACK_MIN_BLACK_SHARE * totalPixels) {
+            blackPixels += clothHueDarkPixels
+        } else {
+            for (i in clothHueVotes.indices) clothHueVotes[i] += clothHueDarkVotes[i]
+        }
+        val ownColourShown = votes.sum() >= CLOTH_HUE_DROP_MIN_OWN_SHARE * totalPixels
+        if (!ownColourShown || clothHueVotes.sum() >= votes.sum()) {
+            for (i in votes.indices) votes[i] += clothHueVotes[i]
         }
         val meanVal = valueSum / totalPixels
 
@@ -2889,7 +3427,7 @@ object RawImageTableDetector {
                 (
                     whiteRatio >= 0.75 ||
                         (combinedWhiteRatio >= 0.68 && strongChromaticRatio < 0.15) ||
-                        (combinedWhiteRatio >= 0.45 && strongChromaticRatio < 0.06 && meanVal >= 0.68 && blackRatio < 0.25)
+                        (combinedWhiteRatio >= 0.45 && strongChromaticRatio < 0.06 && meanVal >= 0.68 * whiteLevel && blackRatio < 0.25)
                     ) -> BallColorEstimate(
                 dominant = BallPaletteColor.WHITE,
                 secondary = secondaryFromTop(topIdx, top, totalPixels),
@@ -2912,16 +3450,21 @@ object RawImageTableDetector {
                 meanValue = meanVal,
             )
             else -> {
-                val dominant = when {
+                val voted = when {
                     topIdx >= 0 -> PALETTE[topIdx]
                     combinedWhiteRatio >= blackRatio -> BallPaletteColor.WHITE
                     else -> BallPaletteColor.BLACK
                 }
-                val secondary = if (secondIdx >= 0 && second >= max(1.0, 0.10 * chromaticTotal)) {
+                val votedSecondary = if (secondIdx >= 0 && second >= max(1.0, 0.10 * chromaticTotal)) {
                     PALETTE[secondIdx]
                 } else {
                     null
                 }
+                val darkOrange = voted == BallPaletteColor.ORANGE && warmValues.isNotEmpty() &&
+                    warmValues.sorted()[warmValues.size / 2] < WARM_BROWN_MAX_VALUE * whiteLevel &&
+                    warmHues.sorted()[warmHues.size / 2] < WARM_BROWN_MAX_HUE
+                val dominant = if (darkOrange) BallPaletteColor.BROWN else voted
+                val secondary = if (darkOrange) BallPaletteColor.ORANGE else votedSecondary
                 val effectiveWhiteFraction = when {
                     isStripedWithChromatic -> combinedWhiteRatio.coerceIn(0.42, 0.72)
                     dominant == BallPaletteColor.YELLOW &&
@@ -3045,6 +3588,20 @@ object RawImageTableDetector {
         RAISED,
     }
 
+    /** How [renderSyntheticTablePhotoArgb] draws the balls. */
+    enum class SyntheticBallShading {
+        /** Flat discs of one colour each, as in the default render. */
+        FLAT,
+
+        /**
+         * Balls as a broadcast photo shows them: lit from above (bright towards the top of the image, shaded towards
+         * the bottom), with a specular highlight and a drop shadow on the cloth below them in which the red channel
+         * all but vanishes, as it does on blue cloth. The black ball is glossy: it mirrors the dark room in its middle
+         * and the bright cloth around it towards its rim, so most of it reads as dark cloth colour rather than black.
+         */
+        LIT,
+    }
+
     /**
      * Renders a clean synthetic perspective photo of [layout]: dark rail outside [quadCornersPx]
      * (`[headLeftPx, footLeftPx, footRightPx, headRightPx]`), textured cloth inside, and every
@@ -3063,6 +3620,10 @@ object RawImageTableDetector {
      * one pinhole camera (for example [PinholeCamera.bedQuadCornersPx] and its position), and
      * [cushionWidthMeters] is the width of the cushion top ([CUSHION_TOP_WIDTH_METERS] for a
      * regulation cushion).
+     *
+     * [clothArgb] replaces the cloth colour of [clothCategory] (for example the light cyan of broadcast cloth),
+     * [ballColorsArgb] replaces the body colour drawn for a palette colour (a set whose blue is close to the cloth,
+     * or whose maroon reads brown), and [ballShading] chooses flat or lit balls ([SyntheticBallShading]).
      */
     fun renderSyntheticTablePhotoArgb(
         layout: TableLayout,
@@ -3077,11 +3638,14 @@ object RawImageTableDetector {
         cushionWidthMeters: Double = CUSHION_VISIBLE_BAND_METERS,
         cushionContrast: Double = 1.0,
         objects: List<SyntheticTableObject> = emptyList(),
+        clothArgb: Int? = null,
+        ballColorsArgb: Map<BallPaletteColor, Int> = emptyMap(),
+        ballShading: SyntheticBallShading = SyntheticBallShading.FLAT,
     ): ArgbImageFrame {
         require(quadCornersPx.size == 4) { "Exactly four table corners are required." }
         val pixels = IntArray(width * height)
         val railBase = RAIL_ARGB.toInt()
-        val clothBase = clothBaseArgb(clothCategory)
+        val clothBase = clothArgb ?: clothBaseArgb(clothCategory)
         val homography = PerspectiveHomography.fromTableQuad(quadCornersPx, layout.table)
 
         if (cushions == SyntheticCushionStyle.NONE) {
@@ -3115,11 +3679,106 @@ object RawImageTableDetector {
 
         for (item in objects) drawTableObject(pixels, width, height, homography, item)
 
-        for (ball in layout.balls) {
-            val center = homography.ballCenterMetersToImage(ball.position, ball.radiusMeters, cameraPoseMeters)
-            drawBall(pixels, width, height, center, ballRadiusPx.toDouble(), ball.number, ballSet.colorForBall(ball.number))
+        val centers = layout.balls.map { homography.ballCenterMetersToImage(it.position, it.radiusMeters, cameraPoseMeters) }
+        val radius = ballRadiusPx.toDouble()
+        if (ballShading == SyntheticBallShading.LIT) {
+            for (center in centers) drawDropShadow(pixels, width, height, center, radius)
+        }
+        for ((ball, center) in layout.balls.zip(centers)) {
+            val color = ballSet.colorForBall(ball.number)
+            val body = ballColorsArgb[color] ?: paletteArgb(color)
+            when (ballShading) {
+                SyntheticBallShading.FLAT -> drawBall(pixels, width, height, center, radius, ball.number, body)
+                SyntheticBallShading.LIT ->
+                    drawLitBall(pixels, width, height, center, radius, ball.number, color, body, clothBase)
+            }
         }
         return ArgbImageFrame(width, height, pixels)
+    }
+
+    /** Darkens the cloth in a disc just below a lit ball: the red channel almost vanishes and the others halve. */
+    private fun drawDropShadow(pixels: IntArray, width: Int, height: Int, ballCenter: Vec2, radius: Double) {
+        val center = Vec2(ballCenter.x + 0.15 * radius, ballCenter.y + 0.45 * radius)
+        val r = 1.05 * radius
+        val x0 = floor(center.x - r).toInt().coerceAtLeast(0)
+        val x1 = ceil(center.x + r).toInt().coerceAtMost(width - 1)
+        val y0 = floor(center.y - r).toInt().coerceAtLeast(0)
+        val y1 = ceil(center.y + r).toInt().coerceAtMost(height - 1)
+        for (y in y0..y1) {
+            for (x in x0..x1) {
+                if ((x - center.x) * (x - center.x) + (y - center.y) * (y - center.y) > r * r) continue
+                val p = pixels[y * width + x]
+                val red = (((p ushr 16) and 0xFF) * 0.05).roundToInt()
+                val green = (((p ushr 8) and 0xFF) * 0.50).roundToInt()
+                val blue = ((p and 0xFF) * 0.55).roundToInt()
+                pixels[y * width + x] = (0xFF shl 24) or (red shl 16) or (green shl 8) or blue
+            }
+        }
+    }
+
+    private fun scaleArgb(argb: Int, k: Double): Int {
+        val r = (((argb ushr 16) and 0xFF) * k).roundToInt().coerceIn(0, 255)
+        val g = (((argb ushr 8) and 0xFF) * k).roundToInt().coerceIn(0, 255)
+        val b = ((argb and 0xFF) * k).roundToInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    private fun mixArgb(a: Int, b: Int, t: Double): Int {
+        fun ch(shift: Int): Int {
+            val ca = (a ushr shift) and 0xFF
+            val cb = (b ushr shift) and 0xFF
+            return (ca + (cb - ca) * t).roundToInt().coerceIn(0, 255)
+        }
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+
+    /** Draws one ball of [SyntheticBallShading.LIT]. */
+    private fun drawLitBall(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        center: Vec2,
+        radius: Double,
+        number: Int,
+        color: BallPaletteColor,
+        body: Int,
+        cloth: Int,
+    ) {
+        val white = WHITE_BALL_ARGB.toInt()
+        // Light from above the table, towards the top of the image.
+        val lx = 0.0
+        val ly = -0.45
+        val lz = sqrt(1.0 - ly * ly)
+        val x0 = floor(center.x - radius).toInt().coerceAtLeast(0)
+        val x1 = ceil(center.x + radius).toInt().coerceAtMost(width - 1)
+        val y0 = floor(center.y - radius).toInt().coerceAtLeast(0)
+        val y1 = ceil(center.y + radius).toInt().coerceAtMost(height - 1)
+        for (y in y0..y1) {
+            for (x in x0..x1) {
+                val nx = (x - center.x) / radius
+                val ny = (y - center.y) / radius
+                val d2 = nx * nx + ny * ny
+                if (d2 > 1.0) continue
+                val nz = sqrt(1.0 - d2)
+                val isBody = when {
+                    number == 0 -> false
+                    number in 9..15 -> abs(ny) <= 0.42
+                    else -> d2 > 0.12
+                }
+                val lambert = max(0.0, nx * lx + ny * ly + nz * lz)
+                var p = when {
+                    isBody && color == BallPaletteColor.BLACK -> scaleArgb(cloth, 0.10 + 0.40 * sqrt(1.0 - nz))
+                    isBody -> scaleArgb(body, 0.70 + 0.40 * lambert)
+                    else -> scaleArgb(white, 0.80 + 0.22 * lambert)
+                }
+                // Specular highlight where the surface faces halfway between the light and the camera.
+                val hz = lz + 1.0
+                val hn = sqrt(ly * ly + hz * hz)
+                val spec = (ny * ly + nz * hz) / hn
+                if (spec > 0.985) p = mixArgb(p, 0xFFFFFFFF.toInt(), ((spec - 0.985) / 0.015).coerceIn(0.0, 1.0))
+                pixels[y * width + x] = p
+            }
+        }
     }
 
     /**
@@ -3280,11 +3939,10 @@ object RawImageTableDetector {
         center: Vec2,
         radius: Double,
         number: Int,
-        color: BallPaletteColor,
+        body: Int,
     ) {
         val radiusSq = radius * radius
         val dotRadiusSq = 0.12 * radiusSq
-        val body = paletteArgb(color)
         val white = WHITE_BALL_ARGB.toInt()
         val x0 = floor(center.x - radius).toInt().coerceAtLeast(0)
         val x1 = ceil(center.x + radius).toInt().coerceAtMost(width - 1)
