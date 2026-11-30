@@ -74,11 +74,15 @@ import com.runout.app.camera.CapturedTablePhoto
 import com.runout.app.camera.FrameGrabber
 import com.runout.app.camera.ImportedPhotoFrame
 import com.runout.app.camera.LiveCameraPreview
+import com.runout.app.camera.PHOTO_ANALYSIS_FAILED_MESSAGE
 import com.runout.app.camera.PhotoCaptureEvaluator
+import com.runout.app.camera.SAMPLE_PHOTO_FAILED_MESSAGE
 import com.runout.app.camera.SampleCapturedPhotos
 import com.runout.app.camera.downscaledToMaxSide
+import com.runout.app.camera.logPhotoFailure
 import com.runout.app.camera.rememberCameraPermission
 import com.runout.app.camera.rememberPlatformPhotoPicker
+import com.runout.app.camera.rememberTakePhotoFlow
 import com.runout.app.camera.toComposeImageBitmap
 import com.runout.app.navigation.DrillGuideAim
 import com.runout.app.navigation.DrillGuideSource
@@ -890,6 +894,8 @@ private fun DrillGuidePhotoStep(
         },
         onError = { message -> errorMessage = message },
     )
+    val takePhoto = rememberTakePhotoFlow(launchCamera = photoPicker::launchCamera)
+    TakePhotoRationaleDialog(takePhoto)
     val isAnalyzing = pendingImport != null || pendingSample != null
     val cameraPermission = rememberCameraPermission(onResult = state::onCameraPermissionResult)
 
@@ -940,7 +946,8 @@ private fun DrillGuidePhotoStep(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            errorMessage = failure.message ?: "Unable to analyze the selected table photo."
+            logPhotoFailure("drill guide photo could not be analysed", failure)
+            errorMessage = PHOTO_ANALYSIS_FAILED_MESSAGE
         } finally {
             pendingImport = null
         }
@@ -964,7 +971,8 @@ private fun DrillGuidePhotoStep(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            errorMessage = failure.message ?: "Unable to prepare the sample photo."
+            logPhotoFailure("drill guide sample photo could not be prepared", failure)
+            errorMessage = SAMPLE_PHOTO_FAILED_MESSAGE
         } finally {
             pendingSample = null
         }
@@ -980,7 +988,7 @@ private fun DrillGuidePhotoStep(
         Button(
             onClick = {
                 errorMessage = null
-                photoPicker.launchCamera()
+                takePhoto.start()
             },
             enabled = !isAnalyzing && photoPicker.supportsCameraCapture,
             modifier = Modifier
@@ -1006,6 +1014,7 @@ private fun DrillGuidePhotoStep(
         OutlinedButton(
             onClick = {
                 errorMessage = null
+                takePhoto.clearDenial()
                 photoPicker.launchGallery()
             },
             enabled = !isAnalyzing && photoPicker.supportsGalleryImport,
@@ -1033,6 +1042,7 @@ private fun DrillGuidePhotoStep(
         OutlinedButton(
             onClick = {
                 errorMessage = null
+                takePhoto.clearDenial()
                 state.requestLiveCamera(permissionGranted = cameraPermission.isGranted)
             },
             enabled = !isAnalyzing,
@@ -1091,6 +1101,14 @@ private fun DrillGuidePhotoStep(
                 }
             }
         }
+
+        TakePhotoDeniedCard(
+            flow = takePhoto,
+            onImport = {
+                errorMessage = null
+                photoPicker.launchGallery()
+            },
+        )
 
         (errorMessage ?: state.liveMessage)?.let { message ->
             Surface(

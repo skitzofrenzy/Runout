@@ -2,6 +2,12 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.22] - 2026-11-30
+
+### Fixed
+- **Take Photo Without Camera Access:** On Android, Take photo (photo scan, Played and the drill guide) now explains why Runout needs the camera and asks for it first, instead of failing. If you say no, Runout offers to import a photo from your gallery, and Open settings when Android won't ask again.
+- **Plain Error Messages:** When a photo or sample can't be read, Runout says so in plain words instead of showing a technical error.
+
 ## [0.2.21] - 2026-11-30
 
 ### Fixed

@@ -1,12 +1,17 @@
 package com.runout.app.camera
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.hardware.display.DisplayManager
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -17,12 +22,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.runout.engine.vision.ArgbImageFrame
 import kotlinx.coroutines.Dispatchers
@@ -134,6 +143,9 @@ actual fun LiveCameraPreview(
 actual fun rememberCameraPermission(onResult: (granted: Boolean) -> Unit): CameraPermissionState {
     val context = LocalContext.current
     val latestOnResult by rememberUpdatedState(onResult)
+    // The system's "should show rationale" is false both before the first question and after "don't ask again", so
+    // a refusal counts as permanent only once the system has been asked.
+    var asked by rememberSaveable { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         latestOnResult(granted)
     }
@@ -143,9 +155,39 @@ actual fun rememberCameraPermission(onResult: (granted: Boolean) -> Unit): Camer
                 get() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                     PackageManager.PERMISSION_GRANTED
 
+            override val isPermanentlyDenied: Boolean
+                get() {
+                    if (isGranted || !asked) return false
+                    val activity = context.findActivity() ?: return false
+                    return !ActivityCompat.shouldShowRequestPermissionRationale(
+                        activity,
+                        Manifest.permission.CAMERA,
+                    )
+                }
+
             override fun request() {
-                if (isGranted) latestOnResult(true) else launcher.launch(Manifest.permission.CAMERA)
+                if (isGranted) {
+                    latestOnResult(true)
+                } else {
+                    asked = true
+                    launcher.launch(Manifest.permission.CAMERA)
+                }
+            }
+
+            override fun openSettings() {
+                val intent = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", context.packageName, null),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(intent) }
+                    .onFailure { logPhotoFailure("open app settings", it) }
             }
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

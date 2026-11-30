@@ -93,10 +93,13 @@ import androidx.compose.ui.unit.sp
 import com.runout.app.camera.CaptureQualityReport
 import com.runout.app.camera.CapturedTablePhoto
 import com.runout.app.camera.ImportedPhotoFrame
+import com.runout.app.camera.PHOTO_ANALYSIS_FAILED_MESSAGE
 import com.runout.app.camera.PhotoCaptureEvaluator
 import com.runout.app.camera.PlatformCameraController
 import com.runout.app.camera.SampleCapturedPhotos
+import com.runout.app.camera.logPhotoFailure
 import com.runout.app.camera.rememberPlatformPhotoPicker
+import com.runout.app.camera.rememberTakePhotoFlow
 import com.runout.app.camera.toComposeImageBitmap
 import com.runout.engine.math.Vec2
 import com.runout.engine.model.AssumedSurfacePreset
@@ -466,6 +469,8 @@ fun PhotoCaptureAndConfirmScreen(
             importError = message
         },
     )
+    val takePhoto = rememberTakePhotoFlow(launchCamera = photoPicker::launchCamera)
+    TakePhotoRationaleDialog(takePhoto)
 
     LaunchedEffect(pendingImportedFrame, ballSet, defaultTableSpec) {
         val imported = pendingImportedFrame ?: return@LaunchedEffect
@@ -496,7 +501,8 @@ fun PhotoCaptureAndConfirmScreen(
                 wizardStep = PhotoWizardStep.REVIEW_TABLE
             },
             onFailure = { err ->
-                importError = err.message ?: "Unable to analyze the selected table photo."
+                logPhotoFailure("photo could not be analysed", err)
+                importError = PHOTO_ANALYSIS_FAILED_MESSAGE
                 pendingImportedFrame = null
             },
         )
@@ -944,7 +950,7 @@ fun PhotoCaptureAndConfirmScreen(
                     Button(
                         onClick = {
                             importError = null
-                            photoPicker.launchCamera()
+                            takePhoto.start()
                         },
                         enabled = pendingImportedFrame == null,
                         modifier = Modifier
@@ -971,6 +977,7 @@ fun PhotoCaptureAndConfirmScreen(
                     OutlinedButton(
                         onClick = {
                             importError = null
+                            takePhoto.clearDenial()
                             photoPicker.launchGallery()
                         },
                         enabled = pendingImportedFrame == null,
@@ -1017,6 +1024,14 @@ fun PhotoCaptureAndConfirmScreen(
                             }
                         }
                     }
+
+                    TakePhotoDeniedCard(
+                        flow = takePhoto,
+                        onImport = {
+                            importError = null
+                            photoPicker.launchGallery()
+                        },
+                    )
 
                     if (importError != null) {
                         Surface(

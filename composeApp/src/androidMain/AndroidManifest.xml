@@ -2,7 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Asked for at run time, only when the player chooses the live camera in the drill guide. -->
+    <!--
+        Asked for at run time, only when the player chooses Live camera in the drill guide or Take photo, after a
+        dialog that says why. Declaring it means the system camera app refuses to take a photo for Runout until the
+        permission is held, so Take photo asks first.
+    -->
     <uses-permission android:name="android.permission.CAMERA" />
 
     <uses-feature

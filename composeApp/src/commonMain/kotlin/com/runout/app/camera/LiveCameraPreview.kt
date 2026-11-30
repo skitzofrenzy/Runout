@@ -32,18 +32,27 @@ expect fun LiveCameraPreview(
     onUnavailable: (reason: String) -> Unit,
 )
 
-/** The camera permission of the platform, as far as the live preview needs it. */
+/** The camera permission of the platform, as far as the live preview and taking a photo need it. */
 interface CameraPermissionState {
     /** True when the camera may be used now, or when the platform asks for nothing. */
     val isGranted: Boolean
 
+    /**
+     * True when the player has refused and the system will not show its question again, so only the app's page in the
+     * phone's settings can allow the camera. Meaningful after a [request] was answered.
+     */
+    val isPermanentlyDenied: Boolean
+
     /** Asks the player for the permission; the result goes to the callback given to [rememberCameraPermission]. */
     fun request()
+
+    /** Opens the app's page in the phone's settings, where the permission can be changed. */
+    fun openSettings()
 }
 
 /**
  * The camera permission. It is asked for only when [CameraPermissionState.request] is called, which the screen does
- * after it has told the player why.
+ * after it has told the player why. It serves the live view and Take photo alike.
  */
 @Composable
 expect fun rememberCameraPermission(onResult: (granted: Boolean) -> Unit): CameraPermissionState

@@ -29,9 +29,13 @@ actual fun rememberCameraPermission(onResult: (granted: Boolean) -> Unit): Camer
         object : CameraPermissionState {
             override val isGranted: Boolean = true
 
+            override val isPermanentlyDenied: Boolean = false
+
             override fun request() {
                 latestOnResult(true)
             }
+
+            override fun openSettings() = Unit
         }
     }
 }
