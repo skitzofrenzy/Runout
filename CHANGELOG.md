@@ -2,6 +2,14 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.28] - 2026-11-30
+
+### Added
+- **Share a Photo to Runout (Android):** Share a table photo from your gallery or another app to Runout, or open it with Runout, and the photo scan opens with it ready to check. If you share several, Runout opens the first. If you are recording a shot, Runout asks before starting a new table. The photo stays on your device and is not kept.
+
+### Fixed
+- **Opening a Screen From Outside:** Runout no longer crashes when it is opened straight onto the photo scan.
+
 ## [0.2.27] - 2026-11-30
 
 ### Improved

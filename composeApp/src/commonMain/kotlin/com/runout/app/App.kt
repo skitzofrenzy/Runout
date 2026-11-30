@@ -68,6 +68,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +87,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.runout.app.calibration.SampleCalibrationSessions
+import com.runout.app.camera.GALLERY_PHOTO_UNREADABLE_MESSAGE
+import com.runout.app.camera.ImportedPhotoFrame
 import com.runout.app.legal.AboutLegalScreen
 import com.runout.app.legal.LegalConfig
 import com.runout.app.legal.LegalDocument
@@ -96,9 +99,14 @@ import com.runout.app.navigation.BackAction
 import com.runout.app.navigation.BackContext
 import com.runout.app.navigation.DrillGuideAim
 import com.runout.app.navigation.DrillGuideSource
+import com.runout.app.navigation.INCOMING_PHOTO_FIRST_ONLY_MESSAGE
+import com.runout.app.navigation.IncomingPhoto
+import com.runout.app.navigation.IncomingPhotoInbox
 import com.runout.app.navigation.PlatformBackHandler
 import com.runout.app.navigation.PrimaryTab
 import com.runout.app.navigation.backActionFor
+import com.runout.app.navigation.incomingPhotoMessage
+import com.runout.app.navigation.readIncomingPhoto
 import com.runout.app.planning.PlanCommand
 import com.runout.app.planning.RollingPlanSession
 import com.runout.app.planning.RunoutSimulationSession
@@ -302,15 +310,31 @@ private data class FeedbackSheetState(
     val latest: TableFeedback?,
 )
 
+/** The question a photo shared to Runout raises while a shot is being recorded (the Played sheet or the table update). */
+internal const val SHARED_PHOTO_DIALOG_TITLE: String = "Start a new table from this photo?"
+
+internal const val SHARED_PHOTO_DIALOG_TEXT: String =
+    "You are recording a shot. Starting a new table from this photo cancels that, and the shot is not recorded."
+
+internal const val SHARED_PHOTO_START_LABEL: String = "Start"
+internal const val SHARED_PHOTO_CANCEL_LABEL: String = "Cancel"
+
 /** How long the working table waits after its last change before it is written. */
 private const val WORKING_TABLE_WRITE_DELAY_MS: Long = 500L
 
 /** The working table as last written to the device, so an unchanged one is not written again. */
 private class WorkingTableWritten(var value: SavedWorkingTable?)
 
+/**
+ * @param incomingPhotos Where the platform leaves a photo another app shared with Runout, if it can receive them.
+ */
 @Composable
-fun App() {
-    AppContent(setupStore = rememberSetupPreferencesStore(), runoutStorage = rememberRunoutStorage())
+fun App(incomingPhotos: IncomingPhotoInbox? = null) {
+    AppContent(
+        setupStore = rememberSetupPreferencesStore(),
+        runoutStorage = rememberRunoutStorage(),
+        incomingPhotos = incomingPhotos,
+    )
 }
 
 /**
@@ -318,7 +342,11 @@ fun App() {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: RunoutStorage) {
+internal fun AppContent(
+    setupStore: SetupPreferencesStore,
+    runoutStorage: RunoutStorage,
+    incomingPhotos: IncomingPhotoInbox? = null,
+) {
     val scenarios = remember { SampleLayouts.all }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -521,6 +549,13 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     var photoUpdateActive by remember { mutableStateOf(false) }
     // The corners and photo size of the last accepted scan; memory only. A photo of the same size starts with them.
     var lastScanCorners by remember { mutableStateOf<ScanCorners?>(null) }
+    // A photo shared to Runout, read into memory, for the scan to start with; it lasts while that scan is open. Each
+    // photo opens the scan afresh (the key), so a scan that was already open does not keep what it showed before.
+    var sharedScanPhoto by remember { mutableStateOf<ImportedPhotoFrame?>(null) }
+    var sharedScanKey by remember { mutableIntStateOf(0) }
+    // The shared photo that waits for the answer to "Start a new table from this photo?" while a table update is going.
+    var sharedPhotoChoice by remember { mutableStateOf<IncomingPhoto.Image?>(null) }
+    val latestIncomingPhotos by rememberUpdatedState(incomingPhotos)
 
     val planningReadiness = remember(currentLayout, rulesState, ballSetProfile) {
         PlanningReadinessValidator.evaluate(
@@ -994,6 +1029,82 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     // Leaving the scan any way but Use this table (Back, the drawer, a tab) cancels the update; nothing is recorded.
     LaunchedEffect(activeRoute, photoUpdateActive) {
         if (photoUpdateActive && activeRoute != ActiveRoute.PhotoScan) cancelTableUpdate()
+    }
+
+    /** Closes the sheets and dialogs that were open, so a photo that arrives from another app opens on a clear screen. */
+    fun closeOverlaysForSharedPhoto() {
+        showGameSetupSheet = false
+        showEditBallsSheet = false
+        showShotOptionsSheet = false
+        showQuickSpinSheet = false
+        showDrillGuidePicker = false
+        showResetConfirmDialog = false
+        playedSheet = null
+        feedbackSheet = null
+        if (drawerState.isOpen) scope.launch { drawerState.close() }
+    }
+
+    /**
+     * True while the player is recording a shot: the Played sheet is open (before Move balls or Take a photo), or the
+     * balls are being moved or photographed. A shared photo asks before it takes the player away from that.
+     */
+    fun isRecordingAShot(): Boolean = tableUpdate != null || playedSheet != null
+
+    /**
+     * Reads the shared [photo] and opens the photo scan on it as a new table, at the check step, as a gallery import
+     * does. The table in use changes only when the player confirms the scan. A photo that cannot be read, or not in
+     * time, leaves the screen as it is and says so. A shot being recorded is asked about first, unless [cancelUpdate]
+     * says the player has answered Start: then it ends without recording once the photo is read, never before.
+     */
+    fun openSharedPhoto(photo: IncomingPhoto.Image, cancelUpdate: Boolean) {
+        val reader = latestIncomingPhotos?.reader ?: return
+        scope.launch {
+            val frame = readIncomingPhoto(reader, photo.handle).getOrNull()
+            if (frame == null) {
+                snackbarHostState.showSnackbar(GALLERY_PHOTO_UNREADABLE_MESSAGE, duration = SnackbarDuration.Long)
+                return@launch
+            }
+            if (isRecordingAShot()) {
+                if (!cancelUpdate) {
+                    sharedPhotoChoice = photo
+                    return@launch
+                }
+                if (tableUpdate != null) cancelTableUpdate()
+            }
+            closeOverlaysForSharedPhoto()
+            sharedScanPhoto = frame
+            sharedScanKey += 1
+            navigateToSubRoute(ActiveRoute.PhotoScan)
+            if (photo.hadSeveral) {
+                snackbarHostState.showSnackbar(INCOMING_PHOTO_FIRST_ONLY_MESSAGE, duration = SnackbarDuration.Long)
+            }
+        }
+    }
+
+    /** What a photo handed over by another app leads to; it runs only when the app is ready for it. */
+    fun handleIncomingPhoto(photo: IncomingPhoto) {
+        when (photo) {
+            is IncomingPhoto.Refused -> scope.launch {
+                snackbarHostState.showSnackbar(incomingPhotoMessage(photo.reason), duration = SnackbarDuration.Long)
+            }
+            is IncomingPhoto.Image ->
+                if (isRecordingAShot()) sharedPhotoChoice = photo else openSharedPhoto(photo, cancelUpdate = false)
+        }
+    }
+
+    // A photo shared to Runout waits while the "Before you start" notice or the first-run setup is on screen, and is
+    // taken as soon as neither is: the keys run this again when they change.
+    LaunchedEffect(incomingPhotos?.pending, termsAccepted, showOnboarding) {
+        val inbox = latestIncomingPhotos ?: return@LaunchedEffect
+        val photo = inbox.pending ?: return@LaunchedEffect
+        if (!termsAccepted || showOnboarding) return@LaunchedEffect
+        inbox.consume(photo)
+        handleIncomingPhoto(photo)
+    }
+
+    // The scan opened with a shared photo is the only one that starts with it: leaving the scan lets it go.
+    LaunchedEffect(activeRoute) {
+        if (activeRoute != ActiveRoute.PhotoScan) sharedScanPhoto = null
     }
 
     val tableUpdateUi = if (tableUpdate != null && !photoUpdateActive) {
@@ -1630,8 +1741,11 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                     )
                 },
                 bottomBar = {
-                    if (isTopLevel) {
-                        val activeTab = (activeRoute as ActiveRoute.MainTab).tab
+                    // The route is read again here: the bar is composed when the layout runs, and a route that
+                    // changed after the composition began (a photo shared to the app) must not be taken for a tab.
+                    val mainRoute = activeRoute as? ActiveRoute.MainTab
+                    if (mainRoute != null) {
+                        val activeTab = mainRoute.tab
                         NavigationBar(
                             containerColor = RunoutColors.SurfaceLow,
                         ) {
@@ -1803,27 +1917,30 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                             )
                         }
 
-                        ActiveRoute.PhotoScan -> PhotoCaptureAndConfirmScreen(
-                            ballSet = ballSetProfile,
-                            lastPlayedGameType = rulesState.gameType,
-                            displayMode = displayMode,
-                            defaultTableSpec = currentLayout.table,
-                            mode = if (photoUpdateActive) PhotoScanMode.UPDATE else PhotoScanMode.NEW_TABLE,
-                            expectedLayout = tableUpdate?.layout.takeIf { photoUpdateActive },
-                            initialCorners = lastScanCorners.takeIf { photoUpdateActive },
-                            onUpdatedLayout = ::finishPhotoUpdate,
-                            onScanCornersUsed = { lastScanCorners = it },
-                            onConfirmScannedLayout = { scannedLayout, scannedRules, scannedBallSet, chosenCloth ->
-                                // The scan replaces the balls; the table keeps its calibration, cloth and pockets
-                                // unless another cloth was set on the scan screen.
-                                tableSession = tableSession.confirmScan(scannedLayout, scannedRules, chosenCloth)
-                                ballSetProfile = scannedBallSet
-                                hasActiveSession = true
-                                planRestartToken += 1
-                                selectedShotIndex = 0
-                                navigateToTab(PrimaryTab.PLAN)
-                            },
-                        )
+                        ActiveRoute.PhotoScan -> key(sharedScanKey) {
+                            PhotoCaptureAndConfirmScreen(
+                                ballSet = ballSetProfile,
+                                lastPlayedGameType = rulesState.gameType,
+                                displayMode = displayMode,
+                                defaultTableSpec = currentLayout.table,
+                                mode = if (photoUpdateActive) PhotoScanMode.UPDATE else PhotoScanMode.NEW_TABLE,
+                                expectedLayout = tableUpdate?.layout.takeIf { photoUpdateActive },
+                                initialCorners = lastScanCorners.takeIf { photoUpdateActive },
+                                initialPhoto = sharedScanPhoto.takeIf { !photoUpdateActive },
+                                onUpdatedLayout = ::finishPhotoUpdate,
+                                onScanCornersUsed = { lastScanCorners = it },
+                                onConfirmScannedLayout = { scannedLayout, scannedRules, scannedBallSet, chosenCloth ->
+                                    // The scan replaces the balls; the table keeps its calibration, cloth and pockets
+                                    // unless another cloth was set on the scan screen.
+                                    tableSession = tableSession.confirmScan(scannedLayout, scannedRules, chosenCloth)
+                                    ballSetProfile = scannedBallSet
+                                    hasActiveSession = true
+                                    planRestartToken += 1
+                                    selectedShotIndex = 0
+                                    navigateToTab(PrimaryTab.PLAN)
+                                },
+                            )
+                        }
 
                         is ActiveRoute.LearnWalkthroughPlayer -> WalkthroughDetailPlayerScreen(
                             walkthrough = r.walkthrough,
@@ -2208,6 +2325,29 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                 dismissButton = {
                     TextButton(onClick = { showResetConfirmDialog = false }) {
                         Text("Keep Table")
+                    }
+                },
+            )
+        }
+
+        sharedPhotoChoice?.let { photo ->
+            AlertDialog(
+                onDismissRequest = { sharedPhotoChoice = null },
+                title = { Text(SHARED_PHOTO_DIALOG_TITLE) },
+                text = { Text(SHARED_PHOTO_DIALOG_TEXT) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            sharedPhotoChoice = null
+                            openSharedPhoto(photo, cancelUpdate = true)
+                        },
+                    ) {
+                        Text(SHARED_PHOTO_START_LABEL, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { sharedPhotoChoice = null }) {
+                        Text(SHARED_PHOTO_CANCEL_LABEL)
                     }
                 },
             )

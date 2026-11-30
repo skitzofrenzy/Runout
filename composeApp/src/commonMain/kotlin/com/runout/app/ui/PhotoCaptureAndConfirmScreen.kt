@@ -420,6 +420,8 @@ private data class RawPixelDecodeState(
  * @param mode What the scan is for.
  * @param expectedLayout The table the photo is compared with in [PhotoScanMode.UPDATE]; without one the scan is a new table.
  * @param initialCorners The corners of the last scan: the corners of a new photo of the same size start there.
+ * @param initialPhoto A photo already read into memory (one shared to the app) to start with: it is analysed at once and
+ * the scan opens on the check step, as after a gallery import.
  * @param onUpdatedLayout The checked table of an update.
  * @param onScanCornersUsed The corners and photo size of a scan the player has accepted, for [initialCorners] next time.
  */
@@ -435,6 +437,7 @@ fun PhotoCaptureAndConfirmScreen(
     mode: PhotoScanMode = PhotoScanMode.NEW_TABLE,
     expectedLayout: TableLayout? = null,
     initialCorners: ScanCorners? = null,
+    initialPhoto: ImportedPhotoFrame? = null,
     onUpdatedLayout: (TableLayout) -> Unit = {},
     onScanCornersUsed: (ScanCorners) -> Unit = {},
 ) {
@@ -454,7 +457,7 @@ fun PhotoCaptureAndConfirmScreen(
     var importedRawFrame by remember { mutableStateOf<ArgbImageFrame?>(null) }
     var importedQuads by remember { mutableStateOf<TableQuadDetection?>(null) }
     var importedClothSurface by remember { mutableStateOf<DetectedClothSurface?>(null) }
-    var pendingImportedFrame by remember { mutableStateOf<ImportedPhotoFrame?>(null) }
+    var pendingImportedFrame by remember { mutableStateOf(initialPhoto) }
     var importError by remember { mutableStateOf<String?>(null) }
     var activeBallSet by remember(ballSet) { mutableStateOf(ballSet) }
     var selectedRawClothCategory by remember { mutableStateOf(ClothHueCategory.BLUE) }

@@ -181,7 +181,11 @@ actual fun ArgbImageFrame.toComposeImageBitmap(): ImageBitmap? =
         Bitmap.createBitmap(argbPixels, width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
     }.getOrNull()
 
-private fun decodeUriToArgbFrame(
+/**
+ * Reads the image at [uri] into memory: orientation applied, location tags not carried over, and brought down to at most
+ * [MAX_DECODED_IMAGE_SIDE_PX] on its longest side. A gallery pick and a photo shared to Runout both come through here.
+ */
+internal fun decodeUriToArgbFrame(
     context: Context,
     uri: Uri,
 ): Result<ArgbImageFrame> = runCatching {
