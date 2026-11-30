@@ -10,6 +10,8 @@ import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
 import com.runout.engine.planner.MultiShotPlanner
+import com.runout.engine.planner.PlannedShotStep
+import com.runout.engine.planner.RestTargetResult
 import com.runout.engine.planner.RollingPlanState
 import com.runout.engine.planner.RollingRunoutPlanner
 import com.runout.engine.planner.RunoutEstimate
@@ -744,6 +746,452 @@ class RollingPlanSessionRunTest {
             assertTrue(estimate.positionAware in 0.0..1.0, "${estimate.positionAware}")
             assertEquals(assertNotNull(session.state).window?.steps?.size, estimate.shotsCovered)
             assertEquals(estimate.shotsCovered, estimate.perStep.size)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    // ---- Choosing where the cue ball stops --------------------------------------------------------------------------
+
+    private fun restOf(step: PlannedShotStep): Vec2 = assertNotNull(step.resultingLayout?.cueBall()).position
+
+    /** A spot 2 cm from where the planner's own stroke stops: some stroke reaches it. */
+    private fun reachableSpot(state: RollingPlanState): Vec2 = restOf(assertNotNull(state.focusStep)) + Vec2(0.02, 0.0)
+
+    private val unreachableSpot = Vec2(12.0, 9.0)
+
+    private fun sessionWithSolver(solve: StopSolver) = RollingPlanSession(Dispatchers.Default, solveStop = solve)
+
+    /** A solver whose first search only ends when the session tells it to stop; later searches are the real one. */
+    private class FirstSearchHangs {
+        val entered = CompletableDeferred<Unit>()
+        val wasStopped = AtomicBoolean(false)
+        val targets = CopyOnWriteArrayList<Vec2>()
+        private val first = AtomicBoolean(true)
+
+        val solver: StopSolver = { layout, rules, player, step, target, stop ->
+            targets += target
+            if (first.getAndSet(false)) {
+                entered.complete(Unit)
+                while (!stop()) Thread.sleep(5)
+                wasStopped.set(true)
+                RestTargetResult(emptyList(), reachable = false, stopped = true)
+            } else {
+                solveChosenStop(layout, rules, player, step, target, stop)
+            }
+        }
+    }
+
+    /** The real best stroke for the focus, a second way that reaches the spot and a third that does not. */
+    private val threeWays: StopSolver = { layout, rules, player, step, target, stop ->
+        val best = solveChosenStop(layout, rules, player, step, target, stop).candidates.first()
+        RestTargetResult(
+            listOf(
+                best.copy(missMeters = 0.01),
+                best.copy(speedUnits = best.speedUnits + 0.5, missMeters = 0.05),
+                best.copy(speedUnits = best.speedUnits + 1.0, missMeters = 0.25),
+            ),
+            reachable = true,
+        )
+    }
+
+    @Test
+    fun aSpotAStrokeReachesIsAppliedAndResetStepBringsBackThePlannersOwnStep() = runBlocking {
+        val session = RollingPlanSession()
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart(horizon = 3))
+            session.awaitIdle()
+            val natural = assertNotNull(session.state)
+            val naturalEstimate = assertNotNull(session.runoutEstimate)
+            assertNull(session.chosenStop)
+
+            session.chooseStop(reachableSpot(natural))
+            assertTrue(session.isChoosingStop)
+            session.awaitIdle()
+
+            assertFalse(session.isChoosingStop)
+            val result = assertNotNull(session.chosenStop)
+            assertEquals(ChosenStopOutcome.APPLIED, result.outcome)
+            val state = assertNotNull(session.state)
+            assertTrue(state.showsFocusEdit)
+            assertEquals(state.focusOverride, session.editedOverride)
+            assertEquals(assertNotNull(result.applied).speedUnits, assertNotNull(state.focusStep).recommendedSpeedUnits)
+            assertNotNull(session.runoutEstimate, "the window on screen has its own estimate")
+
+            session.resetFocusedStep()
+            assertNull(session.chosenStop, "the result goes at once when Reset is asked for")
+            session.awaitIdle()
+
+            val reset = assertNotNull(session.state)
+            assertFalse(reset.isFocusEdited)
+            assertNull(session.chosenStop)
+            assertEquals(natural.focusStep, reset.focusStep, "the planner's own step")
+            assertEquals(natural.window, reset.window)
+            assertEquals(naturalEstimate, session.runoutEstimate)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun aSpotNoStrokeReachesLeavesThePlanTheEstimateAndNextAsTheyWere() = runBlocking {
+        val session = RollingPlanSession()
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart(horizon = 2))
+            session.awaitIdle()
+            val before = assertNotNull(session.state)
+            val estimate = assertNotNull(session.runoutEstimate)
+            val ranked = session.rankedShots
+
+            session.chooseStop(unreachableSpot)
+            session.awaitIdle()
+
+            assertSame(before, session.state, "the plan is the one that was on screen")
+            assertSame(estimate, session.runoutEstimate)
+            assertSame(ranked, session.rankedShots)
+            assertNull(session.editedOverride, "no edit")
+            assertFalse(assertNotNull(session.state).isFocusEdited)
+            val result = assertNotNull(session.chosenStop)
+            assertEquals(ChosenStopOutcome.NOT_REACHED, result.outcome)
+            assertNotNull(result.closest)
+
+            session.submit(PlanCommand.Advance)
+            session.awaitIdle()
+            val advanced = assertNotNull(session.state)
+            assertEquals(listOf(assertNotNull(before.focusStep)), advanced.acceptedSteps, "Next plays the unchanged plan")
+            assertNull(session.chosenStop, "the hint goes with the step")
+            assertFalse(session.hasFailed)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun aSearchThatFailsLeavesThePlanAndSaysSoWithoutFailingThePlan() = runBlocking {
+        val session = sessionWithSolver { _, _, _, _, _, _ -> throw IllegalStateException("search failed") }
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart())
+            session.awaitIdle()
+            val before = assertNotNull(session.state)
+
+            session.chooseStop(reachableSpot(before))
+            session.awaitIdle()
+
+            assertSame(before, session.state)
+            assertEquals(ChosenStopOutcome.FAILED, assertNotNull(session.chosenStop).outcome)
+            assertFalse(session.hasFailed, "the plan on screen is a good one")
+            assertFalse(session.isBusy)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun twoQuickSpotsSearchOnlyTheLastOne() = runBlocking {
+        val targets = CopyOnWriteArrayList<Vec2>()
+        val session = sessionWithSolver { layout, rules, player, step, target, stop ->
+            targets += target
+            solveChosenStop(layout, rules, player, step, target, stop)
+        }
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart())
+            session.awaitIdle()
+            val before = assertNotNull(session.state)
+            val first = reachableSpot(before) + Vec2(0.0, 0.03)
+            val last = reachableSpot(before)
+
+            session.chooseStop(first)
+            session.chooseStop(last)
+            session.awaitIdle()
+
+            assertEquals(listOf(last), targets.toList(), "only the last spot was searched")
+            assertEquals(last, assertNotNull(session.chosenStop).target)
+            assertFalse(session.isChoosingStop)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun aNewerSpotStopsTheSearchInProgressAndOnlyTheNewerOneLands() = runBlocking {
+        val hangs = FirstSearchHangs()
+        val session = sessionWithSolver(hangs.solver)
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart())
+            session.awaitIdle()
+            val before = assertNotNull(session.state)
+            val first = reachableSpot(before) + Vec2(0.0, 0.03)
+            val second = reachableSpot(before)
+
+            session.chooseStop(first)
+            withTimeout(TIMEOUT_MILLIS) { hangs.entered.await() }
+            assertTrue(session.isChoosingStop)
+            assertNull(session.chosenStop, "nothing has landed yet")
+            session.chooseStop(second)
+            session.awaitIdle()
+
+            assertTrue(hangs.wasStopped.get(), "the first search was told to stop")
+            assertEquals(listOf(first, second), hangs.targets.toList())
+            assertEquals(second, assertNotNull(session.chosenStop).target, "only the newer spot's result landed")
+            assertFalse(session.isChoosingStop)
+            assertFalse(session.hasFailed)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun anEditAskedForWhileASpotIsSearchedStopsItAndTheEditWins() = runBlocking {
+        val hangs = FirstSearchHangs()
+        val session = sessionWithSolver(hangs.solver)
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart())
+            session.awaitIdle()
+            val before = assertNotNull(session.state)
+
+            session.chooseStop(reachableSpot(before))
+            withTimeout(TIMEOUT_MILLIS) { hangs.entered.await() }
+            val edit = speedEdit(before)
+            session.submit(PlanCommand.Edit(edit))
+            session.awaitIdle()
+
+            assertTrue(hangs.wasStopped.get(), "the search was told to stop")
+            assertNull(session.chosenStop, "the spot's stroke never applied")
+            val state = assertNotNull(session.state)
+            assertEquals(edit.speedUnits, assertNotNull(state.focusStep).recommendedSpeedUnits)
+            assertTrue(state.isFocusEdited)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun aSpotChosenWhileARestartIsPendingIsNeverApplied() = runBlocking {
+        val searched = CopyOnWriteArrayList<Vec2>()
+        val session = sessionWithSolver { layout, rules, player, step, target, stop ->
+            searched += target
+            solveChosenStop(layout, rules, player, step, target, stop)
+        }
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart())
+            session.awaitIdle()
+            val old = assertNotNull(session.state)
+            session.chooseStop(reachableSpot(old))
+            session.awaitIdle()
+            assertNotNull(session.chosenStop)
+            searched.clear()
+
+            val moved = movedBall2()
+            session.submit(restart(layout = moved))
+            assertNull(session.chosenStop, "a restart drops the result at once")
+            session.chooseStop(reachableSpot(old))
+            session.pickCandidate(1)
+            assertFalse(session.isChoosingStop, "the spot was not queued")
+            session.awaitIdle()
+
+            assertTrue(searched.isEmpty(), "no search ran for the old table")
+            val landed = assertNotNull(session.state)
+            assertEquals(moved, landed.baseLayout)
+            assertFalse(landed.isFocusEdited, "the new table's plan is the planner's own")
+            assertNull(session.chosenStop)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun aRestartSubmittedWhileASpotIsSearchedStopsItAndNothingOfItLands() = runBlocking {
+        val hangs = FirstSearchHangs()
+        val session = sessionWithSolver(hangs.solver)
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart())
+            session.awaitIdle()
+            val before = assertNotNull(session.state)
+
+            session.chooseStop(reachableSpot(before))
+            withTimeout(TIMEOUT_MILLIS) { hangs.entered.await() }
+            val moved = movedBall2()
+            session.submit(restart(layout = moved))
+            session.awaitIdle()
+
+            assertTrue(hangs.wasStopped.get(), "the search for the old table was told to stop")
+            assertEquals(1, hangs.targets.size, "and nothing was searched for the new one")
+            val landed = assertNotNull(session.state)
+            assertEquals(moved, landed.baseLayout)
+            assertFalse(landed.isFocusEdited)
+            assertNull(session.chosenStop)
+            assertFalse(session.isChoosingStop)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun aSpotChosenWhileAFullRackWindowGrowsStopsTheGrowthAndAppliesToTheWindowOnScreen() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val extensionStopped = AtomicBoolean(false)
+        val first = AtomicBoolean(true)
+        val session = sessionWith { state, stop ->
+            // The first extension never finishes by itself; later ones give up at once.
+            if (first.getAndSet(false)) {
+                entered.complete(Unit)
+                while (!stop()) Thread.sleep(5)
+                extensionStopped.set(true)
+            }
+            state
+        }
+        val consumer = launch { session.run() }
+        try {
+            session.submit(fullRackRestart())
+            withTimeout(TIMEOUT_MILLIS) { entered.await() }
+            assertTrue(session.isExtending)
+            val growing = assertNotNull(session.state)
+            assertEquals(5, assertNotNull(growing.window).steps.size, "the five-shot window is on screen")
+
+            session.chooseStop(reachableSpot(growing))
+            session.awaitExtensionDone()
+
+            assertTrue(extensionStopped.get(), "the extension in progress was told to stop")
+            val result = assertNotNull(session.chosenStop)
+            assertEquals(ChosenStopOutcome.APPLIED, result.outcome)
+            val state = assertNotNull(session.state)
+            assertTrue(state.fullRack)
+            assertTrue(state.isFocusEdited)
+            assertEquals(assertNotNull(result.applied).speedUnits, assertNotNull(state.focusStep).recommendedSpeedUnits)
+            assertEquals(growing.baseLayout, state.baseLayout)
+            assertFalse(session.isExtending)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun pickingAnotherWayAppliesItAndAPickThatCannotApplyChangesNothing() = runBlocking {
+        val session = sessionWithSolver(threeWays)
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart(horizon = 3))
+            session.awaitIdle()
+            session.chooseStop(reachableSpot(assertNotNull(session.state)))
+            session.awaitIdle()
+            val first = assertNotNull(session.chosenStop)
+            assertEquals(0, first.appliedIndex)
+            assertEquals(listOf(0, 1), first.reachableIndices)
+            val before = assertNotNull(session.state)
+
+            for (index in listOf(-1, 0, 2, 3, 99)) {
+                session.pickCandidate(index)
+                assertFalse(session.isBusy, "pick $index queued nothing")
+            }
+            // A pick that gets to the queue anyway is refused when it runs: that way does not reach the spot.
+            session.submit(PlanCommand.PickStop(2, first.target))
+            session.awaitIdle()
+            assertSame(before, session.state)
+            assertEquals(first, session.chosenStop)
+
+            session.pickCandidate(1)
+            session.awaitIdle()
+
+            val second = assertNotNull(session.chosenStop)
+            assertEquals(1, second.appliedIndex)
+            assertEquals(first.candidates, second.candidates)
+            val state = assertNotNull(session.state)
+            assertEquals(first.candidates[1].speedUnits, assertNotNull(state.focusStep).recommendedSpeedUnits)
+            assertTrue(state.isFocusEdited)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun aPickMadeFromAnOlderSpotsResultIsIgnoredOnceANewerSpotHasLanded() = runBlocking {
+        val session = sessionWithSolver(threeWays)
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart(horizon = 2))
+            session.awaitIdle()
+            val spot = reachableSpot(assertNotNull(session.state))
+            session.chooseStop(spot)
+            session.awaitIdle()
+            val older = assertNotNull(session.chosenStop)
+
+            val newer = spot + Vec2(0.0, 0.04)
+            session.chooseStop(newer)
+            session.submit(PlanCommand.PickStop(1, older.target))
+            session.awaitIdle()
+
+            val result = assertNotNull(session.chosenStop)
+            assertEquals(newer, result.target)
+            assertEquals(0, result.appliedIndex, "the pick from the older spot was not applied")
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun theResultSurvivesPrevThenNextWhileTheEditIsKeptAndResetStepClearsIt() = runBlocking {
+        val tied = tableWhereAFreshPlanPicksAnother()
+        val session = RollingPlanSession()
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart(layout = tied.layout, rules = tied.rules, horizon = tied.horizon))
+            session.awaitIdle()
+            session.submit(PlanCommand.Advance)
+            session.awaitIdle()
+            val shown = assertNotNull(session.state)
+            val shownEstimate = assertNotNull(session.runoutEstimate)
+
+            session.chooseStop(reachableSpot(shown))
+            session.awaitIdle()
+            val chosen = assertNotNull(session.chosenStop)
+            assertEquals(ChosenStopOutcome.APPLIED, chosen.outcome)
+            assertEquals(shown.focusIndex + 1, chosen.stepNumber)
+
+            session.submit(PlanCommand.Back)
+            session.awaitIdle()
+            assertNull(session.chosenStop, "the step before has no result of its own")
+            session.submit(PlanCommand.Advance)
+            session.awaitIdle()
+            assertEquals(chosen, session.chosenStop, "back on the edited step, its result is back")
+            assertTrue(assertNotNull(session.state).showsFocusEdit)
+
+            session.resetFocusedStep()
+            session.awaitIdle()
+            assertNull(session.chosenStop)
+            assertShownAgain(shown, session, shownEstimate, "after Prev, Next and Reset step")
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun nextStartsTheFollowingWindowFromTheChosenStop() = runBlocking {
+        val session = RollingPlanSession()
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart(horizon = 3))
+            session.awaitIdle()
+            session.chooseStop(reachableSpot(assertNotNull(session.state)))
+            session.awaitIdle()
+            val applied = assertNotNull(assertNotNull(session.chosenStop).applied)
+            assertTrue(assertNotNull(session.state).canAdvance)
+
+            session.submit(PlanCommand.Advance)
+            session.awaitIdle()
+
+            val state = assertNotNull(session.state)
+            assertEquals(1, state.acceptedSteps.size)
+            assertEquals(applied.speedUnits, state.acceptedSteps.single().recommendedSpeedUnits)
+            val cue = assertNotNull(state.focusLayout.cueBall()).position
+            assertTrue(applied.achievedRest.distanceTo(cue) < 1e-6, "the next table has the cue ball where the stroke stops")
         } finally {
             consumer.cancel()
         }

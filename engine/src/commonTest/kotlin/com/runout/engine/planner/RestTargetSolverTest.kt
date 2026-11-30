@@ -94,6 +94,30 @@ class RestTargetSolverTest {
         }
     }
 
+    @Test
+    fun theFinalHeadingSaysWhichWayTheCueBallWasTravellingWhenItStopped() {
+        val ahead = solveStraightIn(contactPoint + lineOfCentres * 0.30)
+        val follow = ahead.candidates.firstOrNull { it.family == CueBallSpinPreset.FOLLOW && it.missMeters <= 0.03 }
+        assertNotNull(follow, "A follow stroke runs through to the target: ${describe(ahead)}")
+        val forward = assertNotNull(follow.finalHeading, "The follow stroke ends moving: ${describe(follow)}")
+        assertEquals(1.0, forward.length(), 1e-9)
+        assertTrue(forward.dot(lineOfCentres) > 0.9, "Follow runs on along the line of centres: ${f(forward.x)}, ${f(forward.y)}")
+
+        val behind = solveStraightIn(contactPoint - lineOfCentres * 0.30)
+        val draw = behind.candidates.firstOrNull { it.family == CueBallSpinPreset.DRAW && it.missMeters <= 0.03 }
+        assertNotNull(draw, "A draw stroke comes back to the target: ${describe(behind)}")
+        val backward = assertNotNull(draw.finalHeading, "The draw stroke ends moving: ${describe(draw)}")
+        assertTrue(backward.dot(lineOfCentres) < -0.9, "Draw comes back along the line of centres: ${f(backward.x)}, ${f(backward.y)}")
+    }
+
+    @Test
+    fun theFinalHeadingIgnoresATrailingStretchShorterThanAMillimetre() {
+        val path = listOf(Vec2(0.0, 0.0), Vec2(1.0, 0.0), Vec2(1.0, 0.5), Vec2(1.0, 0.5004))
+        assertEquals(Vec2(0.0, 1.0), RestTargetSolver.finalHeading(path))
+        assertEquals(null, RestTargetSolver.finalHeading(listOf(Vec2(0.2, 0.2))))
+        assertEquals(null, RestTargetSolver.finalHeading(emptyList()))
+    }
+
     /** The distance the cue ball stops from the contact point, along the line of centres, positive past it, for a stroke on the straight-in shot. */
     private fun stopAlongLineOfCentres(tip: TipOffset, speedUnits: Double): Double {
         val cue = straightIn.cueBall()!!

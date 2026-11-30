@@ -272,6 +272,46 @@ class RollingPlanSessionTest {
         assertEquals(listOf<PlanCommand>(a), coalescePlanCommands(listOf(b, a)))
     }
 
+    private val spotA = Vec2(1.0, 0.5)
+    private val spotB = Vec2(1.2, 0.6)
+
+    @Test
+    fun consecutiveSpotsKeepOnlyTheLastAndAPickBeforeASpotIsDropped() {
+        val a = PlanCommand.ChooseStop(spotA)
+        val b = PlanCommand.ChooseStop(spotB)
+        assertEquals(listOf<PlanCommand>(b), coalescePlanCommands(listOf(a, b)))
+        assertEquals(listOf<PlanCommand>(b), coalescePlanCommands(listOf(a, PlanCommand.PickStop(1, spotA), b)))
+        val pickOne = PlanCommand.PickStop(1, spotA)
+        val pickTwo = PlanCommand.PickStop(2, spotA)
+        assertEquals(listOf<PlanCommand>(a, pickTwo), coalescePlanCommands(listOf(a, pickOne, pickTwo)))
+    }
+
+    @Test
+    fun aSpotNeverReplacesAnEditButAnEditReplacesTheStopsBeforeIt() {
+        val edit = PlanCommand.Edit(StepOverride(speedUnits = 3.0))
+        val spot = PlanCommand.ChooseStop(spotA)
+        assertEquals(listOf<PlanCommand>(edit, spot), coalescePlanCommands(listOf(edit, spot)), "the spot works from the step the edit leaves")
+        val later = PlanCommand.Edit(StepOverride(speedUnits = 6.0))
+        assertEquals(listOf<PlanCommand>(later), coalescePlanCommands(listOf(spot, PlanCommand.PickStop(1, spotA), later)))
+        assertEquals(listOf<PlanCommand>(later), coalescePlanCommands(listOf(edit, spot, later)))
+    }
+
+    @Test
+    fun stopsAreNeverDroppedByAdvanceOrBackAndARestartDropsTheOnesBeforeIt() {
+        val spot = PlanCommand.ChooseStop(spotA)
+        val commands = listOf(spot, PlanCommand.Advance, PlanCommand.ChooseStop(spotB), PlanCommand.Back)
+        assertEquals(commands, coalescePlanCommands(commands))
+        assertEquals(listOf(restart(), spot), coalescePlanCommands(listOf(spot, PlanCommand.Advance, restart(), spot)))
+    }
+
+    @Test
+    fun aStopIsNoPlannerCallOfItsOwn() {
+        val started = assertNotNull(applyPlanCommand(null, restart(horizon = 1)))
+        assertSame(started, applyPlanCommand(started, PlanCommand.ChooseStop(spotA)))
+        assertSame(started, applyPlanCommand(started, PlanCommand.PickStop(1, spotA)))
+        assertNull(applyPlanCommand(null, PlanCommand.ChooseStop(spotA)))
+    }
+
     private fun moved(): TableLayout {
         val ball = scenario.layout.balls.first { it.number == 2 }
         return scenario.layout.withBallPosition(2, ball.position.copy(y = ball.position.y + 0.05))

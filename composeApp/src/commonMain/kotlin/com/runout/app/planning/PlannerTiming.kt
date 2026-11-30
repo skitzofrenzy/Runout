@@ -8,6 +8,12 @@ import kotlin.time.TimeSource
  * Release builds stay silent because [isDebugBuild] returns `false`.
  */
 internal object PlannerTiming {
+    /** The `op` of the search for the strokes that stop the cue ball at a chosen spot (the planner's calls use the command's name). */
+    const val OP_STOP_SOLVE: String = "stopSolve"
+
+    /** The `op` of the re-plan that follows it, when a stroke reaches the spot and becomes the step's edit. */
+    const val OP_STOP_REPLAN: String = "stopReplan"
+
     /**
      * Runs [block], returning its result unchanged and rethrowing any exception without swallowing it.
      * Prints `RunoutTiming op=<op> ms=<n> balls=<n> horizon=<n|full|deep> stopped=<bool>` only when

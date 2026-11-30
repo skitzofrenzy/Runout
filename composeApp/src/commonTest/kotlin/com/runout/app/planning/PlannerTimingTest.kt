@@ -105,6 +105,17 @@ class PlannerTimingTest {
     }
 
     @Test
+    fun theChosenStopSearchAndItsReplanAreTimedUnderTheirOwnLabels() {
+        val lines = ArrayList<String>()
+        for (op in listOf(PlannerTiming.OP_STOP_SOLVE, PlannerTiming.OP_STOP_REPLAN)) {
+            PlannerTiming.measure(op = op, balls = 9, horizon = 3, enabled = { true }, sink = { lines += it }) { Unit }
+        }
+        assertEquals(2, lines.size)
+        assertTrue(Regex("""^RunoutTiming op=stopSolve ms=\d+ balls=9 horizon=3 stopped=false$""").matches(lines[0]), lines[0])
+        assertTrue(Regex("""^RunoutTiming op=stopReplan ms=\d+ balls=9 horizon=3 stopped=false$""").matches(lines[1]), lines[1])
+    }
+
+    @Test
     fun defaultMeasureCallWorksWithMinimalArguments() {
         val value = PlannerTiming.measure(op = "back", balls = 7, horizon = 3) {
             "returned"

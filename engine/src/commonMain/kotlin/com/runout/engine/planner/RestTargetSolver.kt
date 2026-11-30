@@ -23,7 +23,9 @@ import kotlin.math.roundToInt
  * has when it meets the object ball ([CueBallSpinPreset.DRAW], [CueBallSpinPreset.STUN] or
  * [CueBallSpinPreset.FOLLOW]), which depends on the speed and the distance as well as on the [tip]. [cushions] are the
  * cushions the cue ball meets between the object ball and its rest, in order; a cue ball in a corner meets two at once,
- * so the list can be one longer than the number of rebounds.
+ * so the list can be one longer than the number of rebounds. [finalHeading] is the unit direction the cue ball is moving
+ * in as it comes to rest, or `null` when its path ends in less than a millimetre; it tells a stop that falls short of the
+ * target from one that runs past it.
  */
 data class RestTargetCandidate(
     val tip: TipOffset,
@@ -33,6 +35,7 @@ data class RestTargetCandidate(
     val makeProbability: Double,
     val family: CueBallSpinPreset,
     val cushions: List<CushionId>,
+    val finalHeading: Vec2? = null,
 )
 
 /**
@@ -136,6 +139,16 @@ object RestTargetSolver {
     /** Tip coordinates are kept on this grid so that equal strokes are recognised, in ball radii. */
     private const val TIP_GRID: Double = 10000.0
 
+    /** A last stretch of the cue ball's path shorter than this has no direction worth reporting, in metres. */
+    private const val MIN_HEADING_SEGMENT_METERS: Double = 1e-3
+
+    /** The unit direction of the last stretch of [path] longer than [MIN_HEADING_SEGMENT_METERS], or `null` when it has none. */
+    internal fun finalHeading(path: List<Vec2>): Vec2? {
+        val last = path.lastOrNull() ?: return null
+        val before = path.asReversed().firstOrNull { it.distanceTo(last) > MIN_HEADING_SEGMENT_METERS } ?: return null
+        return (last - before).normalized()
+    }
+
     /**
      * The strokes, best first, that bring the cue ball nearest [target] on [step]'s shot from [layout] (the layout the
      * step is played from, with the cue ball on it).
@@ -193,7 +206,7 @@ object RestTargetSolver {
     }
 
     /** The spin family of a stroke from the cue ball's state when it meets the object ball. */
-    internal fun familyOf(state: SpinPhysics.ImpactSpinState): CueBallSpinPreset = when (state) {
+    fun familyOf(state: SpinPhysics.ImpactSpinState): CueBallSpinPreset = when (state) {
         SpinPhysics.ImpactSpinState.BACKSPIN_DRAW -> CueBallSpinPreset.DRAW
         SpinPhysics.ImpactSpinState.STUN_SLIDE -> CueBallSpinPreset.STUN
         SpinPhysics.ImpactSpinState.PARTIAL_FORWARD_ROLL,
@@ -409,6 +422,7 @@ object RestTargetSolver {
                 makeProbability = uncertainty.makeProbability,
                 family = probe.route.family,
                 cushions = probe.route.cushions,
+                finalHeading = finalHeading(probe.stroke.simulation.cueBallTrajectory.sampledPoints),
             )
         }
     }
