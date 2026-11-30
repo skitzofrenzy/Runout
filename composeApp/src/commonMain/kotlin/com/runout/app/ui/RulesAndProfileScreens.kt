@@ -125,7 +125,7 @@ fun RulesAndFaqScreen(
                     selectedLabelColor = MaterialTheme.colorScheme.primary,
                 ),
             )
-            RulesGame.entries.forEach { game ->
+            RulesGame.filterOptions.forEach { game ->
                 val isSelected = selectedGame == game
                 FilterChip(
                     selected = isSelected,

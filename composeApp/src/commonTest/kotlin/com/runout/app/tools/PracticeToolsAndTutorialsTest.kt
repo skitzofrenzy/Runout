@@ -472,7 +472,7 @@ class PracticeToolsAndTutorialsTest {
         )
 
         val allRuleEntries = RulesRepository.allEntries
-        assertEquals(20, allRuleEntries.size, "Expected 20 rule entries in RulesRepository")
+        assertEquals(39, allRuleEntries.size, "Expected 39 rule entries in RulesRepository")
         for (entry in allRuleEntries) {
             assertTrue(
                 entry.exampleScenario.isNotBlank(),

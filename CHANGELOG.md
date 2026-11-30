@@ -2,6 +2,14 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.25] - 2026-11-30
+
+### Added
+- **Fouls & Legal Shots in Rules:** A new section explains what makes a shot legal in 8-Ball, 9-Ball and 10-Ball, and every standard foul: scratches, wrong ball first, no cushion after contact, touching or moving a ball with your cue, hand, body or clothing, double hits and push shots, shooting while balls are still moving, no foot on the floor, illegal jumps, ball-in-hand placement and playing out of turn. Each entry cites the WPA rule and notes where league rules differ. Search finds them in everyday words, such as "touched ball" or "ball still moving".
+
+### Fixed
+- **Rules Corrections:** 10-Ball has no safety call; the three-foul warning in 9-Ball comes from the referee and counts within one rack; after an 8-Ball break foul the incoming player chooses how to continue.
+
 ## [0.2.24] - 2026-11-30
 
 ### Fixed
