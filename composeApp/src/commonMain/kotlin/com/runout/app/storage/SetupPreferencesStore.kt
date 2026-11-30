@@ -2,6 +2,7 @@ package com.runout.app.storage
 
 import androidx.compose.runtime.Composable
 import com.runout.app.ui.AppDisplayMode
+import com.runout.app.ui.PathChipPosition
 import com.runout.app.ui.PlanningHorizonOption
 import com.runout.engine.model.BallSetProfile
 import com.runout.engine.model.EightBallGroup
@@ -323,6 +324,15 @@ interface SetupPreferencesStore {
 
     /** Stores [json], the encoded working table, under one key, or removes the stored value when it is `null`. */
     fun saveWorkingTableJson(json: String?) = Unit
+
+    /**
+     * The stored position of the path-physics chip as the text [savePathChipPositionText] was given, or `null` when
+     * the person never moved it. Read it through [loadPathChipPosition]. A store that keeps none returns `null`.
+     */
+    fun loadPathChipPositionText(): String? = null
+
+    /** Stores [text], the encoded chip position, under one key, or removes the stored value when it is `null`. */
+    fun savePathChipPositionText(text: String?) = Unit
 }
 
 /**
@@ -339,6 +349,40 @@ object TermsAcceptanceKeys {
  */
 object WorkingTableKeys {
     const val KEY_WORKING_TABLE: String = "working_table"
+}
+
+/**
+ * The key the path-physics chip position is stored under, beside the setup keys in the same private storage. Like
+ * [WorkingTableKeys.KEY_WORKING_TABLE] it is not one of [SavedSetupPreferences.ALL_KEYS], so saving the setup
+ * preferences leaves it alone.
+ */
+object PathChipKeys {
+    const val KEY_PATH_CHIP_POSITION: String = "path_chip_position"
+}
+
+/** The chip position as `x,y` in fractions of the room it moves in (see [PathChipPosition]). */
+internal fun PathChipPosition.encode(): String = with(clamped()) { "$fractionX,$fractionY" }
+
+/** The chip position in [text], or `null` when it is not two numbers separated by a comma. */
+internal fun decodePathChipPosition(text: String): PathChipPosition? {
+    val parts = text.split(',')
+    if (parts.size != 2) return null
+    val x = parts[0].trim().toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+    val y = parts[1].trim().toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+    return PathChipPosition(x, y).clamped()
+}
+
+/** Where the person left the path-physics chip, or `null` when they never moved it or the stored value is unreadable. */
+internal fun SetupPreferencesStore.loadPathChipPosition(): PathChipPosition? {
+    val raw = loadPathChipPositionText() ?: return null
+    val decoded = decodePathChipPosition(raw)
+    if (decoded == null) savePathChipPositionText(null)
+    return decoded
+}
+
+/** Keeps [position] on the device as the place of the path-physics chip. */
+internal fun SetupPreferencesStore.savePathChipPosition(position: PathChipPosition) {
+    savePathChipPositionText(position.encode())
 }
 
 /**

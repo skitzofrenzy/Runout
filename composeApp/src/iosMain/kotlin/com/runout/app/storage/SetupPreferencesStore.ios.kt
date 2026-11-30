@@ -61,5 +61,16 @@ actual fun rememberSetupPreferencesStore(): SetupPreferencesStore = remember {
                 defaults.setObject(json, forKey = "$SETUP_KEY_PREFIX${WorkingTableKeys.KEY_WORKING_TABLE}")
             }
         }
+
+        override fun loadPathChipPositionText(): String? =
+            defaults.stringForKey("$SETUP_KEY_PREFIX${PathChipKeys.KEY_PATH_CHIP_POSITION}")
+
+        override fun savePathChipPositionText(text: String?) {
+            if (text == null) {
+                defaults.removeObjectForKey("$SETUP_KEY_PREFIX${PathChipKeys.KEY_PATH_CHIP_POSITION}")
+            } else {
+                defaults.setObject(text, forKey = "$SETUP_KEY_PREFIX${PathChipKeys.KEY_PATH_CHIP_POSITION}")
+            }
+        }
     }
 }

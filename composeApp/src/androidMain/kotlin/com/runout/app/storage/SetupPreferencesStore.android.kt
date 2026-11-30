@@ -66,6 +66,18 @@ actual fun rememberSetupPreferencesStore(): SetupPreferencesStore {
                 }
                 editor.apply()
             }
+
+            override fun loadPathChipPositionText(): String? = prefs.getString(PathChipKeys.KEY_PATH_CHIP_POSITION, null)
+
+            override fun savePathChipPositionText(text: String?) {
+                val editor = prefs.edit()
+                if (text == null) {
+                    editor.remove(PathChipKeys.KEY_PATH_CHIP_POSITION)
+                } else {
+                    editor.putString(PathChipKeys.KEY_PATH_CHIP_POSITION, text)
+                }
+                editor.apply()
+            }
         }
     }
 }

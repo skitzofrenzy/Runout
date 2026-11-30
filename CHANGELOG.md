@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.4.0] - 2026-11-30
+
+### Added
+- **Move the Path Physics Button:** Drag the "ⓘ Path physics" button anywhere on the table, so it never sits on a ball you want to move. A tap still opens the path details, and Runout remembers where you put it. With TalkBack, use the "Move to the other corner" action.
+
 ## [0.3.3] - 2026-11-30
 
 ### Fixed

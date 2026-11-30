@@ -132,9 +132,11 @@ import com.runout.app.storage.SavedWorkingTable
 import com.runout.app.storage.TableFeedback
 import com.runout.app.storage.TableSizePreset
 import com.runout.app.storage.isTermsAcceptanceCurrent
+import com.runout.app.storage.loadPathChipPosition
 import com.runout.app.storage.loadWorkingTable
 import com.runout.app.storage.rememberRunoutStorage
 import com.runout.app.storage.rememberSetupPreferencesStore
+import com.runout.app.storage.savePathChipPosition
 import com.runout.app.storage.saveWorkingTable
 import com.runout.app.tools.EightBallWalkthrough
 import com.runout.app.tools.InteractiveTutorial
@@ -167,6 +169,7 @@ import com.runout.app.ui.GlossaryInfoButton
 import com.runout.app.ui.HomeLandingScreen
 import com.runout.app.ui.LearnHubScreen
 import com.runout.app.ui.LearnSubTab
+import com.runout.app.ui.PathChipPosition
 import com.runout.app.ui.PlayerStatsScreen
 import com.runout.app.ui.LockLandscapeEffect
 import com.runout.app.ui.OnboardingFlowScreen
@@ -374,6 +377,10 @@ internal fun AppContent(
     // The table the person was working on when the app last closed, if one was kept (see SavedWorkingTable). Home
     // offers to pick it up again, so a restored table counts as an active session.
     val restoredWorkingTable = remember(setupStore) { setupStore.loadWorkingTable() }
+    // Where the person left the path-physics chip on the table; one place for the Plan screen and fullscreen.
+    var pathChipPosition by remember(setupStore) {
+        mutableStateOf(setupStore.loadPathChipPosition() ?: PathChipPosition.Default)
+    }
     var hasActiveSession by remember { mutableStateOf(restoredWorkingTable != null) }
 
     // The balls, rules, table and active calibration profile live in one place; every change to them is one of the
@@ -1299,6 +1306,11 @@ internal fun AppContent(
                     showPlayedTip = !storedPrefs.playedTipSeen,
                     tableUpdateUi = tableUpdateUi,
                     plannedRestMarker = plannedRestMarker,
+                    pathChipPosition = pathChipPosition,
+                    onPathChipMoved = { moved ->
+                        pathChipPosition = moved
+                        setupStore.savePathChipPosition(moved)
+                    },
                     chances = planChances,
                 )
 
@@ -1885,6 +1897,11 @@ internal fun AppContent(
                                 showPlayedTip = !storedPrefs.playedTipSeen,
                                 tableUpdateUi = tableUpdateUi,
                                 plannedRestMarker = plannedRestMarker,
+                                pathChipPosition = pathChipPosition,
+                                onPathChipMoved = { moved ->
+                                    pathChipPosition = moved
+                                    setupStore.savePathChipPosition(moved)
+                                },
                                 chances = planChances,
                                 simulationState = runoutSimulation.state,
                                 onSimulateRunout = simulateRunout,
@@ -2430,6 +2447,8 @@ fun RunoutPracticeScreen(
     showPlayedTip: Boolean = false,
     tableUpdateUi: TableUpdateUi? = null,
     plannedRestMarker: Vec2? = null,
+    pathChipPosition: PathChipPosition = PathChipPosition.Default,
+    onPathChipMoved: ((PathChipPosition) -> Unit)? = null,
     chances: PlanChances = PlanChances(displayMode = displayMode),
     simulationState: RunoutSimulationState = RunoutSimulationState.Idle,
     onSimulateRunout: () -> Unit = {},
@@ -2533,6 +2552,8 @@ fun RunoutPracticeScreen(
                         onToggleFullscreen = onEnterFullscreen,
                         fallbackAdvice = if (isUpdatingTable) null else fallbackAdvice,
                         plannedRestMarker = plannedRestMarker,
+                        pathChipPosition = pathChipPosition,
+                        onPathChipMoved = onPathChipMoved,
                     )
 
                     if (planningReadiness.isReady && !isUpdatingTable) {

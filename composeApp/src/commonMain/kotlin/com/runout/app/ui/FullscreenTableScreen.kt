@@ -131,6 +131,8 @@ fun FullscreenTableScreen(
     showPlayedTip: Boolean = false,
     tableUpdateUi: TableUpdateUi? = null,
     plannedRestMarker: Vec2? = null,
+    pathChipPosition: PathChipPosition = PathChipPosition.Default,
+    onPathChipMoved: ((PathChipPosition) -> Unit)? = null,
     chances: PlanChances = PlanChances(displayMode = displayMode),
     modifier: Modifier = Modifier,
 ) {
@@ -277,6 +279,8 @@ fun FullscreenTableScreen(
                     onToggleFullscreen = onToggleFullscreen,
                     fallbackAdvice = if (isUpdatingTable) null else fallbackAdvice,
                     plannedRestMarker = plannedRestMarker,
+                    pathChipPosition = pathChipPosition,
+                    onPathChipMoved = onPathChipMoved,
                 )
 
                 // Floating Prev / Next Step Playback Bar; the banner above the table takes its place while balls are moved.

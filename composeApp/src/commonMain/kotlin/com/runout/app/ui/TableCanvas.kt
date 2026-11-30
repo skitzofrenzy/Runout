@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -56,12 +57,17 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
@@ -72,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -397,6 +404,8 @@ fun PoolTableCanvas(
     onToggleFullscreen: (() -> Unit)? = null,
     fallbackAdvice: FallbackAdvice? = null,
     plannedRestMarker: Vec2? = null,
+    pathChipPosition: PathChipPosition = PathChipPosition.Default,
+    onPathChipMoved: ((PathChipPosition) -> Unit)? = null,
 ) {
     val table = layout.table
     val tableAspectRatio = (table.lengthMeters / table.widthMeters).toFloat()
@@ -410,6 +419,9 @@ fun PoolTableCanvas(
     val latestAvailablePockets by rememberUpdatedState(availablePockets)
     val latestOnSelectPocket by rememberUpdatedState(onSelectPocket)
     val latestOnTapCueBall by rememberUpdatedState(onTapCueBall)
+    val latestOnPathChipMoved by rememberUpdatedState(onPathChipMoved)
+    // The chip follows the finger from here; the stored position is only told when the move ends.
+    var chipPosition by remember(pathChipPosition) { mutableStateOf(pathChipPosition) }
 
     // Tappable physics waypoints (spin transitions, contacts, cushions, rest) for the active plan step
     val tooltipSteps = activeRunoutPlan?.steps.orEmpty()
@@ -979,36 +991,24 @@ fun PoolTableCanvas(
                 .padding(bottom = 2.dp),
         )
 
-        // Path inspector entry chip (top rail) when waypoints exist but none is open. The outer box is the
-        // 48 dp touch target; the visible pill stays small so it does not cover the felt.
+        // Path inspector entry chip, when waypoints exist but none is open. The player can drag it off a ball.
         if (pathWaypoints.isNotEmpty() && activeWaypointIndex == null) {
-            Box(
-                modifier = Modifier
-                    .align(BiasAlignment(horizontalBias = -0.50f, verticalBias = -0.98f))
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    .clickable(role = Role.Button) {
-                        val firstTappable = pathWaypoints.indexOfFirst { it.kind != PathWaypointKind.CUE_START }
-                        waypointSelection = PathWaypointSelection(
-                            pathWaypoints,
-                            if (firstTappable >= 0) firstTappable else 0,
-                        )
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color(0xCC0B1218),
-                    border = BorderStroke(1.dp, RunoutColors.PrimaryCyan.copy(alpha = 0.55f)),
-                ) {
-                    Text(
-                        text = "ⓘ Path physics",
-                        modifier = Modifier.padding(horizontal = RunoutSpacing.Element, vertical = RunoutSpacing.Micro),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = RunoutColors.PrimaryCyan,
+            PathPhysicsChip(
+                position = chipPosition,
+                canvasSize = lastCanvasSize,
+                onOpen = {
+                    val firstTappable = pathWaypoints.indexOfFirst { it.kind != PathWaypointKind.CUE_START }
+                    waypointSelection = PathWaypointSelection(
+                        pathWaypoints,
+                        if (firstTappable >= 0) firstTappable else 0,
                     )
-                }
-            }
+                },
+                onMove = { moved -> chipPosition = moved },
+                onMoveEnd = { settled ->
+                    chipPosition = settled
+                    latestOnPathChipMoved?.invoke(settled)
+                },
+            )
         }
 
         val tooltipIdx = activeWaypointIndex
@@ -1066,6 +1066,138 @@ private const val CUE_BALL_HIT_MAX_RADIUS_DP: Float = 52f
 
 /** Radius, in dp, within which a tap selects a path waypoint. */
 internal const val PATH_WAYPOINT_TAP_RADIUS_DP: Float = 24f
+
+/**
+ * Where the path-physics chip sits on the table canvas, as fractions of the room it has to move in: the canvas
+ * minus the chip itself. `0` is the left or top edge and `1` the right or bottom edge, so any value in `0..1` keeps
+ * the chip wholly inside the canvas whatever the canvas size, in portrait, landscape or fullscreen.
+ */
+data class PathChipPosition(val fractionX: Float, val fractionY: Float) {
+    /** This position with both fractions held to `0..1`; a value that is not a number falls back to the default. */
+    fun clamped(): PathChipPosition = PathChipPosition(
+        fractionX = fractionX.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: Default.fractionX,
+        fractionY = fractionY.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: Default.fractionY,
+    )
+
+    /** The other of the two corners the chip jumps between without a drag: the default, or the top right. */
+    fun toggledCorner(): PathChipPosition = if (fractionX < CORNER_SPLIT) OtherCorner else Default
+
+    companion object {
+        /** Just below the top rail, a quarter of the way across. */
+        val Default = PathChipPosition(fractionX = 0.25f, fractionY = 0.01f)
+
+        /** The top right of the table. */
+        val OtherCorner = PathChipPosition(fractionX = 1f, fractionY = 0.01f)
+
+        private const val CORNER_SPLIT: Float = 0.6f
+    }
+}
+
+internal const val PATH_CHIP_TAG: String = "pathPhysicsChip"
+internal const val PATH_CHIP_LABEL: String = "ⓘ Path physics"
+internal const val PATH_CHIP_MOVE_ACTION_LABEL: String = "Move to the other corner"
+
+/**
+ * The chip that opens the path inspector. A tap on it calls [onOpen]. A press that moves past the touch slop drags
+ * it instead: [onMove] follows the finger, [onMoveEnd] gets the final position, and the drag consumes the touch so
+ * nothing underneath it (a ball, or a side menu that opens on a sideways swipe) acts on it.
+ *
+ * The outer box is the 48 dp touch target; the visible pill stays small so it does not cover the felt. A custom
+ * accessibility action moves the chip between two corners for people who cannot drag.
+ */
+@Composable
+internal fun BoxScope.PathPhysicsChip(
+    position: PathChipPosition,
+    canvasSize: Size,
+    onOpen: () -> Unit,
+    onMove: (PathChipPosition) -> Unit,
+    onMoveEnd: (PathChipPosition) -> Unit,
+) {
+    val latestPosition by rememberUpdatedState(position)
+    val latestCanvasSize by rememberUpdatedState(canvasSize)
+    val latestOnOpen by rememberUpdatedState(onOpen)
+    val latestOnMove by rememberUpdatedState(onMove)
+    val latestOnMoveEnd by rememberUpdatedState(onMoveEnd)
+    var chipSize by remember { mutableStateOf(IntSize.Zero) }
+    val shown = position.clamped()
+
+    Box(
+        modifier = Modifier
+            .align(BiasAlignment(horizontalBias = shown.fractionX * 2f - 1f, verticalBias = shown.fractionY * 2f - 1f))
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .onSizeChanged { chipSize = it }
+            .testTag(PATH_CHIP_TAG)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick(label = null) {
+                    latestOnOpen()
+                    true
+                }
+                customActions = listOf(
+                    CustomAccessibilityAction(PATH_CHIP_MOVE_ACTION_LABEL) {
+                        val moved = latestPosition.toggledCorner()
+                        latestOnMove(moved)
+                        latestOnMoveEnd(moved)
+                        true
+                    },
+                )
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val touchSlop = viewConfiguration.touchSlop
+                    var travelled = Offset.Zero
+                    var current = latestPosition.clamped()
+                    var dragging = false
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        // Something else took the touch before it became a drag: leave it be.
+                        if (!dragging && change.isConsumed) break
+                        if (!change.pressed) {
+                            change.consume()
+                            if (dragging) latestOnMoveEnd(current) else latestOnOpen()
+                            break
+                        }
+                        val delta = change.positionChange()
+                        travelled += delta
+                        val step = when {
+                            dragging -> delta
+                            travelled.getDistance() > touchSlop -> {
+                                dragging = true
+                                travelled
+                            }
+                            else -> Offset.Zero
+                        }
+                        if (dragging) {
+                            change.consume()
+                            val roomX = latestCanvasSize.width - chipSize.width
+                            val roomY = latestCanvasSize.height - chipSize.height
+                            current = PathChipPosition(
+                                fractionX = if (roomX > 0f) current.fractionX + step.x / roomX else current.fractionX,
+                                fractionY = if (roomY > 0f) current.fractionY + step.y / roomY else current.fractionY,
+                            ).clamped()
+                            latestOnMove(current)
+                        }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = Color(0xCC0B1218),
+            border = BorderStroke(1.dp, RunoutColors.PrimaryCyan.copy(alpha = 0.55f)),
+        ) {
+            Text(
+                text = PATH_CHIP_LABEL,
+                modifier = Modifier.padding(horizontal = RunoutSpacing.Element, vertical = RunoutSpacing.Micro),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = RunoutColors.PrimaryCyan,
+            )
+        }
+    }
+}
 
 /** Waypoint choice that belongs to one specific waypoint list; it is ignored once the list is replaced. */
 private class PathWaypointSelection(val waypoints: List<PathWaypoint>, val index: Int)
