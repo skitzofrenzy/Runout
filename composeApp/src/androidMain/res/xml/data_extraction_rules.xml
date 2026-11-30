@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 12 and later. Nothing goes to the cloud backup. A transfer to a new phone carries the settings and the
+    database (shot history, saved tables, notes, practice log) and nothing else. The settings file holds the setup
+    choices, the accepted terms version and the table last worked on (the "working_table" key).
+-->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />
@@ -8,10 +13,7 @@
         <exclude domain="external" path="." />
     </cloud-backup>
     <device-transfer>
-        <exclude domain="root" path="." />
-        <exclude domain="file" path="." />
-        <exclude domain="database" path="." />
-        <exclude domain="sharedpref" path="." />
-        <exclude domain="external" path="." />
+        <include domain="database" path="." />
+        <include domain="sharedpref" path="runout_setup_prefs.xml" />
     </device-transfer>
 </data-extraction-rules>

@@ -15,7 +15,7 @@ Contact: nexovadigital.info@gmail.com, or the [issue tracker](https://github.com
 
 ## For implementers
 
-These texts are shown in the app and are built in. They are drafts until the placeholders `[Proprietor's legal name]` and `[Effective date]` are filled in everywhere they appear (set in `LegalConfig.kt`). The code is in `composeApp/src/commonMain/kotlin/com/runout/app/legal/`.
+These texts are shown in the app and are built in. The Markdown keeps two bracketed placeholders, `[Proprietor's legal name]` and `[Effective date]`, and the app fills them in from `LegalConfig.kt` wherever they appear; both are set, so the documents as shown in the app have no placeholders left. The Markdown on GitHub still shows the brackets, so a privacy policy published at a web address needs them filled in first. The proprietor's name is given as initials and surname, because Trinidad and Tobago's business-name rules ask a sole proprietor to give their given name or initials and their surname wherever the business name appears in documents issued to people. It must match the registered business name and the store accounts. The code is in `composeApp/src/commonMain/kotlin/com/runout/app/legal/`.
 
 ### How the app uses them
 
@@ -26,7 +26,7 @@ These texts are shown in the app and are built in. They are drafts until the pla
 
 ### First-run acknowledgement
 
-`TermsAcknowledgementScreen` is a full screen shown once, before the setup steps, until the person agrees to the current terms version; it is not a dialog and cannot be dismissed from outside. The two links open the documents inside the screen, and Back from a document returns to the notice. The agreement is not pre-ticked: the person must tap **I agree**. The accepted version is stored with the setup choices (`SetupPreferencesStore`: `SharedPreferences` on Android, `NSUserDefaults` on iOS), and the screen shows again when `TERMS_VERSION` changes. **Not now** keeps the person on the screen with a short note, because the app cannot be used without agreeing. The privacy policy lists the stored acceptance under "Settings Runout remembers".
+`TermsAcknowledgementScreen` is a full screen shown once, before the setup steps, until the person agrees to the current terms version; it is not a dialog and cannot be dismissed from outside. The two links open the documents inside the screen, and Back from a document returns to the notice. The agreement is not pre-ticked: the person must tap **I agree**. The accepted version is stored with the setup choices (`SetupPreferencesStore`: `SharedPreferences` on Android, `NSUserDefaults` on iOS), and the screen shows again when `TERMS_VERSION` changes. **Not now** keeps the person on the screen with a short note, because the app cannot be used without agreeing. The privacy policy lists the stored acceptance under "What Runout stores on your device".
 
 > **Before you start**
 >

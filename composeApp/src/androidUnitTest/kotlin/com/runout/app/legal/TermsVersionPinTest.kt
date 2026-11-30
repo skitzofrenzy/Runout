@@ -48,12 +48,12 @@ class TermsVersionPinTest {
 
     private companion object {
         /** The terms version the hash below belongs to. */
-        const val PINNED_TERMS_VERSION = "1"
+        const val PINNED_TERMS_VERSION = "2"
 
         /**
          * SHA-256 of the terms text with line endings normalised to LF and trailing newlines removed.
          * To recompute: `printf '%s' "$(tr -d '\r' < docs/legal/terms-of-use.md)" | sha256sum`.
          */
-        const val PINNED_TERMS_SHA256 = "6f24a0c7489d22a917460e7d30b4c2d0a99a763908eb6185bd6fd043f599b19d"
+        const val PINNED_TERMS_SHA256 = "f078572d4a3df3886fad396d12f0c7b1b0e0d529b8bd6874e7f0eeeb27146146"
     }
 }

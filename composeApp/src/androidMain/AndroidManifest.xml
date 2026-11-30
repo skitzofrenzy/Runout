@@ -13,6 +13,11 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
+    <!--
+        allowBackup="false" keeps Runout out of the cloud backup and out of adb backups. From Android 12 a
+        phone-to-phone transfer still runs, and the device-transfer rules in data_extraction_rules decide what it
+        carries: the settings and the database. On Android 11 and earlier nothing is copied.
+    -->
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"

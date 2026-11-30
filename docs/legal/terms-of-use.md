@@ -2,7 +2,7 @@
 
 **Effective date:** [Effective date]
 
-These terms are between you and [Proprietor's legal name], trading as Nexova Digital, a sole proprietorship in Trinidad and Tobago ("the developer", "we", "us"), about the Runout app for Android and iOS ("Runout"). Please read them. By tapping "I agree" when Runout first starts you accept them. If you do not accept them, do not use Runout.
+These terms are between you and [Proprietor's legal name], sole proprietor, trading as Nexova Digital, in Trinidad and Tobago ("the developer", "we", "us"), about the Runout app for Android and iOS ("Runout"). Please read them. By tapping "I agree" when Runout first starts you accept them. If you do not accept them, do not use Runout.
 
 ## 1. What Runout is
 

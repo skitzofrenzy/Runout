@@ -11,6 +11,7 @@ Runout's own source code is published under the MIT License (the `LICENSE` file 
 | Compose Multiplatform (runtime, foundation, Material 3, UI) | The user interface on Android and iOS | Apache License 2.0 | JetBrains s.r.o. and contributors, <https://github.com/JetBrains/compose-multiplatform>; parts derived from Jetpack Compose, Copyright The Android Open Source Project |
 | AndroidX Activity Compose and the AndroidX libraries it depends on | Android activity, photo picker and camera hand-off | Apache License 2.0 | The Android Open Source Project, <https://github.com/androidx/androidx> |
 | AndroidX CameraX 1.5.3 (camera-core, camera-camera2, camera-lifecycle, camera-view), Android builds only | The live camera view in the drill guide | Apache License 2.0 | The Android Open Source Project, <https://github.com/androidx/androidx> |
+| libyuv (inside CameraX camera-core 1.5.3 as native code), Android builds only | Converting and rotating camera picture formats; it ships inside the camera library | BSD 3-Clause License (text below) | Copyright 2011 The LibYuv Project Authors, <https://chromium.googlesource.com/libyuv/libyuv> |
 | AndroidX Room (room-runtime) 2.7.1 | The on-device database for shot history, saved tables, table notes and the practice log | Apache License 2.0 | The Android Open Source Project, <https://github.com/androidx/androidx> |
 | AndroidX SQLite (sqlite and sqlite-bundled) 2.5.1 | Connects Room to SQLite; the bundled driver carries its own copy of SQLite on Android and iOS | Apache License 2.0 | The Android Open Source Project, <https://github.com/androidx/androidx> |
 | SQLite (inside the bundled driver) | The database engine behind Room | Public domain, no licence text needed | D. Richard Hipp and the SQLite contributors, <https://www.sqlite.org/copyright.html> |
@@ -31,9 +32,24 @@ Where the licence texts are:
 
 - Apache License 2.0: [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt) in this folder. It applies to every component marked "Apache License 2.0" above. Where a project publishes a "NOTICE" file, it is available at that project's link in the table.
 - BSD 3-Clause License (Skia): [licenses/BSD-3-Clause-Skia.txt](licenses/BSD-3-Clause-Skia.txt) in this folder.
+- BSD 3-Clause License (libyuv): the full text is in the next section.
 - SQLite: the authors have placed it in the public domain, so there is no licence text to include. See <https://www.sqlite.org/copyright.html>.
 
 These components are provided under their licences "as is", without warranty. Nothing here changes the terms they were published under. The release builds may include further native components that come with the libraries above; their notices are included in each release.
+
+## libyuv licence
+
+libyuv is part of the Android camera library (CameraX camera-core) that Runout uses, and is licensed as follows.
+
+Copyright 2011 The LibYuv Project Authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+- Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+- Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+- Neither the name of Google nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Rules, names and logos of others
 

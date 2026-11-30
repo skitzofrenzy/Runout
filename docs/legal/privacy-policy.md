@@ -2,20 +2,20 @@
 
 **Effective date:** [Effective date]
 
-This is the privacy policy for the Runout app for Android and iOS ("Runout"), made by [Proprietor's legal name], trading as Nexova Digital, a sole proprietorship in Trinidad and Tobago ("the developer", "we", "us").
+This is the privacy policy for the Runout app for Android and iOS ("Runout"), made by [Proprietor's legal name], sole proprietor, trading as Nexova Digital, in Trinidad and Tobago ("the developer", "we", "us").
 
 ## In short
 
 - Runout does not collect your personal information. The developer receives nothing from your use of Runout.
 - Runout has no accounts, no adverts, no analytics, no crash reporting and no cloud service.
 - Runout does not connect to the internet. It does not declare the internet permission on Android and contains no networking code.
-- What Runout remembers stays on your device: your setup choices and, if you use those features, the shots you record, your saved tables and table notes, and your practice log. You can delete it.
+- What Runout remembers stays on your device: your setup choices and, if you use those features, the shots you record, your saved tables and table notes, your practice log and the table you were last working on. You can delete it.
 - Runout does not save photos or camera pictures.
-- On Android, Runout asks for permission to use the camera only if you choose Live camera in the drill guide. The picture is shown on the screen and is never recorded, saved or sent.
+- On Android, Runout asks for permission to use the camera only when you choose Take photo or Live camera, and it first tells you why. Nothing from the camera is recorded, saved or sent.
 
 ## Who is responsible
 
-[Proprietor's legal name], trading as Nexova Digital, a sole proprietorship in Trinidad and Tobago, is the developer of Runout. Runout is free and brings in no revenue.
+[Proprietor's legal name], sole proprietor, trading as Nexova Digital, in Trinidad and Tobago, is the developer of Runout. Runout is free and brings in no revenue.
 
 - Email: nexovadigital.info@gmail.com
 - Issue tracker: <https://github.com/skitzofrenzy/Runout/issues> (anything you post there is public, so do not put personal information in it)
@@ -28,7 +28,7 @@ You can use these contacts for any question about this policy.
 
 Runout can start from a photo of a pool or snooker table, and can update the table from a photo after a shot.
 
-- You take the photo with your phone's own camera app, or you choose an existing picture with the system photo picker. Choosing a picture needs no permission from Runout.
+- You take the photo with your phone's own camera app, or you choose an existing picture with the system photo picker. On Android, Runout asks for the camera permission when you tap Take photo (to scan a table, to update the table after a shot, or in the drill guide), just after it tells you why, because Android does not let the camera app take a photo for Runout without it. Choosing a picture needs no permission from Runout.
 - Runout reads the picture's orientation so that it appears the right way up. It does not read or keep the location or any other details stored in the picture.
 - The picture is analysed in the phone's memory to find the table and the balls. The temporary copy made for a new camera photo is deleted as soon as it has been read; anything left behind by an interrupted capture is removed the next time the photo screen opens. Runout does not save, copy or share your pictures.
 - When you update the table from a photo, the photo is used in the same way. Runout keeps the ball numbers and positions it found, not the picture (see "What Runout stores on your device" below).
@@ -39,7 +39,7 @@ Runout can start from a photo of a pool or snooker table, and can update the tab
 
 The drill guide can show a live camera view instead of a photo. This is available on Android; on iOS the live view is not available in this version.
 
-- Runout asks for camera permission only when you choose Live camera, and it first tells you why. If you say no, you can take or choose a photo instead, and you can allow the camera later in your phone's settings.
+- Runout asks for camera permission only when you choose Live camera or Take photo, and it first tells you why. If you say no, you can choose a photo from your gallery instead, and you can allow the camera later in your phone's settings.
 - The live picture is shown on the screen and the guide is drawn over it. Runout reads a single picture in the phone's memory only when you tap Find table or Freeze.
 - Nothing from the camera is recorded, saved, copied, sent or shared. The camera is released when you leave the live view.
 
@@ -49,6 +49,7 @@ Runout keeps the following in its private app storage on your device. It is not 
 
 - **Setup choices and settings.** Your skill level, cue type, the game you play (including whether you use UK blackball rules), your usual table size, whether setup is finished, whether you prefer the Simple or Pro display, your preferred cue speed, your plan length, what the Next button does, whether to show the run-out chance and the safety chance, whether to use your own statistics in plans, whether to show speed advice, whether a one-time tip has been shown, and that you accepted the Terms of Use and which version.
 - **Shot history.** If you turn on "Record what I played", each shot you report is kept: when it was recorded, the game and table size, which saved table it was played on (if any), the accuracy settings of your player profile at the time, the balls and their positions on the table before the shot, the shot the plan suggested (ball, pocket, speed, spin and the planned chances), whether the ball dropped, the miss reason if you choose one, where the cue ball stopped, the balls after the shot, and whether you moved the balls by hand or updated them from a photo. These are numbers and positions only: no photos, names, location or free text. Statistics and advice made from your shots are worked out on your device and are not stored separately.
+- **The table you were last working on.** So that it is still there when you open Runout again, Runout keeps the table you were last working on: the balls and where they are, the game, the table's settings (size, pocket shape, cloth and cushion values), which saved table it is set from (if any) and the plan length you chose for it. It is replaced as you change the table, and it is cleared when you tap Reset on the Home screen. "Delete my shot history" does not remove it. No photo is kept with it.
 - **Saved tables.** A table you save keeps its name, size, pocket shape, the cloth and cushion values found by calibration, table slope readings and the calibration date.
 - **Table notes.** For a saved table, how you say it plays (its speed, pockets, cushions and hard shots) and an optional note that you type yourself.
 - **Practice log.** For each drill you log: the drill name, the date, how many you made out of how many tries, and a note that you type yourself.
@@ -60,11 +61,11 @@ No photos or camera pictures are stored, nothing leaves your device, and there i
 ### Other things Runout uses, without storing them
 
 - **Tilt sensor and microphone.** In this version Runout does not read your phone's tilt sensor or its microphone. The table level check and the break-speed meter use built-in sample data.
-- **Everything else you enter.** The table layout and plan you are working on, the scorekeeper, the shot clock and similar tools run on your device. Unless listed above, they are not saved by Runout after you close it, and nothing is sent anywhere.
+- **Everything else you enter.** The scorekeeper, the shot clock and similar tools run on your device. Unless listed above, they are not saved by Runout after you close it, and nothing is sent anywhere.
 
 ### Permissions
 
-- **Android.** Runout asks for one permission, the camera, and only when you choose Live camera in the drill guide (see "Live camera" above). It does not use your microphone, your location, your contacts, or your files.
+- **Android.** Runout asks for one permission, the camera, and only when you choose Take photo or Live camera (see "Photos of a table" and "Live camera" above). It does not use your microphone, your location, your contacts, or your files.
 - **iOS.** In this version Runout does not ask you for any permission.
 
 ## Sharing and sale
@@ -77,10 +78,10 @@ If you open a web address from Runout in your browser (for example a link to an 
 
 What Runout stores stays on your device until you remove it. Because the developer holds no copy, there is nothing for the developer to delete on your behalf. You can remove it in these ways:
 
-- **Delete my shot history.** In Defaults, "Delete my shot history" deletes every shot you recorded and every table note, after you confirm. It does not delete your settings, your saved tables or your practice log.
+- **Delete my shot history.** In Defaults, "Delete my shot history" deletes every shot you recorded and every table note, after you confirm. It does not delete your settings, your saved tables, your practice log or the table you were last working on (Reset on the Home screen clears that table).
 - **Clear storage or uninstall.** Clearing Runout's storage in your system settings, or uninstalling Runout, removes everything Runout stored, including settings, saved tables and the practice log.
 
-Android: automatic backup is switched off for Runout, so its settings and history are not copied to your Google account backup. On iOS, your device backup settings decide whether app data is included in a backup you make; if it is, the backup can include your shot history, saved tables, notes and practice log.
+Android: Runout's data is not copied to your Google account backup. If you set up a new Android phone (Android 12 or later) by transferring from your old phone, Runout's settings, shot history, saved tables, notes, practice log and last table can be copied across with it. That transfer goes directly from your old phone to your new one: the developer is not involved and receives nothing. On Android 11 and earlier, Runout's data is not copied by backup or by transfer. On iOS, your device backup settings decide whether app data is included in a backup you make; if it is, the backup can include your settings, shot history, saved tables, notes, practice log and last table.
 
 ## Security
 

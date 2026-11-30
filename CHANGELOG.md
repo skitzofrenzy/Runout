@@ -2,6 +2,15 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.26] - 2026-11-30
+
+### Changed
+- **Terms and Privacy Policy Finalised:** The documents now carry their effective date and the developer's name, so you'll be asked to agree to the Terms of Use once more. The privacy policy now covers Take photo asking for the camera, the table Runout keeps between sessions, and moving your data to a new Android phone.
+- **Moving to a New Phone:** On Android 12 and later, setting up a new phone by transferring from your old one now brings your Runout settings, shot history, saved tables, notes and practice log with it. Nothing goes to your Google account backup.
+
+### Fixed
+- **Third-Party Notices:** The libyuv image library that the camera support uses is now credited with its licence.
+
 ## [0.2.25] - 2026-11-30
 
 ### Added
