@@ -24,9 +24,10 @@ Design notes and research for Runout. Nothing here is final: the notes change as
 
 ## Conventions
 
-These conventions are confirmed and implemented in `:engine`.
+These conventions are confirmed and implemented in the code.
 
 - **Units:** SI inside the engine (metres, seconds, radians, kilograms). The UI converts to player-friendly units.
 - **Table coordinates:** origin at the head-end left corner of the playing surface, measured at the cushion noses. The head end is the end you break from. *x* runs along the long side towards the foot end; *y* runs across the table.
 - **Ball numbering:** pool balls use their numbers (0 for the cue ball). Snooker balls use their colour names.
+- **Versions:** every user-facing release raises the version in `gradle.properties` (`runout.versionName` and `runout.versionCode`), in `iosApp/iosApp/Info.plist` and as a new top section of `CHANGELOG.md`, which the in-app What's New screen shows. A release that adds a feature or changes how one works raises the minor version (`0.3.0`); fixes and small tweaks raise the patch (`0.3.1`). The build number goes up by one every release.
 - **Docs follow the code:** a change that alters a design described here updates the note in the same pull request.
