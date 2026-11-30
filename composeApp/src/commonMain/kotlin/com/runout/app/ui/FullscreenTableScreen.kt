@@ -82,7 +82,7 @@ import kotlin.math.roundToInt
  * floating Prev/Next step playback controls and a right-hand quick action rail.
  */
 @Composable
-fun FullscreenTableScreen(
+internal fun FullscreenTableScreen(
     displayMode: AppDisplayMode,
     onDisplayModeChange: (AppDisplayMode) -> Unit,
     displayedLayout: TableLayout,
@@ -134,6 +134,7 @@ fun FullscreenTableScreen(
     pathChipPosition: PathChipPosition = PathChipPosition.Default,
     onPathChipMoved: ((PathChipPosition) -> Unit)? = null,
     chances: PlanChances = PlanChances(displayMode = displayMode),
+    chooseStop: ChooseStopControls? = null,
     modifier: Modifier = Modifier,
 ) {
     val activePlan = rollingPlan?.window
@@ -281,6 +282,11 @@ fun FullscreenTableScreen(
                     plannedRestMarker = plannedRestMarker,
                     pathChipPosition = pathChipPosition,
                     onPathChipMoved = onPathChipMoved,
+                    chooseStopHandle = chooseStop?.handle,
+                    chooseStopOverlay = chooseStop?.overlay ?: ChooseStopOverlay(),
+                    onChooseStopDrag = chooseStop?.onDrag,
+                    onChooseStopReleased = chooseStop?.onReleased,
+                    onChooseStopCancelled = chooseStop?.onCancelled,
                 )
 
                 // Floating Prev / Next Step Playback Bar; the banner above the table takes its place while balls are moved.
@@ -302,6 +308,8 @@ fun FullscreenTableScreen(
                         onPlayed = onPlayed,
                         showPlayedTip = showPlayedTip,
                         chances = chances,
+                        stopLine = chooseStop?.ui?.barLine(),
+                        controlsLocked = chooseStop?.isDragging == true,
                     )
                 }
             }
@@ -540,15 +548,18 @@ fun StepPlaybackControlBar(
     onPlayed: (() -> Unit)? = null,
     showPlayedTip: Boolean = false,
     chances: PlanChances = PlanChances(),
+    stopLine: StopBarLine? = null,
+    controlsLocked: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val steps = rollingPlan?.window?.steps.orEmpty()
     val currentStep = rollingPlan?.focusStep
     val nextStep = steps.getOrNull(1)
     val isRackComplete = rollingPlan?.isRackComplete == true
-    val canGoBack = rollingPlan?.canGoBack == true && !isPlanning
-    val canAdvance = rollingPlan?.canAdvance == true && !isPlanning
-    val canPlay = currentStep != null && !isRackComplete && !isPlanning
+    // Prev, Next and Played also ignore taps while the cue ball stop is being dragged.
+    val canGoBack = rollingPlan?.canGoBack == true && !isPlanning && !controlsLocked
+    val canAdvance = rollingPlan?.canAdvance == true && !isPlanning && !controlsLocked
+    val canPlay = currentStep != null && !isRackComplete && !isPlanning && !controlsLocked
     // Why Next is unavailable for a shot that is on screen (a miss, a scratch, a cue ball that stops short).
     val refusal = if (rollingPlan != null && currentStep != null && !isRackComplete && !isPlanning) {
         RollingRunoutPlanner.advanceRefusal(rollingPlan)
@@ -790,7 +801,12 @@ fun StepPlaybackControlBar(
                 }
             }
 
-            val runoutLine = if (currentStep != null && !isRackComplete) chances.runoutLine() else null
+            // While a spot the player chose is worked out the line below takes the run-out line's place.
+            val runoutLine = if (currentStep != null && !isRackComplete && stopLine?.isWorking != true) {
+                chances.runoutLine()
+            } else {
+                null
+            }
             if (runoutLine != null) {
                 Text(
                     text = runoutLine,
@@ -801,6 +817,9 @@ fun StepPlaybackControlBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (stopLine != null && currentStep != null && !isRackComplete) {
+                StopBarLineRow(line = stopLine)
             }
 
             if (rollingPlan != null) {

@@ -145,6 +145,9 @@ import com.runout.app.ui.AppDisplayMode
 import com.runout.app.ui.AssumedSurfaceControlCard
 import com.runout.app.ui.BallNumberBadge
 import com.runout.app.ui.CalibrationScreen
+import com.runout.app.ui.ChooseStopControls
+import com.runout.app.ui.ChooseStopOverlay
+import com.runout.app.ui.ChosenStopUi
 import com.runout.app.ui.CollapsibleSectionCard
 import com.runout.app.ui.CueBallHitGuide
 import com.runout.app.ui.CueBallSandboxPanel
@@ -201,6 +204,10 @@ import com.runout.app.ui.SimpleProTogglePill
 import com.runout.app.ui.StepPlaybackControlBar
 import com.runout.app.ui.ToolFocusDestination
 import com.runout.app.ui.TutorialDetailPlayerScreen
+import com.runout.app.ui.YourStopBlock
+import com.runout.app.ui.YourStopSheet
+import com.runout.app.ui.chooseStopOverlayFor
+import com.runout.app.ui.cueStopHandleSpot
 import com.runout.app.ui.WalkthroughDetailPlayerScreen
 import com.runout.app.ui.ballBaseColor
 import com.runout.app.ui.computeShotTightness
@@ -703,6 +710,45 @@ internal fun AppContent(
     // "Played" replaces Next on the step bar when the player has chosen to record what they played.
     val recordsPlayedShots = storedPrefs.nextButtonMode == NextButtonMode.RECORD
     val plannedRestMarker = tableUpdate?.plannedCueRest
+
+    // Choosing where the cue ball stops on the focused shot. A drag on the table's handle asks for nothing until the
+    // finger lifts; the result belongs to the plan session, which clears it with a Reset, Next or a restart. The lambdas
+    // read the session when they run, so a handler a screen keeps from an earlier composition still reaches it.
+    var isDraggingStop by remember { mutableStateOf(false) }
+    var showStopDetails by remember { mutableStateOf(false) }
+    val chosenStop = if (activeRolling != null) planSession.chosenStop else null
+    val choosingStop = planSession.isChoosingStop
+    val stopUi = ChosenStopUi(
+        result = chosenStop,
+        isWorking = choosingStop,
+        displayMode = displayMode,
+        onPickWay = { index -> planSession.pickCandidate(index) },
+        onShowDetails = { showStopDetails = true },
+    )
+    val chooseStopControls = ChooseStopControls(
+        handle = cueStopHandleSpot(
+            plan = activeRolling,
+            showAllSteps = showAllStepsOverlay,
+            updatingTable = isUpdatingTable,
+            draggingBall = isDraggingBall,
+            replanning = planSession.isBusy && !choosingStop,
+            planFailed = planSession.hasFailed,
+        ),
+        overlay = chooseStopOverlayFor(activeRolling, chosenStop),
+        ui = stopUi,
+        isDragging = isDraggingStop,
+        onDrag = { isDraggingStop = true },
+        onReleased = { spot ->
+            isDraggingStop = false
+            planSession.chooseStop(spot)
+        },
+        onCancelled = { isDraggingStop = false },
+    )
+    val hasStopResult = chosenStop != null || choosingStop
+    LaunchedEffect(hasStopResult) {
+        // The sheet goes with the result.
+        if (!hasStopResult) showStopDetails = false
+    }
 
     fun navigateToTab(tab: PrimaryTab) {
         lastPrimaryTab = tab
@@ -1312,6 +1358,7 @@ internal fun AppContent(
                         setupStore.savePathChipPosition(moved)
                     },
                     chances = planChances,
+                    chooseStop = chooseStopControls,
                 )
 
                 SnackbarHost(
@@ -1903,6 +1950,7 @@ internal fun AppContent(
                                     setupStore.savePathChipPosition(moved)
                                 },
                                 chances = planChances,
+                                chooseStop = chooseStopControls,
                                 simulationState = runoutSimulation.state,
                                 onSimulateRunout = simulateRunout,
                                 onCancelSimulation = runoutSimulation::cancel,
@@ -2262,6 +2310,10 @@ internal fun AppContent(
             )
         }
 
+        if (showStopDetails && hasStopResult) {
+            YourStopSheet(ui = stopUi, onDismiss = { showStopDetails = false })
+        }
+
         playedSheet?.let { sheet ->
             TableUpdateSheet(
                 title = tableUpdateTitle(sheet.step),
@@ -2390,7 +2442,7 @@ internal fun AppContent(
 }
 
 @Composable
-fun RunoutPracticeScreen(
+internal fun RunoutPracticeScreen(
     displayMode: AppDisplayMode,
     currentLayout: TableLayout,
     totalObjectBallsCount: Int,
@@ -2450,6 +2502,7 @@ fun RunoutPracticeScreen(
     pathChipPosition: PathChipPosition = PathChipPosition.Default,
     onPathChipMoved: ((PathChipPosition) -> Unit)? = null,
     chances: PlanChances = PlanChances(displayMode = displayMode),
+    chooseStop: ChooseStopControls? = null,
     simulationState: RunoutSimulationState = RunoutSimulationState.Idle,
     onSimulateRunout: () -> Unit = {},
     onCancelSimulation: () -> Unit = {},
@@ -2554,6 +2607,11 @@ fun RunoutPracticeScreen(
                         plannedRestMarker = plannedRestMarker,
                         pathChipPosition = pathChipPosition,
                         onPathChipMoved = onPathChipMoved,
+                        chooseStopHandle = chooseStop?.handle,
+                        chooseStopOverlay = chooseStop?.overlay ?: ChooseStopOverlay(),
+                        onChooseStopDrag = chooseStop?.onDrag,
+                        onChooseStopReleased = chooseStop?.onReleased,
+                        onChooseStopCancelled = chooseStop?.onCancelled,
                     )
 
                     if (planningReadiness.isReady && !isUpdatingTable) {
@@ -2573,6 +2631,8 @@ fun RunoutPracticeScreen(
                             onPlayed = onPlayed,
                             showPlayedTip = showPlayedTip,
                             chances = chances,
+                            stopLine = chooseStop?.ui?.barLine(),
+                            controlsLocked = chooseStop?.isDragging == true,
                         )
 
                         if (rollingPlan != null && (playablePockets.size > 1 || customPocketOverride != null)) {
@@ -2728,6 +2788,7 @@ fun RunoutPracticeScreen(
                 saferOption = fallbackAdvice,
                 chances = chances,
                 speedAdvice = speedAdvice,
+                chosenStop = chooseStop?.ui,
             )
         } else {
             ProModeStrategySection(
@@ -2753,6 +2814,7 @@ fun RunoutPracticeScreen(
                 onSimulateRunout = onSimulateRunout,
                 onCancelSimulation = onCancelSimulation,
                 speedAdvice = speedAdvice,
+                chosenStop = chooseStop?.ui,
             )
         }
     }
@@ -3025,6 +3087,7 @@ internal fun SimpleModeShotSection(
     saferOption: FallbackAdvice? = null,
     chances: PlanChances = PlanChances(),
     speedAdvice: SpeedAdvice? = null,
+    chosenStop: ChosenStopUi? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
         val activePlan = rollingPlan?.window
@@ -3131,6 +3194,9 @@ internal fun SimpleModeShotSection(
                             )
                         }
                     }
+
+                    // The cue ball stop the player chose: a sub-row of this card, below the speed line.
+                    if (chosenStop != null) YourStopBlock(ui = chosenStop)
 
                     if (activeStep.uncertainty.scratchProbability >= 0.25) {
                         val scratchPct = formatPercentInt(activeStep.uncertainty.scratchProbability)
@@ -3331,6 +3397,7 @@ private fun ProModeStrategySection(
     onSimulateRunout: () -> Unit = {},
     onCancelSimulation: () -> Unit = {},
     speedAdvice: SpeedAdvice? = null,
+    chosenStop: ChosenStopUi? = null,
 ) {
     val activePlan = rollingPlan?.window
     val clothParams = tableSpec.cloth
@@ -3371,6 +3438,8 @@ private fun ProModeStrategySection(
                             runoutLine = chances.copy(displayMode = AppDisplayMode.PRO).runoutLine(),
                             speedAdvice = speedAdvice,
                         )
+                        // The cue ball stop the player chose, under the focused step.
+                        if (chosenStop != null) YourStopBlock(ui = chosenStop)
                     } else if (selectedShot != null) {
                         SelectedShotReadoutBar(
                             shot = selectedShot,

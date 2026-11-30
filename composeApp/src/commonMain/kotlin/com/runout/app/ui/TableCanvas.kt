@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +47,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathOperation
@@ -60,6 +62,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -69,6 +72,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
@@ -78,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -406,6 +411,11 @@ fun PoolTableCanvas(
     plannedRestMarker: Vec2? = null,
     pathChipPosition: PathChipPosition = PathChipPosition.Default,
     onPathChipMoved: ((PathChipPosition) -> Unit)? = null,
+    chooseStopHandle: Vec2? = null,
+    chooseStopOverlay: ChooseStopOverlay = ChooseStopOverlay(),
+    onChooseStopDrag: ((Vec2) -> Unit)? = null,
+    onChooseStopReleased: ((Vec2) -> Unit)? = null,
+    onChooseStopCancelled: (() -> Unit)? = null,
 ) {
     val table = layout.table
     val tableAspectRatio = (table.lengthMeters / table.widthMeters).toFloat()
@@ -422,6 +432,23 @@ fun PoolTableCanvas(
     val latestOnPathChipMoved by rememberUpdatedState(onPathChipMoved)
     // The chip follows the finger from here; the stored position is only told when the move ends.
     var chipPosition by remember(pathChipPosition) { mutableStateOf(pathChipPosition) }
+    // The cue ball stop handle is on offer only while the caller shows it and nothing else is being dragged. Its drag
+    // is local to the canvas: the ghost ring (table metres) follows the finger and nothing is told until the release.
+    val stopHandle = chooseStopHandle?.takeIf { !isDraggingBall && onChooseStopReleased != null }
+    val latestStopHandle by rememberUpdatedState(stopHandle)
+    val latestOnChooseStopDrag by rememberUpdatedState(onChooseStopDrag)
+    val latestOnChooseStopReleased by rememberUpdatedState(onChooseStopReleased)
+    val latestOnChooseStopCancelled by rememberUpdatedState(onChooseStopCancelled)
+    var stopGhost by remember { mutableStateOf<Vec2?>(null) }
+    var stopGhostFinger by remember { mutableStateOf<Offset?>(null) }
+    // The hint ring of a spot no stroke reaches goes with a tap on empty cloth, until the next result brings another.
+    var dismissedHint by remember { mutableStateOf<Vec2?>(null) }
+    val stopOverlay = if (chooseStopOverlay.closestStop != null && chooseStopOverlay.closestStop == dismissedHint) {
+        chooseStopOverlay.copy(closestStop = null)
+    } else {
+        chooseStopOverlay
+    }
+    val latestStopOverlay by rememberUpdatedState(stopOverlay)
 
     // Tappable physics waypoints (spin transitions, contacts, cushions, rest) for the active plan step
     val tooltipSteps = activeRunoutPlan?.steps.orEmpty()
@@ -454,6 +481,12 @@ fun PoolTableCanvas(
     val activeWaypointIndex = selectedWaypointIndex
     // Back closes the open path inspector card before anything else on the screen reacts.
     PlatformBackHandler(enabled = selectedWaypointIndex != null) { waypointSelection = null }
+    // Back also cancels a drag of the cue ball stop, ahead of the card above: the ghost goes and nothing is asked for.
+    PlatformBackHandler(enabled = stopGhost != null) {
+        stopGhost = null
+        stopGhostFinger = null
+        latestOnChooseStopCancelled?.invoke()
+    }
     var zoomScale by remember { mutableStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var lastCanvasSize by remember { mutableStateOf(Size.Zero) }
@@ -489,7 +522,7 @@ fun PoolTableCanvas(
             val startLayout = latestLayout
             val startGeom = computeTableCanvasGeometry(cSize.width, cSize.height, startLayout.table)
 
-            val hitBall = if (latestOnMoveBall != null || latestOnTapCueBall != null) {
+            val ballUnderTouch = if (latestOnMoveBall != null || latestOnTapCueBall != null) {
                 startLayout.balls
                     .map { ball ->
                         val screenPos = baseToScreenCanvasOffset(
@@ -511,6 +544,22 @@ fun PoolTableCanvas(
             } else {
                 null
             }
+            // The cue ball stop handle: a touch on a ball's disc goes to the ball; otherwise a touch inside the handle's
+            // target goes to the handle, ahead of the balls' wider grab radius and of any waypoint marker under it.
+            val handleScreen = latestStopHandle?.let { handle ->
+                baseToScreenCanvasOffset(startGeom.toCanvasOffset(handle), cSize, zoomScale, panOffset)
+            }
+            val touchedHandle = handleScreen != null && run {
+                val ringRadiusPx = (startLayout.table.ballRadiusMeters * STOP_RING_RADIUS_FACTOR * startGeom.pxPerMeter * zoomScale).toFloat()
+                val targetRadiusPx = stopHandleTargetRadiusPx(ringRadiusPx, 1.dp.toPx())
+                val onBallDisc = ballUnderTouch?.let { ball ->
+                    val ballScreen = baseToScreenCanvasOffset(startGeom.toCanvasOffset(ball.position), cSize, zoomScale, panOffset)
+                    hypot(down.position.x - ballScreen.x, down.position.y - ballScreen.y) <=
+                        (ball.radiusMeters * startGeom.pxPerMeter * zoomScale).toFloat()
+                } == true
+                !onBallDisc && isOnStopHandle(down.position, handleScreen, targetRadiusPx)
+            }
+            val hitBall = if (touchedHandle) null else ballUnderTouch
             val initialBallPosMeters = hitBall?.position
             val touchSlop = viewConfiguration.touchSlop
             // Screen position of the pressed ball; a drag moves it by the finger's displacement from the press.
@@ -518,6 +567,9 @@ fun PoolTableCanvas(
                 baseToScreenCanvasOffset(startGeom.toCanvasOffset(ball.position), cSize, zoomScale, panOffset)
             }
             var isBallDragging = false
+            var stopDragging = false
+            var stopReleased = false
+            var stopDragEnded = false
             var dragWasActive = false
             var isPanning = false
             var enteredPinch = false
@@ -528,9 +580,22 @@ fun PoolTableCanvas(
                 while (true) {
                     val event = awaitPointerEvent()
                     val pressed = event.changes.filter { it.pressed }
-                    if (pressed.isEmpty()) break
+                    if (pressed.isEmpty()) {
+                        if (stopDragging) {
+                            stopReleased = true
+                            event.changes.forEach { it.consume() }
+                        }
+                        break
+                    }
 
                     if (pressed.size >= 2) {
+                        if (stopDragging) {
+                            // A second finger turns the drag into a pinch: the ghost goes and nothing is asked for.
+                            stopDragging = false
+                            stopGhost = null
+                            stopGhostFinger = null
+                            latestOnChooseStopCancelled?.invoke()
+                        }
                         if (isBallDragging && maxSingleMovePx < touchSlop * 2.5f) {
                             if (hitBall != null && initialBallPosMeters != null) {
                                 latestOnMoveBall?.invoke(hitBall.number, initialBallPosMeters)
@@ -561,7 +626,33 @@ fun PoolTableCanvas(
                         val totalMove = (change.position - down.position).getDistance()
                         if (totalMove > maxSingleMovePx) maxSingleMovePx = totalMove
 
-                        if (hitBall != null && latestOnMoveBall != null && ballStartScreen != null) {
+                        if (touchedHandle && handleScreen != null) {
+                            // The handle owns the touch from the first move on, so no ball, pan or side menu acts on it.
+                            if (stopDragEnded) {
+                                change.consume()
+                            } else if (stopDragging && (stopGhost == null || latestStopHandle == null)) {
+                                // Back took the drag away, or the plan on screen went: the rest of the gesture is ignored.
+                                if (stopGhost != null) latestOnChooseStopCancelled?.invoke()
+                                stopDragging = false
+                                stopDragEnded = true
+                                stopGhost = null
+                                stopGhostFinger = null
+                                change.consume()
+                            } else if (stopDragging || maxSingleMovePx > touchSlop) {
+                                if (!stopDragging) {
+                                    stopDragging = true
+                                    waypointSelection = null
+                                }
+                                change.consume()
+                                val curGeom = computeTableCanvasGeometry(cSize.width, cSize.height, latestLayout.table)
+                                val fingerTarget = handleScreen + (change.position - down.position)
+                                val baseOffset = screenToBaseCanvasOffset(fingerTarget, cSize, zoomScale, panOffset)
+                                val spot = clampStopSpot(curGeom.toTableMeters(baseOffset), latestLayout.table)
+                                stopGhost = spot
+                                stopGhostFinger = fingerTarget
+                                latestOnChooseStopDrag?.invoke(spot)
+                            }
+                        } else if (hitBall != null && latestOnMoveBall != null && ballStartScreen != null) {
                             // The same threshold separates a tap from a drag, so a wobbling tap never moves a ball.
                             if (isBallDragging || maxSingleMovePx > touchSlop) {
                                 if (!isBallDragging) {
@@ -596,13 +687,39 @@ fun PoolTableCanvas(
                     activeDragCanvasPos = null
                     latestOnDragStateChanged?.invoke(false)
                 }
+                if (stopDragging) {
+                    // A release asks for the stroke that stops there; anything else that ends the gesture asks for nothing.
+                    dragWasActive = true
+                    stopDragging = false
+                    val dropped = stopGhost
+                    val current = latestStopHandle
+                    stopGhost = null
+                    stopGhostFinger = null
+                    // No ghost left: Back already took the drag away and said so.
+                    if (dropped != null) {
+                        if (stopReleased && current != null && isWorthSearching(current, dropped)) {
+                            latestOnChooseStopReleased?.invoke(dropped)
+                        } else {
+                            latestOnChooseStopCancelled?.invoke()
+                        }
+                    }
+                }
             }
 
             if (!dragWasActive && !enteredPinch && !isPanning && maxSingleMovePx <= touchSlop && !down.isConsumed) {
                 val activeLayout = latestLayout
                 val curGeom = computeTableCanvasGeometry(cSize.width, cSize.height, activeLayout.table)
                 var handledTap = false
-                if (latestOnTapCueBall != null) {
+                if (touchedHandle) {
+                    // A tap on the handle is a tap on the rest marker: the path inspector opens at "Cue ball rests".
+                    val wps = latestWaypoints
+                    val restIndex = wps.indexOfLast { it.kind == PathWaypointKind.CUE_REST }
+                    if (restIndex >= 0) {
+                        waypointSelection = PathWaypointSelection(wps, restIndex)
+                        handledTap = true
+                    }
+                }
+                if (!handledTap && latestOnTapCueBall != null) {
                     val cueBall = activeLayout.cueBall()
                     if (cueBall != null) {
                         val cueScreen = baseToScreenCanvasOffset(
@@ -673,6 +790,7 @@ fun PoolTableCanvas(
                 }
                 if (!handledTap) {
                     waypointSelection = null
+                    dismissedHint = latestStopOverlay.closestStop
                 }
             }
         }
@@ -721,6 +839,20 @@ fun PoolTableCanvas(
                 holeRim = PocketRimColor,
             )
 
+            // While the cue ball stop is being dragged the plan's own overlays step back to 35 %, so the ghost reads clearly.
+            val dimPlan = stopGhost != null
+            val dpPx = with(density) { 1.dp.toPx() }
+            fun DrawScope.dimmedWhileDragging(draw: DrawScope.() -> Unit) {
+                if (!dimPlan) {
+                    draw()
+                    return
+                }
+                val bounds = Rect(-size.width, -size.height, size.width * 2f, size.height * 2f)
+                drawContext.canvas.saveLayer(bounds, Paint().apply { alpha = STOP_DRAG_PLAN_ALPHA })
+                draw()
+                drawContext.canvas.restore()
+            }
+
             fun DrawScope.renderTableLayer() {
                 // 1. Wooden rails, cloth (the nose rectangle 0..lengthMeters x 0..widthMeters) and pocket openings
                 drawTableBody(table, geom, tablePalette)
@@ -740,17 +872,19 @@ fun PoolTableCanvas(
         // 2b. Optional Milestone 3 position-value heat-zone grid over the cloth before balls/lines
         val heatZone = activeRunoutPlan?.nextBallHeatZone
         if (!isDraggingBall && showHeatZone && heatZone != null) {
-            drawHeatZoneOverlay(
-                heatZone = heatZone,
-                visibility = activeVisibility,
-                table = table,
-                playLeft = playLeft,
-                playTop = playTop,
-                playWidth = playWidth,
-                playHeight = playHeight,
-                pxPerMeter = pxPerMeter,
-                toCanvasOffset = ::toCanvasOffset,
-            )
+            dimmedWhileDragging {
+                drawHeatZoneOverlay(
+                    heatZone = heatZone,
+                    visibility = activeVisibility,
+                    table = table,
+                    playLeft = playLeft,
+                    playTop = playTop,
+                    playWidth = playWidth,
+                    playHeight = playHeight,
+                    pxPerMeter = pxPerMeter,
+                    toCanvasOffset = ::toCanvasOffset,
+                )
+            }
         }
 
         // 2c. Cushion strips: straight, ending at the jaw tips of each pocket
@@ -822,41 +956,43 @@ fun PoolTableCanvas(
         // 6. Strategy plan / selected shot overlays (suppressed while actively dragging for 60fps feedback)
         val ballRadiusPx = (table.ballRadiusMeters * pxPerMeter).toFloat()
         if (!isDraggingBall) {
-            if (activeRunoutPlan != null && planSteps.isNotEmpty()) {
-                drawRunoutPlanOverlay(
-                    layout = layout,
-                    plan = activeRunoutPlan,
-                    ballSet = ballSet,
-                    focusedStepIndex = clampedStepIdx,
-                    nextVisibility = activeVisibility,
-                    showLandingCloud = showLandingCloud,
-                    ballRadiusPx = ballRadiusPx,
-                    pxPerMeter = pxPerMeter,
-                    playLeft = playLeft,
-                    playTop = playTop,
-                    playWidth = playWidth,
-                    playHeight = playHeight,
-                    textMeasurer = textMeasurer,
-                    toCanvasOffset = ::toCanvasOffset,
-                )
-            } else if (selectedShot != null) {
-                drawSelectedShotOverlay(
-                    shot = selectedShot,
-                    table = table,
-                    ballSet = ballSet,
-                    visibleSpins = visibleSpins,
-                    ballRadiusMeters = table.ballRadiusMeters,
-                    pxPerMeter = pxPerMeter,
-                    toCanvasOffset = ::toCanvasOffset,
-                )
-            } else if (fallbackAdvice != null) {
-                drawFallbackAdvice(
-                    advice = fallbackAdvice,
-                    ballSet = ballSet,
-                    ballRadiusPx = ballRadiusPx,
-                    pxPerMeter = pxPerMeter,
-                    toCanvasOffset = ::toCanvasOffset,
-                )
+            dimmedWhileDragging {
+                if (activeRunoutPlan != null && planSteps.isNotEmpty()) {
+                    drawRunoutPlanOverlay(
+                        layout = layout,
+                        plan = activeRunoutPlan,
+                        ballSet = ballSet,
+                        focusedStepIndex = clampedStepIdx,
+                        nextVisibility = activeVisibility,
+                        showLandingCloud = showLandingCloud,
+                        ballRadiusPx = ballRadiusPx,
+                        pxPerMeter = pxPerMeter,
+                        playLeft = playLeft,
+                        playTop = playTop,
+                        playWidth = playWidth,
+                        playHeight = playHeight,
+                        textMeasurer = textMeasurer,
+                        toCanvasOffset = ::toCanvasOffset,
+                    )
+                } else if (selectedShot != null) {
+                    drawSelectedShotOverlay(
+                        shot = selectedShot,
+                        table = table,
+                        ballSet = ballSet,
+                        visibleSpins = visibleSpins,
+                        ballRadiusMeters = table.ballRadiusMeters,
+                        pxPerMeter = pxPerMeter,
+                        toCanvasOffset = ::toCanvasOffset,
+                    )
+                } else if (fallbackAdvice != null) {
+                    drawFallbackAdvice(
+                        advice = fallbackAdvice,
+                        ballSet = ballSet,
+                        ballRadiusPx = ballRadiusPx,
+                        pxPerMeter = pxPerMeter,
+                        toCanvasOffset = ::toCanvasOffset,
+                    )
+                }
             }
         }
 
@@ -882,12 +1018,14 @@ fun PoolTableCanvas(
 
         // 7. Balls on the playing surface
         if (!isDraggingBall && pathWaypoints.isNotEmpty()) {
-            drawPathWaypointMarkers(
-                waypoints = pathWaypoints,
-                selectedIndex = activeWaypointIndex,
-                ballRadiusPx = ballRadiusPx,
-                toCanvasOffset = ::toCanvasOffset,
-            )
+            dimmedWhileDragging {
+                drawPathWaypointMarkers(
+                    waypoints = pathWaypoints,
+                    selectedIndex = activeWaypointIndex,
+                    ballRadiusPx = ballRadiusPx,
+                    toCanvasOffset = ::toCanvasOffset,
+                )
+            }
         }
         val fontSizePx = (ballRadiusPx * 0.80f).coerceAtLeast(6f)
         val fontSizeSp = with(density) { fontSizePx.toSp() }
@@ -925,6 +1063,20 @@ fun PoolTableCanvas(
                 toCanvasOffset = ::toCanvasOffset,
             )
         }
+
+        // 8b. The cue ball stop: its grip, the player's spot and the rings that compare the leaves, or the ghost while dragging
+        if (stopHandle != null) {
+            drawChooseStopLayer(
+                handle = stopHandle,
+                overlay = stopOverlay,
+                ghost = stopGhost,
+                ballRadiusPx = ballRadiusPx,
+                pxPerMeter = pxPerMeter,
+                sceneScale = 1f / zoomScale,
+                dpPx = dpPx,
+                toCanvasOffset = ::toCanvasOffset,
+            )
+        }
             }
 
             fun DrawScope.renderZoomedTableScene() {
@@ -943,13 +1095,18 @@ fun PoolTableCanvas(
 
             renderZoomedTableScene()
 
-            // 9. Floating precision magnifying glass loupe while dragging a ball on the table
+            // 9. Floating precision magnifying glass loupe while dragging a ball, or the cue ball stop, on the table
             val dragNum = activeDraggedBallNumber
-            if (dragNum != null) {
+            val ghostSpot = stopGhost
+            if (dragNum != null || ghostSpot != null) {
                 val draggedBall = layout.balls.firstOrNull { it.number == dragNum }
-                val focusPos = draggedBall?.let {
-                    baseToScreenCanvasOffset(toCanvasOffset(it.position), size, zoomScale, panOffset)
-                } ?: activeDragCanvasPos
+                val focusPos = if (dragNum == null && ghostSpot != null) {
+                    baseToScreenCanvasOffset(toCanvasOffset(ghostSpot), size, zoomScale, panOffset)
+                } else {
+                    draggedBall?.let {
+                        baseToScreenCanvasOffset(toCanvasOffset(it.position), size, zoomScale, panOffset)
+                    } ?: activeDragCanvasPos
+                }
                 if (focusPos != null) {
                     val loupeR = minOf(with(density) { 56.dp.toPx() }, size.minDimension * 0.24f)
                     val clearance = with(density) { 42.dp.toPx() }
@@ -959,7 +1116,15 @@ fun PoolTableCanvas(
                         loupeRadiusPx = loupeR,
                         fingerClearancePx = clearance,
                     )
-                    val badge = if (dragNum == 0) "Cue Ball" else "Ball #$dragNum"
+                    val badge = when {
+                        dragNum == null && ghostSpot != null -> ChosenStopWording.loupeBadge(
+                            simple = displayMode == AppDisplayMode.SIMPLE,
+                            distanceToNextMeters = stopOverlay.nextBallPosition?.distanceTo(ghostSpot),
+                            nextBallNumber = stopOverlay.nextBallNumber,
+                        )
+                        dragNum == 0 -> "Cue Ball"
+                        else -> "Ball #$dragNum"
+                    }
                     val badgeFontSp = with(density) { 10.dp.toSp() }
                     drawPrecisionLoupe(
                         focusCanvasPos = focusPos,
@@ -1011,6 +1176,30 @@ fun PoolTableCanvas(
             )
         }
 
+        // The cue ball stop handle for a screen reader, and the label of the hint ring.
+        if (stopHandle != null && lastCanvasSize.width > 1f && lastCanvasSize.height > 1f) {
+            val geomNow = computeTableCanvasGeometry(lastCanvasSize.width, lastCanvasSize.height, table)
+            val ringRadiusPx = (table.ballRadiusMeters * STOP_RING_RADIUS_FACTOR * geomNow.pxPerMeter * zoomScale).toFloat()
+            val dpPxNow = with(density) { 1.dp.toPx() }
+            StopHandleNode(
+                centre = baseToScreenCanvasOffset(geomNow.toCanvasOffset(stopHandle), lastCanvasSize, zoomScale, panOffset),
+                radiusPx = stopHandleTargetRadiusPx(ringRadiusPx, dpPxNow),
+                stateDescription = stopOverlay.stateDescription,
+                onShowDetails = {
+                    val restIndex = pathWaypoints.indexOfLast { it.kind == PathWaypointKind.CUE_REST }
+                    if (restIndex >= 0) waypointSelection = PathWaypointSelection(pathWaypoints, restIndex)
+                },
+            )
+            val closest = stopOverlay.closestStop
+            if (closest != null && stopGhost == null) {
+                ClosestStopLabel(
+                    centre = baseToScreenCanvasOffset(geomNow.toCanvasOffset(closest), lastCanvasSize, zoomScale, panOffset),
+                    ringRadiusPx = ringRadiusPx,
+                    canvasSize = lastCanvasSize,
+                )
+            }
+        }
+
         val tooltipIdx = activeWaypointIndex
         if (tooltipIdx != null && lastCanvasSize.width > 1f && lastCanvasSize.height > 1f) {
             val wp = pathWaypoints[tooltipIdx]
@@ -1055,6 +1244,12 @@ fun PoolTableCanvas(
         }
     }
 }
+
+/** The stop ring's radius as a share of the ball's: the ring the trajectory ends in (see `drawBallSolidTrajectory`). */
+internal const val STOP_RING_RADIUS_FACTOR: Float = 0.85f
+
+/** How strongly the plan's own overlays show while the cue ball stop is being dragged. */
+private const val STOP_DRAG_PLAN_ALPHA: Float = 0.35f
 
 /** Smallest and largest touch radius, in dp, that grabs a ball (grows with the ball on a zoomed table). */
 private const val BALL_HIT_MIN_RADIUS_DP: Float = 24f
@@ -1196,6 +1391,146 @@ internal fun BoxScope.PathPhysicsChip(
                 color = RunoutColors.PrimaryCyan,
             )
         }
+    }
+}
+
+/**
+ * The cue ball stop handle for assistive technology: a transparent node of the handle's touch target over the canvas. It
+ * takes no touches itself (the canvas's gesture loop owns the drag, and a tap opens the path inspector there); it names the
+ * handle, says whether the stop is the planner's or the player's, and offers **Show details** as its click.
+ */
+@Composable
+private fun StopHandleNode(centre: Offset, radiusPx: Float, stateDescription: String, onShowDetails: () -> Unit) {
+    val density = LocalDensity.current
+    val latestOnShowDetails by rememberUpdatedState(onShowDetails)
+    Box(
+        modifier = Modifier
+            .offset { IntOffset((centre.x - radiusPx).roundToInt(), (centre.y - radiusPx).roundToInt()) }
+            .size(with(density) { (radiusPx * 2f).toDp() })
+            .testTag(STOP_HANDLE_TAG)
+            .semantics {
+                contentDescription = ChosenStopWording.HANDLE_DESCRIPTION
+                this.stateDescription = stateDescription
+                onClick(label = ChosenStopWording.HANDLE_CLICK_LABEL) {
+                    latestOnShowDetails()
+                    true
+                }
+            },
+    )
+}
+
+/** The dark pill that says "Closest" beside the hint ring, kept inside the canvas, so the amber colour is never the only signal. */
+@Composable
+private fun ClosestStopLabel(centre: Offset, ringRadiusPx: Float, canvasSize: Size) {
+    val gapPx = with(LocalDensity.current) { 4.dp.toPx() }
+    Surface(
+        modifier = Modifier
+            .testTag(CLOSEST_STOP_TAG)
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                layout(placeable.width, placeable.height) {
+                    val x = (centre.x - placeable.width / 2f).coerceIn(0f, (canvasSize.width - placeable.width).coerceAtLeast(0f))
+                    val above = centre.y - ringRadiusPx - gapPx - placeable.height
+                    val y = if (above >= 0f) above else centre.y + ringRadiusPx + gapPx
+                    placeable.place(x.roundToInt(), y.roundToInt())
+                }
+            },
+        shape = RoundedCornerShape(6.dp),
+        color = Color(0xE6090D12),
+        border = BorderStroke(1.dp, RunoutColors.WarningAmber),
+    ) {
+        Text(
+            text = ChosenStopWording.CLOSEST_LABEL,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = RunoutColors.WarningAmber,
+        )
+    }
+}
+
+/**
+ * Draws what belongs to the cue ball stop in table space ([sceneScale] is `1 / zoom`, so sizes given in dp stay that size
+ * on screen at any zoom). At rest it is the handle's grip: four ticks around the ring. While [ghost] is set the ring stays
+ * where it was at 40 % and a dashed ghost ring follows the finger. Otherwise the marks of the last request: the faint ring of
+ * the planner's own stop, the player's spot as a cross and, for a spot no stroke reaches, the dashed hint ring and the
+ * line to it.
+ */
+private fun DrawScope.drawChooseStopLayer(
+    handle: Vec2,
+    overlay: ChooseStopOverlay,
+    ghost: Vec2?,
+    ballRadiusPx: Float,
+    pxPerMeter: Float,
+    sceneScale: Float,
+    dpPx: Float,
+    toCanvasOffset: (Vec2) -> Offset,
+) {
+    val unit = dpPx * sceneScale
+    val ringRadius = ballRadiusPx * STOP_RING_RADIUS_FACTOR
+    val ringCentre = toCanvasOffset(handle)
+    val dash = PathEffect.dashPathEffect(floatArrayOf(4f * unit, 3f * unit), 0f)
+
+    if (ghost != null) {
+        drawCircle(
+            color = Color(0xFFF8FAFC).copy(alpha = 0.40f),
+            radius = ringRadius,
+            center = ringCentre,
+            style = Stroke(width = max(1.9f, pxPerMeter * 0.0058f)),
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.80f),
+            radius = ballRadiusPx,
+            center = toCanvasOffset(ghost),
+            style = Stroke(width = 2f * unit, pathEffect = dash),
+        )
+        return
+    }
+
+    overlay.plannerStop?.let { planned ->
+        drawCircle(
+            color = RunoutColors.TextSecondary.copy(alpha = 0.50f),
+            radius = ballRadiusPx,
+            center = toCanvasOffset(planned),
+            style = Stroke(width = 2f * unit, pathEffect = dash),
+        )
+    }
+    val spot = overlay.spot?.let(toCanvasOffset)
+    overlay.closestStop?.let { closest ->
+        val closestCentre = toCanvasOffset(closest)
+        if (spot != null) {
+            drawLine(
+                color = RunoutColors.WarningAmber.copy(alpha = 0.85f),
+                start = spot,
+                end = closestCentre,
+                strokeWidth = 1f * unit,
+                pathEffect = dash,
+            )
+        }
+        drawCircle(
+            color = RunoutColors.WarningAmber,
+            radius = ballRadiusPx,
+            center = closestCentre,
+            style = Stroke(width = 2f * unit, pathEffect = dash),
+        )
+    }
+    if (spot != null) {
+        // A small cross where the finger lifted: white strokes with a dark outline so it shows on any cloth.
+        val arm = 6f * unit
+        for ((width, color) in listOf(4f * unit to Color(0xCC090D12), 2f * unit to Color.White)) {
+            drawLine(color, spot + Offset(-arm, -arm), spot + Offset(arm, arm), strokeWidth = width, cap = StrokeCap.Round)
+            drawLine(color, spot + Offset(-arm, arm), spot + Offset(arm, -arm), strokeWidth = width, cap = StrokeCap.Round)
+        }
+    }
+
+    // The grip: four short ticks just outside the ring say that it can be moved.
+    val inner = ringRadius + STOP_GRIP_CLEAR_DP * unit + max(1.9f, pxPerMeter * 0.0058f) * 0.5f
+    val outer = inner + STOP_GRIP_LENGTH_DP * unit
+    for (direction in listOf(Offset(0f, -1f), Offset(1f, 0f), Offset(0f, 1f), Offset(-1f, 0f))) {
+        val from = ringCentre + direction * inner
+        val to = ringCentre + direction * outer
+        drawLine(Color(0xCC090D12), from, to, strokeWidth = (STOP_GRIP_THICKNESS_DP + 2f) * unit, cap = StrokeCap.Butt)
+        drawLine(Color(0xFFF8FAFC), from, to, strokeWidth = STOP_GRIP_THICKNESS_DP * unit, cap = StrokeCap.Butt)
     }
 }
 

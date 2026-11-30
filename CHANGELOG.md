@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.5.0] - 2026-11-30
+
+### Added
+- **Choose Where the Cue Ball Stops:** Drag the white ball's stopping point on the table to where you would rather leave it, for more angle on the next ball or a set distance from it. Runout finds the stroke that stops the cue ball there with the same ball and pocket, and shows its speed, spin and the cushions on the way, how close it gets, and what it leaves on the next ball compared with the plan. The stroke is used only when it really gets there; otherwise Runout shows the closest stop it can reach. Pro shows up to three ways to get there. Reset step brings back the plan's own shot.
+
 ## [0.4.0] - 2026-11-30
 
 ### Added

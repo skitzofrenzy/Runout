@@ -530,7 +530,6 @@ The cross and the hint ring (below) hide and come back with the handle. The resu
 | Change from the plan | inside the sentence (*"a touch softer with a little more draw"*) | *"Change from plan: speed −0.75 (7 → 6.25), height −0.20 R"* |
 | Next ball | *"Next ball #4: closer, a straighter angle, an easier pot."* | *"Next ball #4: 40 cm away, 15° cut, 94 % (plan: 85 cm, 32°, 86 %)"* |
 | Next ball is a different ball after the re-plan | *"Next shot is now #5 (was #4): closer, a straighter angle, an easier pot."* | *"Next ball #5: 40 cm away, 15° cut, 94 % (plan: #4, 85 cm, 32°, 86 %)"* |
-| Harder than the player's top speed | *"Needs more power than Runout usually suggests for you."* | *"Above your usual top speed (9.5)."* |
 | Ways to get there | not shown (the best one only) | Header *"Ways to get there (3)"*, then one row per way (below) |
 | Not reached | *"No stroke stops there. Closest: 18 cm short."*<br>*"Drag the stop to the amber ring to use it."* | Same two lines, then *"Closest stroke: Follow · speed 9.5 · right long, foot"* |
 
