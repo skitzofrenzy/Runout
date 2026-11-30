@@ -72,6 +72,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -507,11 +508,23 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     }
 
     // The plan on screen. After the table or the rules change it is hidden until the planner has caught up, so
-    // lines never sit on a table they were not planned for.
-    val rollingState = planSession.state
-    val activeRolling: RollingPlanState? = rollingState?.takeIf {
-        planningReadiness.isReady && it.baseLayout == currentLayout && it.baseRules == rulesState
-    }
+    // lines never sit on a table they were not planned for; accepted shots that a waiting restart drops are hidden too
+    // (see RollingPlanSession.planFor), so the table on screen is always the one a dragged ball starts from.
+    val activeRolling: RollingPlanState? = if (planningReadiness.isReady) planSession.planFor(currentLayout, rulesState) else null
+
+    // The handlers below are handed to screens as references (`::handleNextStep`). A reference to a local function
+    // compares equal to every later one, whatever it captured, so a screen that keeps the first it was given (in
+    // `rememberUpdatedState`, or in a modifier that is only updated when it changes) never sees a newer one. The
+    // handlers therefore never use values of the composition that made them: they read the state holders when they run,
+    // and what is only worked out during composition through the holders here, which every composition refreshes.
+    val latestPlanningReady by rememberUpdatedState(planningReadiness.isReady)
+    val latestPlanProfile by rememberUpdatedState(planProfile)
+    val latestSampleTableProfileIds by rememberUpdatedState(sampleTableProfileIds)
+
+    /** The plan on screen as it is now (the rule of `activeRolling`), for a handler that runs later. */
+    fun planOnScreen(): RollingPlanState? =
+        if (latestPlanningReady) planSession.planFor(tableSession.layout, tableSession.rules) else null
+
     val isPlanning = planningReadiness.isReady && !isDraggingBall &&
         (planSession.isBusy || (activeRolling == null && !planSession.hasFailed))
     val planError = if (planningReadiness.isReady && planSession.hasFailed && !planSession.isBusy) {
@@ -621,6 +634,12 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
         navigateToTab(PrimaryTab.LEARN)
     }
 
+    /**
+     * A ball dragged on the table on screen (see [TableSession.moveBallOnScreen]). Everything is read when the ball
+     * moves, from state holders, never from values of the composition that made this function: the table canvas keeps
+     * the first reference to it that it was given (references to one local function compare equal whatever they
+     * captured), so a captured plan would be the plan of whatever table was on screen when the canvas appeared.
+     */
     fun handleMoveBall(ballNumber: Int, newPosition: Vec2) {
         // While the balls are placed after a shot the move belongs to the working table; the plan is left alone.
         tableUpdate?.let { update ->
@@ -629,12 +648,7 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
         }
         // Moving a ball while a later shot is shown makes that table the new start of the plan; the group an
         // accepted 8-ball shot assigned stays with it.
-        val focus = activeRolling
-        tableSession = if (focus != null) {
-            tableSession.moveBall(ballNumber, newPosition, from = focus.focusLayout, rulesAtFrom = focus.focusRules)
-        } else {
-            tableSession.moveBall(ballNumber, newPosition)
-        }
+        tableSession = tableSession.moveBallOnScreen(ballNumber, newPosition, planOnScreen())
         hasActiveSession = true
     }
 
@@ -644,19 +658,19 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     }
 
     fun handleUpdateSandboxTip(nextTip: TipOffset?) {
-        if (activeRolling == null) return
+        if (planOnScreen() == null) return
         planSession.edit { it.copy(tip = nextTip) }
     }
 
     fun handleUpdateSandboxSpeed(nextUnits: Double?) {
-        if (activeRolling == null) return
+        if (planOnScreen() == null) return
         val snapped = nextUnits?.let(PlayerProfile::snapSpeedUnits)
         planSession.edit { it.copy(speedUnits = snapped) }
         selectedShotIndex = 0
     }
 
     fun handleSelectPocket(pocket: PocketId?) {
-        if (activeRolling == null) return
+        if (planOnScreen() == null) return
         planSession.edit { it.copy(pocketId = pocket) }
         selectedShotIndex = 0
     }
@@ -666,14 +680,14 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     }
 
     fun handlePrevStep() {
-        if (activeRolling?.canGoBack == true && !planSession.isBusy) {
+        if (planOnScreen()?.canGoBack == true && !planSession.isBusy) {
             planSession.submit(PlanCommand.Back)
         }
     }
 
     fun handleNextStep() {
         // Busy covers the moment between a tap and the planner returning, so a quick second tap cannot accept twice.
-        if (activeRolling?.canAdvance == true && !planSession.isBusy) {
+        if (planOnScreen()?.canAdvance == true && !planSession.isBusy) {
             planSession.submit(PlanCommand.Advance)
         }
     }
@@ -709,8 +723,8 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
         hasCompletedSetup: Boolean = !showOnboarding,
         profile: PlayerProfile = playerProfile,
         ballSet: BallSetProfile = ballSetProfile,
-        rules: GameRulesState = rulesState,
-        tableSpec: TableSpec = currentLayout.table,
+        rules: GameRulesState = tableSession.rules,
+        tableSpec: TableSpec = tableSession.table,
         mode: AppDisplayMode = displayMode,
         planLength: DefaultPlanLength? = storedPrefs.defaultPlanLength,
         nextButtonMode: NextButtonMode = storedPrefs.nextButtonMode,
@@ -752,7 +766,7 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     }
 
     fun handlePlayed() {
-        val focus = activeRolling ?: return
+        val focus = planOnScreen() ?: return
         val step = focus.focusStep ?: return
         if (planSession.isBusy || focus.isRackComplete || tableUpdate != null) return
         playedSheet = PlayedSheetState(step = step, layoutBefore = focus.focusLayout, rulesBefore = focus.focusRules)
@@ -785,9 +799,9 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     @OptIn(ExperimentalUuidApi::class)
     fun completeTableUpdate(update: TableUpdateSession) {
         // A sample table is not stored, so a shot played on one is not tied to it.
-        val tableId = tableSession.activeProfileId?.takeIf { it !in sampleTableProfileIds }
+        val tableId = tableSession.activeProfileId?.takeIf { it !in latestSampleTableProfileIds }
         val result = update.finish(
-            profile = planProfile,
+            profile = latestPlanProfile,
             tableProfileId = tableId,
             id = Uuid.random().toString(),
             nowEpochMs = currentEpochMillis(),
@@ -911,7 +925,7 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
         photoUpdateActive = false
         // The plan on screen is as it was. Only when something else changed the table meanwhile (the effect above
         // skipped its restart while the balls were being placed) is the plan restarted.
-        if (activeRolling == null) planRestartToken += 1
+        if (planOnScreen() == null) planRestartToken += 1
     }
 
     // Leaving the scan any way but Use this table (Back, the drawer, a tab) cancels the update; nothing is recorded.

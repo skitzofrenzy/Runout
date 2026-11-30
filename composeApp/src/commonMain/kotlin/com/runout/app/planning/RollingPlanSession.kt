@@ -268,6 +268,25 @@ internal class RollingPlanSession(
 
     private var pendingEdit: PendingEdit? by mutableStateOf(null)
 
+    // True from a submitted restart until the batch that carries it has run (or [clear]): the shots accepted in [state]
+    // are about to be dropped.
+    private var restartPending: Boolean by mutableStateOf(false)
+
+    /**
+     * The plan that goes with the table [layout] under [rules], or `null` while there is none to show.
+     *
+     * That is [state] when it was planned from that very table and rules, except while a restart is waiting and [state]
+     * has accepted shots: the restart drops them, so the table at their focus is not the one the player asked for, and
+     * neither the screen nor a dragged ball may start from it. A state with no accepted shots stays on screen while the
+     * restart is planned, so the lines do not blink out when only the player or the plan length changed.
+     */
+    fun planFor(layout: TableLayout, rules: GameRulesState): RollingPlanState? {
+        val current = state ?: return null
+        if (current.baseLayout != layout || current.baseRules != rules) return null
+        if (restartPending && current.acceptedSteps.isNotEmpty()) return null
+        return current
+    }
+
     /**
      * True while the session is adding later shots to a full-rack window that has not reached the end of the rack yet.
      * The plan on screen is valid meanwhile; it only grows.
@@ -298,6 +317,7 @@ internal class RollingPlanSession(
         when (command) {
             is PlanCommand.Restart -> {
                 restartEpoch += 1
+                restartPending = true
                 pendingEdit = null
                 val shown = state
                 if (shown != null &&
@@ -358,6 +378,7 @@ internal class RollingPlanSession(
         fallbackAdvice = null
         hasFailed = false
         pendingEdit = null
+        restartPending = false
     }
 
     private fun dropEstimate() {
@@ -482,6 +503,9 @@ internal class RollingPlanSession(
                 if (batchGeneration == generation) {
                     outstanding = (outstanding - live.size).coerceAtLeast(0)
                     if (outstanding == 0) pendingEdit = null
+                    // No restart came in while this batch ran, so the last one has been planned (or has failed, which
+                    // leaves the plan before it on screen).
+                    if (restartEpoch == restartAtStart) restartPending = false
                 }
             }
             extendPublishedWindow(batchGeneration, submissionsAtStart)

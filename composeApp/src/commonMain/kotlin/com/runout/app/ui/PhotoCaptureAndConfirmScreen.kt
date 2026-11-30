@@ -650,6 +650,9 @@ fun PhotoCaptureAndConfirmScreen(
         }
     }
 
+    // The handlers below use states remembered per photo and values worked out during composition, so the screens get
+    // them as new lambdas, never as references (`::handleMoveBallCandidate`): a reference to a local function compares
+    // equal to every later one, and a screen that keeps the first it was given would act on an earlier photo.
     fun handleMoveBallCandidate(candidateId: Int, newImageCenterPx: Vec2) {
         ballRemovalUndoStack = ballRemovalUndoStack.clear()
         val clamped = Vec2(
@@ -1196,15 +1199,15 @@ fun PhotoCaptureAndConfirmScreen(
                     isRescanningArea = isRescanningArea,
                     onCornersChanged = { updated -> overriddenQuadCornersPx = updated },
                     onActiveCornerChanged = { idx -> activeCornerIndex = idx },
-                    onMoveBallCandidate = ::handleMoveBallCandidate,
+                    onMoveBallCandidate = { candidateId, centerPx -> handleMoveBallCandidate(candidateId, centerPx) },
                     onDraggedCandidateChanged = { id -> draggedCandidateId = id },
                     onSelectBallCandidate = { id ->
                         activeReassignCandidateId = if (activeReassignCandidateId == id) null else id
                     },
-                    onTapEmptyPhotoArea = ::handleTapEmptyPhotoArea,
-                    onReassignBallNumber = ::handleReassignBallCandidateNumber,
-                    onDeleteBallCandidate = ::handleDeleteBallCandidate,
-                    onClearAllBalls = ::handleClearAllBalls,
+                    onTapEmptyPhotoArea = { tapImagePx -> handleTapEmptyPhotoArea(tapImagePx) },
+                    onReassignBallNumber = { candidateId, number -> handleReassignBallCandidateNumber(candidateId, number) },
+                    onDeleteBallCandidate = { candidateId -> handleDeleteBallCandidate(candidateId) },
+                    onClearAllBalls = { handleClearAllBalls() },
                     onDismissFeedback = { rescanFeedbackMessage = null },
                     onResetCorners = {
                         overriddenQuadCornersPx = selectedPhoto.detectedQuadCornersPx
@@ -1229,8 +1232,8 @@ fun PhotoCaptureAndConfirmScreen(
                                 candidateId
                             }
                         },
-                        onReassignBallNumber = ::handleReassignBallCandidateNumber,
-                        onDeleteBallCandidate = ::handleDeleteBallCandidate,
+                        onReassignBallNumber = { candidateId, number -> handleReassignBallCandidateNumber(candidateId, number) },
+                        onDeleteBallCandidate = { candidateId -> handleDeleteBallCandidate(candidateId) },
                         onResetAllIdentities = {
                             ballRemovalUndoStack = ballRemovalUndoStack.clear()
                             candidateNumberOverrides = emptyMap()
@@ -1381,7 +1384,7 @@ fun PhotoCaptureAndConfirmScreen(
                 BallRemovalUndoBanner(
                     snapshot = activeUndo,
                     remainingUndoCount = ballRemovalUndoStack.entries.size,
-                    onUndo = ::handleUndoBallRemoval,
+                    onUndo = { handleUndoBallRemoval() },
                 )
             }
         }

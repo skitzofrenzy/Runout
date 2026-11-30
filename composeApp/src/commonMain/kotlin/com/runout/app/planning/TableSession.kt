@@ -11,6 +11,7 @@ import com.runout.engine.model.PocketPreset
 import com.runout.engine.model.TableKind
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
+import com.runout.engine.planner.RollingPlanState
 import kotlin.math.abs
 
 /**
@@ -198,6 +199,23 @@ internal data class TableSession(
         layout = SampleLayouts.moveBallSafely(from.copy(table = table), ballNumber, position),
         rules = rulesAtFrom,
     )
+
+    /**
+     * Ball [ballNumber] dragged to [position] on the table on screen, which becomes the session's table.
+     *
+     * A drag applies to the table on screen and never brings back an earlier one. That table is this session's own,
+     * unless [plan] is the rolling plan of this very table (planned from [layout] under [rules]; see
+     * [RollingPlanSession.planFor], which also refuses a plan whose restart is still waiting) and has accepted shots:
+     * the screen then shows the table the last accepted shot leaves, and the drag starts from there, with the rules there
+     * (an accepted 8-ball shot may have assigned the groups). A plan of any other table, or one with no accepted shot,
+     * is ignored.
+     */
+    fun moveBallOnScreen(ballNumber: Int, position: Vec2, plan: RollingPlanState?): TableSession {
+        val focus = plan?.takeIf {
+            it.acceptedSteps.isNotEmpty() && it.baseLayout == layout && it.baseRules == rules
+        } ?: return moveBall(ballNumber, position)
+        return moveBall(ballNumber, position, from = focus.focusLayout, rulesAtFrom = focus.focusRules)
+    }
 
     /**
      * The setup chosen on the welcome screens: the sample layout [scenario] at [index] on a table of [spec]'s size and

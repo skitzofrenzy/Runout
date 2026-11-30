@@ -2,6 +2,12 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.23] - 2026-11-30
+
+### Fixed
+- **Dragging Balls Keeps Your Table:** After loading a starting layout, starting a blank table or using Edit Balls, dragging a ball no longer brings back the previous table. Every drag moves only that ball, on the table you see.
+- **Controls Act on the Table on Screen:** Next, Prev, pocket choices, spin and speed always act on the plan on screen, and undoing a ball removal on the photo scan stays with that photo.
+
 ## [0.2.22] - 2026-11-30
 
 ### Fixed
