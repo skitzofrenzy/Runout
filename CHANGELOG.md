@@ -2,6 +2,12 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.29] - 2026-11-30
+
+### Fixed
+- **Reset Step Brings Back the Planned Shot:** After you change a shot's spin, speed or pocket, Reset step now returns exactly the shot the plan showed before, also after moving on and coming back with Prev. When two strokes were almost equally good, it could pick the other one.
+- **Edited Mark:** A shot no longer stays marked "edited" while showing the plan's own numbers after the plan length changed.
+
 ## [0.2.28] - 2026-11-30
 
 ### Added

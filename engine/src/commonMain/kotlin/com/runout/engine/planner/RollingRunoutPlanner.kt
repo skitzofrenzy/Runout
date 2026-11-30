@@ -58,6 +58,20 @@ data class RollingView(
 )
 
 /**
+ * A focused step as the planner showed it before the user's first edit of it, kept so that resetting the step brings
+ * back exactly that, however near another stroke came in a fresh search. [view] is what was on screen at the focus
+ * (window, other routes, change marks, window completeness and any pinned choices); [horizon], [deepAnalysis] and
+ * [fullRack] are the settings that window was planned with, so a reset after a settings change knows which part of it
+ * still fits.
+ */
+data class EditOrigin(
+    val view: RollingView,
+    val horizon: Int,
+    val deepAnalysis: Boolean,
+    val fullRack: Boolean,
+)
+
+/**
  * Memo of planner results for the rolling plan, keyed by table, rules, horizon and override.
  *
  * The cache is immutable: adding a result returns a new cache. It never takes part in state equality, so two
@@ -135,6 +149,13 @@ internal data class PlanKey(
  * [focusOverride], which [RollingRunoutPlanner.back] also fills with the reopened step's own choices, this only
  * changes through [RollingRunoutPlanner.setOverride] and [RollingRunoutPlanner.clearOverride]; accepted steps keep
  * their mark.
+ * @property editOrigins For a step marked in [userEditedStepNumbers], by step number: the step as the planner showed it
+ * before its first edit, so that [RollingRunoutPlanner.clearOverride] can bring back exactly that. They live here, not
+ * in [cache], so that no number of later searches can push them out; there is at most one per marked step, so never
+ * more than the plan is long. An accepted step keeps its origin with its mark, so that it can be reset after
+ * [RollingRunoutPlanner.back]; a step has none when its mark came without one. The table, rules or player changing
+ * ([RollingRunoutPlanner.rebase], [RollingRunoutPlanner.start]) drops them all; marks that are pruned take their origins
+ * with them.
  * @property refusalReason Why the last [RollingRunoutPlanner.acceptAndAdvance] was refused, or `null`.
  * @property earlierViews One view per accepted step: what was shown at that focus before it was accepted.
  * @property laterViews Views of later foci, kept after stepping back so that accepting again restores them.
@@ -157,6 +178,7 @@ data class RollingPlanState(
     val updatedStepNumbers: Set<Int> = emptySet(),
     val refinedStepNumbers: Set<Int> = emptySet(),
     val userEditedStepNumbers: Set<Int> = emptySet(),
+    val editOrigins: Map<Int, EditOrigin> = emptyMap(),
     val refusalReason: String? = null,
     val earlierViews: List<RollingView> = emptyList(),
     val laterViews: List<RollingView> = emptyList(),
@@ -253,8 +275,16 @@ data class RollingPlanState(
  * ### User edits
  * [RollingPlanState.userEditedStepNumbers] records which steps the user overrode, so a UI can mark them. The
  * override that [back] loads for a step that was not edited is not an edit. A step that was edited keeps its mark and
- * its own override across [back] and [acceptAndAdvance], so resetting it ([clearOverride]) always re-plans to the
+ * its own override across [back] and [acceptAndAdvance], so resetting it ([clearOverride]) always returns to the
  * planner's own choice.
+ *
+ * The first edit of a step also keeps the step as the planner showed it ([RollingPlanState.editOrigins]), outside the
+ * size-limited memo. Resetting the step brings that back as it was: the same stroke even where a fresh search would
+ * pick a near-tied one, the same window and later steps, the same other routes. When the horizon or full-rack setting
+ * has changed since, the kept window is cut to the new length or, where the new setting wants more shots, extended with a
+ * search from the table it leaves, and only that part is planned afresh. The origin stays when the step is accepted
+ * and reopened with [back]; it is dropped with the edit mark and when the table, rules or player change. A reset
+ * without one plans the focus again.
  *
  * ### Other operations
  * [withHorizon] changes the number of shots shown (and turns full-rack mode off), [withFullRack] toggles full-rack
@@ -520,8 +550,17 @@ object RollingRunoutPlanner {
             laterViews = state.laterViews + viewOf(state, keepPins = true),
         )
         if (earlier == null) {
+            // Nothing was kept of the step reopened, so it is planned afresh, and the views of the steps after it are
+            // gone: their edit marks (and kept steps) go with them, or accepting again would show the planner's own
+            // shot under an "edited" mark.
+            val number = stepped.focusIndex + 1
+            val keptMarks = stepped.userEditedStepNumbers.filterTo(HashSet()) { it <= number }
             return replanFocus(
-                stepped.copy(laterViews = emptyList()),
+                stepped.copy(
+                    laterViews = emptyList(),
+                    userEditedStepNumbers = keptMarks,
+                    editOrigins = stepped.editOrigins.filterKeys { it in keptMarks },
+                ),
                 override = stepped.focusOverride,
                 previousSteps = emptyList(),
                 compareFrom = 1,
@@ -543,6 +582,11 @@ object RollingRunoutPlanner {
      * the focus returns to the planner's own choice and loses its edit mark, whatever override it held, including
      * a step that is marked as edited whose override is not at hand.
      *
+     * The first edit of a step keeps the step as it was shown ([RollingPlanState.editOrigins]); clearing an edited step
+     * that has one brings that back as it was, without a search when the horizon, deep-analysis and full-rack settings
+     * are unchanged since; after a change only the part of the window that the kept one does not cover is planned
+     * afresh. A step without one is planned again.
+     *
      * In full-rack mode, the fresh 5-shot window keeps any later steps from the previous window that remain
      * consistent on an unchanged table; otherwise they are dropped and [RollingPlanState.windowComplete] becomes
      * `false` so [extendWindow] can rebuild them.
@@ -560,17 +604,27 @@ object RollingRunoutPlanner {
             val unmarked = if (normalised == null) state.userEditedStepNumbers - number else state.userEditedStepNumbers
             return state.copy(refusalReason = null, userEditedStepNumbers = unmarked)
         }
+        val origin = state.editOrigins[number]
+        if (resetsEdit && origin != null) return restoreEditOrigin(state, origin, shouldStop) ?: state
+        val firstEdit = normalised != null && number !in state.userEditedStepNumbers
+        val origins = if (firstEdit && state.window != null) {
+            state.editOrigins + (number to originOf(state))
+        } else {
+            state.editOrigins
+        }
         val marked = if (normalised == null) {
             state.userEditedStepNumbers - number
         } else {
             state.userEditedStepNumbers + number
         }
+        // Steps after the focus are discarded with the restored future, and so are their marks and origins.
+        val keptMarks = marked.filterTo(HashSet()) { it <= number }
         return replanFocus(
             state.copy(
                 laterViews = emptyList(),
                 refusalReason = null,
-                // Steps after the focus are discarded with the restored future, and so are their marks.
-                userEditedStepNumbers = marked.filterTo(HashSet()) { it <= number },
+                userEditedStepNumbers = keptMarks,
+                editOrigins = origins.filterKeys { it in keptMarks },
             ),
             override = normalised,
             previousSteps = state.window?.steps.orEmpty(),
@@ -602,6 +656,7 @@ object RollingRunoutPlanner {
         val coerced = horizon.coerceIn(1, MAX_HORIZON)
         if (coerced == state.horizon && deepAnalysis == state.deepAnalysis && !state.fullRack) return state
         val number = state.focusIndex + 1
+        val keptMarks = state.userEditedStepNumbers.filterTo(HashSet()) { it <= number }
         val resized = state.copy(
             horizon = coerced,
             deepAnalysis = deepAnalysis,
@@ -610,7 +665,8 @@ object RollingRunoutPlanner {
             earlierViews = emptyList(),
             laterViews = emptyList(),
             refusalReason = null,
-            userEditedStepNumbers = state.userEditedStepNumbers.filterTo(HashSet()) { it <= number },
+            userEditedStepNumbers = keptMarks,
+            editOrigins = state.editOrigins.filterKeys { it in keptMarks },
         )
         if (resized.isRackComplete) return resized
         return replanFocus(
@@ -643,6 +699,7 @@ object RollingRunoutPlanner {
         val effectiveDeep = if (fullRack) false else state.deepAnalysis
         if (fullRack == state.fullRack && effectiveDeep == state.deepAnalysis) return state
         val number = state.focusIndex + 1
+        val keptMarks = state.userEditedStepNumbers.filterTo(HashSet()) { it <= number }
         val updated = state.copy(
             fullRack = fullRack,
             deepAnalysis = effectiveDeep,
@@ -650,7 +707,8 @@ object RollingRunoutPlanner {
             earlierViews = emptyList(),
             laterViews = emptyList(),
             refusalReason = null,
-            userEditedStepNumbers = state.userEditedStepNumbers.filterTo(HashSet()) { it <= number },
+            userEditedStepNumbers = keptMarks,
+            editOrigins = state.editOrigins.filterKeys { it in keptMarks },
         )
         if (updated.isRackComplete) return updated
         return replanFocus(
@@ -771,6 +829,7 @@ object RollingRunoutPlanner {
         val first = plan.steps.firstOrNull() ?: return state
         if (state.isRackComplete || plan !in state.alternatives) return state
         val number = state.focusIndex + 1
+        val keptMarks = state.userEditedStepNumbers.filterTo(HashSet()) { it < number }
         val candidates = listOfNotNull(state.window) + state.alternatives
         val chosen = if (state.fullRack) {
             attachConsistentTail(
@@ -799,7 +858,8 @@ object RollingRunoutPlanner {
             updatedStepNumbers = changes.routeChanged,
             refinedStepNumbers = changes.strokeRefined,
             // The focus is no longer the user's edit; steps after it go with the discarded future.
-            userEditedStepNumbers = state.userEditedStepNumbers.filterTo(HashSet()) { it < number },
+            userEditedStepNumbers = keptMarks,
+            editOrigins = state.editOrigins.filterKeys { it in keptMarks },
             laterViews = emptyList(),
             refusalReason = null,
             windowComplete = complete,
@@ -850,6 +910,7 @@ object RollingRunoutPlanner {
             updatedStepNumbers = emptySet(),
             refinedStepNumbers = emptySet(),
             userEditedStepNumbers = emptySet(),
+            editOrigins = emptyMap(),
             refusalReason = null,
             earlierViews = emptyList(),
             laterViews = emptyList(),
@@ -1065,6 +1126,151 @@ object RollingRunoutPlanner {
         focusOverride = state.focusOverride.takeIf { keepPins || state.isFocusEdited },
         windowComplete = state.windowComplete,
     )
+
+    /** [state]'s focus as it is shown now, with the settings its window was planned with. */
+    private fun originOf(state: RollingPlanState): EditOrigin = EditOrigin(
+        view = viewOf(state, keepPins = true),
+        horizon = effectiveHorizon(state),
+        deepAnalysis = effectiveDeepAnalysis(state),
+        fullRack = state.fullRack,
+    )
+
+    /**
+     * Resets the edited focus of [state] to [origin], the step as it was shown before its first edit. Returns `null`
+     * when a search that was needed was stopped.
+     *
+     * With the settings the window was planned with still in force, the kept view comes back as it is and nothing is
+     * searched. After a change of horizon, deep analysis or full rack, the planner's own plan at the focus is searched
+     * (it says how many shots the window has now, and which other routes there are); the kept window is cut to that
+     * length, or, if it is shorter, extended with a search from the table its last shot leaves. The shots the kept window
+     * already has are not planned again.
+     */
+    private fun restoreEditOrigin(
+        state: RollingPlanState,
+        origin: EditOrigin,
+        shouldStop: () -> Boolean,
+    ): RollingPlanState? {
+        val number = state.focusIndex + 1
+        val view = origin.view
+        val kept = view.window ?: return null
+        val keptMarks = (state.userEditedStepNumbers - number).filterTo(HashSet()) { it < number }
+        val restored = state.copy(
+            focusOverride = view.focusOverride,
+            window = kept,
+            alternatives = view.alternatives,
+            updatedStepNumbers = view.updatedStepNumbers,
+            refinedStepNumbers = view.refinedStepNumbers,
+            windowComplete = view.windowComplete,
+            laterViews = emptyList(),
+            refusalReason = null,
+            userEditedStepNumbers = keptMarks,
+            editOrigins = state.editOrigins.filterKeys { it in keptMarks },
+        )
+        val sameSettings = origin.horizon == effectiveHorizon(state) &&
+            origin.deepAnalysis == effectiveDeepAnalysis(state) &&
+            origin.fullRack == state.fullRack
+        if (sameSettings) return restored
+
+        val searched = search(state.cache, state.focusLayout, state.focusRules, state, override = null, shouldStop)
+        if (searched.stopped) return null
+        val numbered = searched.plans.map { renumber(it, state.focusIndex) }
+        val wanted = numbered.firstOrNull()?.steps?.size?.takeIf { it > 0 }
+            ?: return restored.copy(cache = searched.cache)
+        val fitted = fitWindow(state, kept, wanted, searched.cache, shouldStop) ?: return null
+        val changes = changedSteps(state.window?.steps.orEmpty(), fitted.window.steps, 1)
+        return restored.copy(
+            window = fitted.window,
+            alternatives = alternativesTo(fitted.window, numbered),
+            updatedStepNumbers = changes.routeChanged,
+            refinedStepNumbers = changes.strokeRefined,
+            cache = fitted.cache,
+            windowComplete = computeWindowComplete(
+                fullRack = state.fullRack,
+                isRackComplete = state.isRackComplete,
+                focusRules = state.focusRules,
+                gameType = state.baseRules.gameType,
+                window = fitted.window,
+            ),
+        )
+    }
+
+    private class Fitted(val window: RunoutPlan, val cache: PlanCache)
+
+    /**
+     * [kept], a window planned from the focus of [state], made [wanted] shots long: cut when it is longer; when it is
+     * shorter, extended with the first steps of the best plan from the table its last shot leaves (as far as the rack
+     * goes, and as long as that shot can be accepted). Its first shots are never planned again. Returns `null` when a
+     * search was stopped.
+     */
+    private fun fitWindow(
+        state: RollingPlanState,
+        kept: RunoutPlan,
+        wanted: Int,
+        cache: PlanCache,
+        shouldStop: () -> Boolean,
+    ): Fitted? {
+        val keptSteps = kept.steps
+        if (keptSteps.size == wanted) return Fitted(kept, cache)
+        if (keptSteps.size > wanted) {
+            val steps = keptSteps.take(wanted)
+            val cumulative = cumulativeProbability(steps)
+            val reasons = appendStepExplanations(
+                existingReasons = withoutStepsAfter(kept.explanationReasons, steps.last().stepNumber),
+                extraLines = emptyList(),
+                stepCount = steps.size,
+                cumulativeProbability = cumulative,
+            )
+            val window = kept.copy(
+                steps = steps,
+                cumulativeRunoutProbability = cumulative,
+                expectedValueScore = minOf(kept.expectedValueScore, cumulative * steps.last().positionHoldProbability),
+                explanationReasons = reasons,
+            )
+            return Fitted(window, cache)
+        }
+        var rulesBeforeLast = state.focusRules
+        for (i in 0 until keptSteps.lastIndex) {
+            rulesBeforeLast = MultiShotPlanner.rulesAfterPotting(rulesBeforeLast, keptSteps[i].targetBall)
+        }
+        val next = nextTableAfter(keptSteps.last(), rulesBeforeLast, state.baseRules.gameType)
+            ?: return Fitted(kept, cache)
+        val searched = search(cache, next.layout, next.rules, state, override = null, shouldStop)
+        if (searched.stopped) return null
+        val tailPlan = searched.plans.firstOrNull()?.let { renumber(it, state.focusIndex + keptSteps.size) }
+        val tail = tailPlan?.steps?.take(wanted - keptSteps.size).orEmpty()
+        if (tailPlan == null || tail.isEmpty()) return Fitted(kept, searched.cache)
+        val steps = keptSteps + tail
+        val cumulative = cumulativeProbability(steps)
+        val reasons = appendStepExplanations(
+            existingReasons = kept.explanationReasons,
+            extraLines = extractStepExplanations(tailPlan.explanationReasons, tail),
+            stepCount = steps.size,
+            cumulativeProbability = cumulative,
+        )
+        val window = kept.copy(
+            steps = steps,
+            cumulativeRunoutProbability = cumulative,
+            expectedValueScore = minOf(kept.expectedValueScore, cumulative * steps.last().positionHoldProbability),
+            explanationReasons = reasons,
+        )
+        return Fitted(window, searched.cache)
+    }
+
+    /** [reasons] without the lines of the steps numbered above [lastStepNumber]. */
+    private fun withoutStepsAfter(reasons: List<String>, lastStepNumber: Int): List<String> {
+        val result = mutableListOf<String>()
+        var skipping = false
+        for (line in reasons) {
+            val match = STEP_HEADER.find(line)
+            if (match != null) {
+                skipping = match.groupValues[1].toInt() > lastStepNumber
+            } else if (line.startsWith("Problem ball ") || line.startsWith("Best leave ") || line.startsWith("Plan covers ")) {
+                skipping = false
+            }
+            if (!skipping) result += line
+        }
+        return result
+    }
 
     /** Planner results for a table, from the cache when possible. */
     private fun search(

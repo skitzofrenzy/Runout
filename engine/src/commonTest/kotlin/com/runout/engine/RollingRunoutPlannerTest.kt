@@ -822,6 +822,7 @@ class RollingRunoutPlannerTest {
     /** The invariant plus, for an edited focus, that the focus step carries the override it was planned with. */
     private fun assertEditStateConsistent(state: RollingPlanState, where: String) {
         assertTrue(state.isEditStateConsistent, "$where: edited focus without its override")
+        assertTrue(state.editOrigins.keys.all { it in state.userEditedStepNumbers }, "$where: a kept step without its mark")
         val override = state.focusOverride
         val step = state.focusStep
         if (state.isFocusEdited && override != null && step != null) {
@@ -959,7 +960,10 @@ class RollingRunoutPlannerTest {
                 resetChecks++
                 val reset = RollingRunoutPlanner.clearOverride(state)
                 assertFalse(reset.isFocusEdited, "$path: reset keeps the mark")
-                assertTrue(sameChoice(ownPick(reset), assertNotNull(reset.focusStep)), "$path: reset is not the planner's pick")
+                // The step as it was shown before the edit when it was kept, else the planner's own pick.
+                val shownBefore = state.editOrigins[state.focusIndex + 1]?.view?.window?.steps?.firstOrNull()
+                val expected = shownBefore ?: ownPick(reset)
+                assertTrue(sameChoice(expected, assertNotNull(reset.focusStep)), "$path: reset is not the planner's pick")
             } else if (state.isFocusEdited) {
                 assertFalse(RollingRunoutPlanner.clearOverride(state).isFocusEdited, "$path: reset keeps the mark")
             }
@@ -973,6 +977,281 @@ class RollingRunoutPlannerTest {
         }
         walk(start(), depth = 5, path = "start")
         println("edit-state walk: $visited states, $resetChecks full reset checks")
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Reset restores the planner's own pick
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * A state at the second shot of a 9-ball plan where what is shown differs from what a fresh search of that focus
+     * would pick: the shown shot came with the previous window, and a fresh search, with near-tied strokes, takes
+     * another. A reset has to come back to the shown one.
+     */
+    private fun focusWhereAFreshPlanPicksAnother(): RollingPlanState {
+        for (layout in nineBallCandidates) for (horizon in listOf(2, 3, 4)) {
+            val s1 = RollingRunoutPlanner.acceptAndAdvance(nineBallStart(layout, horizon))
+            val shown = s1.focusStep ?: continue
+            if (s1.refusalReason != null || s1.window?.steps?.size != horizon) continue
+            if (!sameChoice(ownPick(s1), shown)) return s1
+        }
+        fail("No candidate layout shows a second shot that a fresh search would pick differently; refresh the fixture")
+    }
+
+    private val tiedFocus: RollingPlanState by lazy { focusWhereAFreshPlanPicksAnother() }
+
+    private fun PlannedShotStep.restingCueBall(): Vec2 = assertNotNull(resultingLayout?.cueBall()).position
+
+    private fun assertBackAsShown(shown: RollingPlanState, reset: RollingPlanState, where: String) {
+        val before = assertNotNull(shown.focusStep)
+        val after = assertNotNull(reset.focusStep, "$where: a step")
+        assertEquals(before.targetBall.number, after.targetBall.number, "$where: ball")
+        assertEquals(before.pocketId, after.pocketId, "$where: pocket")
+        assertEquals(before.recommendedTip, after.recommendedTip, "$where: tip")
+        assertEquals(before.recommendedSpeedUnits, after.recommendedSpeedUnits, "$where: speed")
+        assertEquals(before.restingCueBall(), after.restingCueBall(), "$where: rest")
+        assertEquals(shown.window, reset.window, "$where: window")
+        assertFalse(reset.isFocusEdited, "$where: edit mark")
+        assertTrue(reset.editOrigins.isEmpty(), "$where: kept step used up")
+        assertEditStateConsistent(reset, where)
+    }
+
+    @Test
+    fun resetStepBringsBackTheShownStepAndWindowWhereAFreshPlanWouldPickAnotherStroke() {
+        val shown = tiedFocus
+        assertFalse(sameChoice(ownPick(shown), assertNotNull(shown.focusStep)), "Precondition: the strokes are near-tied")
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        assertTrue(edited.isFocusEdited)
+        assertEquals(setOf(shown.focusIndex + 1), edited.editOrigins.keys, "The first edit keeps what was shown")
+
+        var searched = false
+        val reset = RollingRunoutPlanner.clearOverride(edited) { searched = true; false }
+
+        assertFalse(searched, "Nothing is searched when the settings are as they were")
+        assertBackAsShown(shown, reset, "after Reset step")
+        assertEquals(shown, reset, "The whole state is as it was before the edit")
+        assertSame(shown.focusStep, reset.defaultFocusStep)
+    }
+
+    @Test
+    fun resetStepAfterSeveralEditsStillComesBackToWhatWasShownBeforeTheFirst() {
+        val shown = tiedFocus
+        val first = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val second = RollingRunoutPlanner.setOverride(first, speedEdit(shown))
+        assertEquals(first.editOrigins, second.editOrigins, "A later edit does not replace the kept step")
+
+        assertBackAsShown(shown, RollingRunoutPlanner.clearOverride(second), "after Reset step")
+    }
+
+    @Test
+    fun editThenPrevThenNextThenResetStepBringsBackTheShownStep() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+
+        val reopened = RollingRunoutPlanner.back(edited)
+        assertEquals(edited.editOrigins, reopened.editOrigins, "Prev keeps what was shown")
+        val forward = RollingRunoutPlanner.acceptAndAdvance(reopened)
+        assertEquals(edited, forward)
+        assertEditStateConsistent(forward, "after Prev and Next")
+
+        assertBackAsShown(shown, RollingRunoutPlanner.clearOverride(forward), "after Prev, Next and Reset step")
+    }
+
+    @Test
+    fun resetStepStillBringsBackTheShownStepAfterMoreThanTheMemoHoldsWasPlannedInBetween() {
+        val shown = tiedFocus
+        var edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val speeds = (2..18).map { it * 0.5 }
+        assertTrue(speeds.size > PlanCache.MAX_ENTRIES)
+        for (speed in speeds) edited = RollingRunoutPlanner.setOverride(edited, StepOverride(speedUnits = speed))
+        assertEquals(PlanCache.MAX_ENTRIES, edited.cache.size, "The memo is full")
+        assertNull(edited.defaultFocusStep, "Precondition: the planner's own plan has been pushed out of the memo")
+
+        assertBackAsShown(shown, RollingRunoutPlanner.clearOverride(edited), "after Reset step")
+    }
+
+    @Test
+    fun resetStepAfterTheHorizonGrewKeepsTheShownShotsAndPlansOnlyTheOnesBeyond() {
+        val shown = tiedFocus
+        val horizon = shown.horizon
+        val shownWindow = assertNotNull(shown.window)
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val longer = RollingRunoutPlanner.withHorizon(edited, horizon + 1, deepAnalysis = false)
+        assertTrue(longer.isFocusEdited, "A horizon change keeps the edit")
+        assertEquals(edited.editOrigins, longer.editOrigins)
+
+        val reset = RollingRunoutPlanner.clearOverride(longer)
+
+        assertFalse(reset.isFocusEdited)
+        assertTrue(reset.editOrigins.isEmpty())
+        assertEditStateConsistent(reset, "after Reset step")
+        val window = assertNotNull(reset.window)
+        assertEquals(shownWindow.steps, window.steps.take(horizon), "The shown shots are not planned again")
+        assertEquals(shown.focusStep, reset.focusStep)
+        val wanted = MultiShotPlanner.planRunout(shown.focusLayout, shown.focusRules, profile, horizon + 1).first().steps.size
+        assertEquals(wanted, window.steps.size)
+        assertEquals((shown.focusIndex + 1..shown.focusIndex + wanted).toList(), window.steps.map { it.stepNumber })
+        assertTrue(window.cumulativeRunoutProbability in 0.0..1.0)
+        assertTrue(window.explanationReasons.last().startsWith("Plan covers $wanted shot(s)"))
+        if (wanted > horizon) {
+            var rules = shown.focusRules
+            for (step in shownWindow.steps) rules = MultiShotPlanner.rulesAfterPotting(rules, step.targetBall)
+            val beyond = MultiShotPlanner
+                .planRunout(assertNotNull(shownWindow.steps.last().resultingLayout), rules, profile, horizon + 1)
+                .first().steps.first()
+            assertTrue(sameChoice(beyond, window.steps[horizon]), "The shot beyond is the planner's pick from where the kept window ends")
+        }
+    }
+
+    @Test
+    fun resetStepAfterTheHorizonShrankCutsTheShownWindow() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val shorter = RollingRunoutPlanner.withHorizon(edited, 1, deepAnalysis = false)
+
+        val reset = RollingRunoutPlanner.clearOverride(shorter)
+
+        assertFalse(reset.isFocusEdited)
+        assertTrue(reset.editOrigins.isEmpty())
+        assertEditStateConsistent(reset, "after Reset step")
+        val window = assertNotNull(reset.window)
+        assertEquals(shown.window?.steps?.take(1), window.steps)
+        assertEquals(shown.focusStep, reset.focusStep)
+        val cutNumbers = (shown.focusIndex + 2..shown.focusIndex + shown.horizon).map { "Step $it:" }
+        assertTrue(window.explanationReasons.none { line -> cutNumbers.any { line.startsWith(it) } })
+        assertTrue(window.explanationReasons.last().startsWith("Plan covers 1 shot(s)"))
+    }
+
+    @Test
+    fun resetStepAfterSwitchingToFullRackKeepsTheShownShots() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val full = RollingRunoutPlanner.withFullRack(edited, true)
+        assertTrue(full.isFocusEdited)
+
+        val reset = RollingRunoutPlanner.clearOverride(full)
+
+        assertTrue(reset.fullRack)
+        assertFalse(reset.isFocusEdited)
+        assertEditStateConsistent(reset, "after Reset step")
+        val window = assertNotNull(reset.window)
+        assertEquals(shown.window?.steps, window.steps.take(shown.horizon))
+        val wanted = MultiShotPlanner.planRunout(shown.focusLayout, shown.focusRules, profile, RollingRunoutPlanner.MAX_HORIZON).first().steps.size
+        assertEquals(wanted, window.steps.size)
+    }
+
+    @Test
+    fun aStoppedSearchWhileResettingAfterAHorizonChangeLeavesTheStateAsItWas() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val longer = RollingRunoutPlanner.withHorizon(edited, shown.horizon + 1, deepAnalysis = false)
+
+        val stopped = RollingRunoutPlanner.clearOverride(longer) { true }
+
+        assertSame(longer, stopped)
+    }
+
+    @Test
+    fun aRebaseDropsWhatWasKeptAndALaterResetPlansTheNewTable() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        assertTrue(edited.editOrigins.isNotEmpty())
+
+        val rebased = RollingRunoutPlanner.rebase(edited, movedBall8(edited.focusLayout))
+        assertTrue(rebased.editOrigins.isEmpty())
+
+        val editedAgain = RollingRunoutPlanner.setOverride(rebased, findEdit(rebased))
+        val reset = RollingRunoutPlanner.clearOverride(editedAgain)
+        assertEquals(rebased.window, reset.window, "The new table's own plan, not the old table's window")
+        assertEquals(rebased.baseLayout, reset.baseLayout)
+        assertTrue(reset.editOrigins.isEmpty())
+    }
+
+    @Test
+    fun editThenNextThenPrevThenResetStepBringsBackTheShownStep() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        assertTrue(edited.editOrigins.isNotEmpty())
+
+        val accepted = RollingRunoutPlanner.acceptAndAdvance(edited)
+
+        assertEquals(edited.editOrigins, accepted.editOrigins, "Accepting the step keeps what was shown")
+        assertEquals(edited.userEditedStepNumbers, accepted.userEditedStepNumbers, "The mark stays")
+        assertTrue(accepted.editOrigins.size <= accepted.acceptedSteps.size + accepted.window?.steps.orEmpty().size)
+        assertEditStateConsistent(accepted, "after Next")
+        val reopened = RollingRunoutPlanner.back(accepted)
+        assertTrue(reopened.isFocusEdited)
+        assertEditStateConsistent(reopened, "after Prev")
+
+        assertBackAsShown(shown, RollingRunoutPlanner.clearOverride(reopened), "after Next, Prev and Reset step")
+    }
+
+    @Test
+    fun editThenNextThenAHorizonChangeThenPrevThenResetStepKeepsTheShownShot() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val accepted = RollingRunoutPlanner.acceptAndAdvance(edited)
+        val resized = RollingRunoutPlanner.withHorizon(accepted, 1, deepAnalysis = false)
+        assertEquals(edited.editOrigins, resized.editOrigins)
+
+        val reset = RollingRunoutPlanner.clearOverride(RollingRunoutPlanner.back(resized))
+
+        assertFalse(reset.isFocusEdited)
+        assertEditStateConsistent(reset, "after Reset step")
+        assertEquals(shown.focusStep, reset.focusStep)
+        assertEquals(1, reset.window?.steps?.size)
+    }
+
+    @Test
+    fun keptStepsGoWithTheMarksThatAreDiscarded() {
+        val s1 = tiedFocus
+        val edited2 = RollingRunoutPlanner.setOverride(s1, findEdit(s1))
+        assertEquals(setOf(2), edited2.editOrigins.keys)
+
+        val back = RollingRunoutPlanner.back(edited2)
+        assertEquals(setOf(2), back.editOrigins.keys, "Prev leaves the later step's kept view alone")
+        val editedEarlier = RollingRunoutPlanner.setOverride(back, findEdit(back))
+        assertEquals(setOf(1), editedEarlier.userEditedStepNumbers)
+        assertEquals(setOf(1), editedEarlier.editOrigins.keys, "The discarded step took its kept view with it")
+
+        val resized = RollingRunoutPlanner.withHorizon(back, 1, deepAnalysis = false)
+        assertTrue(resized.editOrigins.isEmpty() && resized.userEditedStepNumbers.isEmpty())
+
+        val edited1 = RollingRunoutPlanner.setOverride(start(), editOverride)
+        assertEquals(setOf(1), edited1.editOrigins.keys)
+        val alternative = edited1.alternatives.firstOrNull()
+        if (alternative != null) {
+            val chosen = RollingRunoutPlanner.chooseAlternative(edited1, alternative)
+            assertTrue(chosen.editOrigins.isEmpty() && chosen.userEditedStepNumbers.isEmpty())
+        }
+    }
+
+    @Test
+    fun anEditedStepWithoutAKeptViewStillResetsByPlanningTheFocus() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val forgotten = edited.copy(editOrigins = emptyMap())
+
+        val reset = RollingRunoutPlanner.clearOverride(forgotten)
+
+        assertFalse(reset.isFocusEdited)
+        assertTrue(sameChoice(ownPick(reset), assertNotNull(reset.focusStep)))
+        assertEditStateConsistent(reset, "after Reset step")
+    }
+
+    @Test
+    fun anEditedStepReopenedByPrevAfterAHorizonChangeIsNotLeftMarkedWithoutItsEdit() {
+        val s2 = RollingRunoutPlanner.acceptAndAdvance(RollingRunoutPlanner.acceptAndAdvance(start()))
+        val edited = RollingRunoutPlanner.setOverride(s2, findEdit(s2))
+        val resized = RollingRunoutPlanner.withHorizon(edited, 2, deepAnalysis = false)
+        assertTrue(resized.isFocusEdited)
+
+        val back = RollingRunoutPlanner.back(resized)
+        val forward = RollingRunoutPlanner.acceptAndAdvance(back)
+
+        assertEquals(3, forward.focusIndex + 1)
+        assertEditStateConsistent(forward, "after the horizon change, Prev and Next")
+        assertTrue(forward.editOrigins.keys.all { it in forward.userEditedStepNumbers })
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1575,8 +1854,9 @@ class RollingRunoutPlannerTest {
         assertSame(s0, RollingRunoutPlanner.withHorizon(s0, 2, shouldStop = stopNow))
         assertSame(s0, RollingRunoutPlanner.rebase(s0, movedBall8(nineBallLayout), shouldStop = stopNow))
 
-        // With an empty memo the planner has to search, so the hook is consulted.
-        val edited = RollingRunoutPlanner.setOverride(s0, speedEdit(s0)).copy(cache = PlanCache.EMPTY)
+        // With an empty memo the planner has to search, so the hook is consulted. A reset that has the step as it was
+        // shown to come back to searches nothing, so this one has no kept step.
+        val edited = RollingRunoutPlanner.setOverride(s0, speedEdit(s0)).copy(cache = PlanCache.EMPTY, editOrigins = emptyMap())
         assertSame(edited, RollingRunoutPlanner.clearOverride(edited, stopNow))
         assertSame(edited, RollingRunoutPlanner.withDefaultFocusStep(edited, stopNow))
 

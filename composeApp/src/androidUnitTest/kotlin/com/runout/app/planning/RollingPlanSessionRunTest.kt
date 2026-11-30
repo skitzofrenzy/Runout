@@ -9,7 +9,9 @@ import com.runout.engine.model.GameType
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
+import com.runout.engine.planner.MultiShotPlanner
 import com.runout.engine.planner.RollingPlanState
+import com.runout.engine.planner.RollingRunoutPlanner
 import com.runout.engine.planner.RunoutEstimate
 import com.runout.engine.planner.StepOverride
 import java.util.concurrent.CopyOnWriteArrayList
@@ -20,10 +22,12 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -198,6 +202,171 @@ class RollingPlanSessionRunTest {
         assertEquals(natural.recommendedSpeedUnits, pick.recommendedSpeedUnits)
         assertSame(pick, reset.defaultFocusStep)
         consumer.cancel()
+    }
+
+    /** A table, its rules and a horizon where the plan shows a second shot that a fresh search of that focus would not pick. */
+    private class TiedTable(val layout: TableLayout, val rules: GameRulesState, val horizon: Int)
+
+    /**
+     * A table at whose second shot what the plan shows differs from what a fresh search of that focus picks (the strokes
+     * are near-tied), so a reset that planned again would show another shot.
+     */
+    private fun tableWhereAFreshPlanPicksAnother(): TiedTable {
+        val tables = SampleLayouts.all.map { it.layout to it.rulesState } + (nineBallRackLayout() to nineBallRackRules)
+        for ((layout, rules) in tables) for (horizon in listOf(2, 3, 4)) {
+            val first = RollingRunoutPlanner.start(layout, rules, profile, horizon)
+            val second = RollingRunoutPlanner.acceptAndAdvance(first)
+            val shown = second.focusStep ?: continue
+            if (second.refusalReason != null || second.window?.steps?.size != horizon) continue
+            val fresh = MultiShotPlanner.planRunout(second.focusLayout, second.focusRules, profile, horizon).first().steps.first()
+            val same = fresh.targetBall.number == shown.targetBall.number && fresh.pocketId == shown.pocketId &&
+                fresh.recommendedTip == shown.recommendedTip && fresh.recommendedSpeedUnits == shown.recommendedSpeedUnits
+            if (!same) return TiedTable(layout, rules, horizon)
+        }
+        fail("No table has a second shot that a fresh search would pick differently; refresh the fixture")
+    }
+
+    private fun assertShownAgain(shown: RollingPlanState, session: RollingPlanSession, shownEstimate: RunoutEstimate?, where: String) {
+        val reset = assertNotNull(session.state, where)
+        val before = assertNotNull(shown.focusStep)
+        val after = assertNotNull(reset.focusStep, where)
+        assertEquals(before.targetBall.number, after.targetBall.number, "$where: ball")
+        assertEquals(before.pocketId, after.pocketId, "$where: pocket")
+        assertEquals(before.recommendedTip, after.recommendedTip, "$where: tip")
+        assertEquals(before.recommendedSpeedUnits, after.recommendedSpeedUnits, "$where: speed")
+        assertEquals(shown.window, reset.window, "$where: window")
+        assertFalse(reset.isFocusEdited, where)
+        assertNull(session.editedOverride, where)
+        assertTrue(reset.editOrigins.isEmpty(), where)
+        assertEquals(shownEstimate, session.runoutEstimate, "$where: the estimate of the window on screen")
+    }
+
+    @Test
+    fun resetStepBringsBackTheShownStepWindowAndEstimateWhereAFreshPlanWouldPickAnotherStroke() = runBlocking {
+        val tied = tableWhereAFreshPlanPicksAnother()
+        val session = RollingPlanSession()
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart(layout = tied.layout, rules = tied.rules, horizon = tied.horizon))
+            session.awaitIdle()
+            session.submit(PlanCommand.Advance)
+            session.awaitIdle()
+            val shown = assertNotNull(session.state)
+            val shownEstimate = assertNotNull(session.runoutEstimate)
+
+            session.submit(PlanCommand.Edit(speedEdit(shown)))
+            session.awaitIdle()
+            assertTrue(assertNotNull(session.state).showsFocusEdit)
+            assertNotEquals(shownEstimate, session.runoutEstimate, "The edit changes the estimate")
+
+            session.resetFocusedStep()
+            session.awaitIdle()
+
+            assertShownAgain(shown, session, shownEstimate, "after Reset step")
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun editThenPrevThenNextThenResetStepBringsBackTheShownStepWhereAFreshPlanWouldPickAnotherStroke() = runBlocking {
+        val tied = tableWhereAFreshPlanPicksAnother()
+        val session = RollingPlanSession()
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart(layout = tied.layout, rules = tied.rules, horizon = tied.horizon))
+            session.awaitIdle()
+            session.submit(PlanCommand.Advance)
+            session.awaitIdle()
+            val shown = assertNotNull(session.state)
+            val shownEstimate = assertNotNull(session.runoutEstimate)
+
+            session.submit(PlanCommand.Edit(speedEdit(shown)))
+            session.awaitIdle()
+            session.submit(PlanCommand.Back)
+            session.awaitIdle()
+            session.submit(PlanCommand.Advance)
+            session.awaitIdle()
+            assertTrue(assertNotNull(session.state).showsFocusEdit, "The edit survives Prev and Next")
+
+            session.resetFocusedStep()
+            session.awaitIdle()
+
+            assertShownAgain(shown, session, shownEstimate, "after Prev, Next and Reset step")
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun editThenNextThenPrevThenResetStepBringsBackTheShownStepWhereAFreshPlanWouldPickAnotherStroke() = runBlocking {
+        val tied = tableWhereAFreshPlanPicksAnother()
+        val session = RollingPlanSession()
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart(layout = tied.layout, rules = tied.rules, horizon = tied.horizon))
+            session.awaitIdle()
+            session.submit(PlanCommand.Advance)
+            session.awaitIdle()
+            val shown = assertNotNull(session.state)
+            val shownEstimate = assertNotNull(session.runoutEstimate)
+
+            // An edit that can be accepted, so that Next really moves on.
+            val acceptable = listOf(7.0, 3.0, 5.0, 4.0, 6.0, 2.0).map { StepOverride(speedUnits = it) }
+                .first { RollingRunoutPlanner.setOverride(shown, it).canAdvance }
+            session.submit(PlanCommand.Edit(acceptable))
+            session.awaitIdle()
+            session.submit(PlanCommand.Advance)
+            session.awaitIdle()
+            assertEquals(shown.focusIndex + 1, assertNotNull(session.state).focusIndex, "The edited shot was accepted")
+            session.submit(PlanCommand.Back)
+            session.awaitIdle()
+            val reopened = assertNotNull(session.state)
+            assertEquals(shown.focusIndex, reopened.focusIndex, "Back at the edited shot")
+            assertTrue(reopened.showsFocusEdit, "The edit comes back with Prev")
+
+            session.resetFocusedStep()
+            session.awaitIdle()
+
+            assertShownAgain(shown, session, shownEstimate, "after Next, Prev and Reset step")
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    @Test
+    fun aRestartDropsTheKeptStepSoAResetNeverBringsBackTheOldTablesWindow() = runBlocking {
+        val tied = tableWhereAFreshPlanPicksAnother()
+        val session = RollingPlanSession()
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart(layout = tied.layout, rules = tied.rules, horizon = tied.horizon))
+            session.awaitIdle()
+            session.submit(PlanCommand.Advance)
+            session.awaitIdle()
+            session.submit(PlanCommand.Edit(speedEdit(assertNotNull(session.state))))
+            session.awaitIdle()
+            assertTrue(assertNotNull(session.state).editOrigins.isNotEmpty())
+
+            val moved = tied.layout.copy(
+                balls = tied.layout.balls.map { if (it.number == 0) it.copy(position = it.position + Vec2(0.0, 0.05)) else it },
+            )
+            session.submit(restart(layout = moved, rules = tied.rules, horizon = tied.horizon))
+            session.awaitIdle()
+
+            val restarted = assertNotNull(session.state)
+            assertEquals(moved, restarted.baseLayout)
+            assertTrue(restarted.editOrigins.isEmpty())
+            assertTrue(restarted.userEditedStepNumbers.isEmpty())
+
+            session.submit(PlanCommand.Edit(speedEdit(restarted)))
+            session.awaitIdle()
+            session.resetFocusedStep()
+            session.awaitIdle()
+            assertEquals(restarted.window, assertNotNull(session.state).window, "The new table's own plan")
+        } finally {
+            consumer.cancel()
+        }
     }
 
     @Test
