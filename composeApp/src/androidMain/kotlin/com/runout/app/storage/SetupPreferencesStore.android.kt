@@ -54,6 +54,18 @@ actual fun rememberSetupPreferencesStore(): SetupPreferencesStore {
                     .putString(TermsAcceptanceKeys.KEY_TERMS_VERSION, version)
                     .apply()
             }
+
+            override fun loadWorkingTableJson(): String? = prefs.getString(WorkingTableKeys.KEY_WORKING_TABLE, null)
+
+            override fun saveWorkingTableJson(json: String?) {
+                val editor = prefs.edit()
+                if (json == null) {
+                    editor.remove(WorkingTableKeys.KEY_WORKING_TABLE)
+                } else {
+                    editor.putString(WorkingTableKeys.KEY_WORKING_TABLE, json)
+                }
+                editor.apply()
+            }
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.runout.app.planning
 
+import com.runout.app.storage.SavedWorkingTable
+import com.runout.app.ui.PlanningHorizonOption
 import com.runout.app.ui.SampleLayouts
 import com.runout.app.ui.SampleScenario
 import com.runout.engine.calibration.SavedTableProfile
@@ -17,8 +19,8 @@ import kotlin.math.abs
 /**
  * The table the person is working on: the balls, the rules, the table itself (size, pockets, cloth) and which
  * saved calibration profile, if any, the table was last set from. Every change to any of these goes through one of
- * the operations below, so the same rules hold wherever the change comes from. Nothing here is stored on the device;
- * the pocket size in particular lasts for the session.
+ * the operations below, so the same rules hold wherever the change comes from. The session is kept on the device between runs
+ * as a [SavedWorkingTable] ([toSavedWorkingTable], [restore]), without the plan worked out from it.
  *
  * The rules, whichever operation is used:
  * - The table's [TableSpec.kind] and ball size never change except by choosing a table of another kind
@@ -43,6 +45,10 @@ internal data class TableSession(
     /** The table in use. */
     val table: TableSpec
         get() = layout.table
+
+    /** This session as it is kept on the device, with the plan length [planLength] set for it (`null` for the default). */
+    fun toSavedWorkingTable(planLength: PlanningHorizonOption? = null): SavedWorkingTable =
+        SavedWorkingTable(layout = layout, rules = rules, activeProfileId = activeProfileId, planLength = planLength)
 
     /** Same table and balls with other [rules] (a game or group change). */
     fun withRules(rules: GameRulesState): TableSession = copy(rules = rules)
@@ -232,6 +238,17 @@ internal data class TableSession(
 
     companion object {
         private const val SIZE_TOLERANCE_METERS = 1e-6
+
+        /**
+         * The session [saved] describes. The balls are not from one of the sample layouts any more
+         * (`presetIndex` is `-1`), and the calibration profile is as stored: the caller drops it when it no longer exists.
+         */
+        fun restore(saved: SavedWorkingTable): TableSession = TableSession(
+            layout = saved.layout,
+            rules = saved.rules,
+            activeProfileId = saved.activeProfileId,
+            presetIndex = -1,
+        )
 
         /** The session at the start: [scenario] on [spec], or on the scenario's own table when [spec] is `null`. */
         fun initial(index: Int, scenario: SampleScenario, rules: GameRulesState, spec: TableSpec?): TableSession =

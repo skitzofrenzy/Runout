@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.24] - 2026-11-30
+
+### Fixed
+- **Your Table Is Kept When the App Closes:** Runout now remembers the table you were working on: the balls, the game and group, the table and the saved table in use. After closing the app, or when the phone closes it in the background, Plan shows the same table and Home offers Pick Up Where You Left Off. Reset on Home clears it.
+
 ## [0.2.23] - 2026-11-30
 
 ### Fixed

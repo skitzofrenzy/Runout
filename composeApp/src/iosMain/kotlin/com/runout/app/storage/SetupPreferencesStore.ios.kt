@@ -50,5 +50,16 @@ actual fun rememberSetupPreferencesStore(): SetupPreferencesStore = remember {
             defaults.setObject("true", forKey = "$SETUP_KEY_PREFIX${TermsAcceptanceKeys.KEY_TERMS_ACCEPTED}")
             defaults.setObject(version, forKey = "$SETUP_KEY_PREFIX${TermsAcceptanceKeys.KEY_TERMS_VERSION}")
         }
+
+        override fun loadWorkingTableJson(): String? =
+            defaults.stringForKey("$SETUP_KEY_PREFIX${WorkingTableKeys.KEY_WORKING_TABLE}")
+
+        override fun saveWorkingTableJson(json: String?) {
+            if (json == null) {
+                defaults.removeObjectForKey("$SETUP_KEY_PREFIX${WorkingTableKeys.KEY_WORKING_TABLE}")
+            } else {
+                defaults.setObject(json, forKey = "$SETUP_KEY_PREFIX${WorkingTableKeys.KEY_WORKING_TABLE}")
+            }
+        }
     }
 }

@@ -82,6 +82,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.runout.app.calibration.SampleCalibrationSessions
 import com.runout.app.legal.AboutLegalScreen
 import com.runout.app.legal.LegalConfig
@@ -117,11 +120,14 @@ import com.runout.app.storage.SetupPreferencesStore
 import com.runout.app.storage.currentEpochMillis
 import com.runout.app.storage.db.dto.ShotAttemptPayloads
 import com.runout.app.storage.SavedSetupPreferences
+import com.runout.app.storage.SavedWorkingTable
 import com.runout.app.storage.TableFeedback
 import com.runout.app.storage.TableSizePreset
 import com.runout.app.storage.isTermsAcceptanceCurrent
+import com.runout.app.storage.loadWorkingTable
 import com.runout.app.storage.rememberRunoutStorage
 import com.runout.app.storage.rememberSetupPreferencesStore
+import com.runout.app.storage.saveWorkingTable
 import com.runout.app.tools.EightBallWalkthrough
 import com.runout.app.tools.InteractiveTutorial
 import com.runout.app.tools.TutorialsAndDrillsCatalog
@@ -230,6 +236,8 @@ import kotlin.math.roundToInt
 import com.runout.engine.calibration.SavedTableProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.uuid.ExperimentalUuidApi
@@ -294,6 +302,12 @@ private data class FeedbackSheetState(
     val latest: TableFeedback?,
 )
 
+/** How long the working table waits after its last change before it is written. */
+private const val WORKING_TABLE_WRITE_DELAY_MS: Long = 500L
+
+/** The working table as last written to the device, so an unchanged one is not written again. */
+private class WorkingTableWritten(var value: SavedWorkingTable?)
+
 @Composable
 fun App() {
     AppContent(setupStore = rememberSetupPreferencesStore(), runoutStorage = rememberRunoutStorage())
@@ -329,18 +343,22 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     // A drill the training plan sent the player to; the Drills tab marks it and brings it into view.
     var focusedDrillId by remember { mutableStateOf<String?>(null) }
     var displayMode by remember { mutableStateOf(initialSavedSetup?.displayMode ?: AppDisplayMode.SIMPLE) }
-    var hasActiveSession by remember { mutableStateOf(false) }
+    // The table the person was working on when the app last closed, if one was kept (see SavedWorkingTable). Home
+    // offers to pick it up again, so a restored table counts as an active session.
+    val restoredWorkingTable = remember(setupStore) { setupStore.loadWorkingTable() }
+    var hasActiveSession by remember { mutableStateOf(restoredWorkingTable != null) }
 
     // The balls, rules, table and active calibration profile live in one place; every change to them is one of the
     // named operations of TableSession. The values below are for drawing; handlers read and write `tableSession`.
     var tableSession by remember {
         mutableStateOf(
-            TableSession.initial(
-                index = initialPresetIdx,
-                scenario = initialBaseScenario,
-                rules = initialRulesState,
-                spec = initialSavedSetup?.tableSizePreset?.toTableSpec(),
-            ),
+            restoredWorkingTable?.let(TableSession::restore)
+                ?: TableSession.initial(
+                    index = initialPresetIdx,
+                    scenario = initialBaseScenario,
+                    rules = initialRulesState,
+                    spec = initialSavedSetup?.tableSizePreset?.toTableSpec(),
+                ),
         )
     }
     val currentLayout = tableSession.layout
@@ -407,7 +425,52 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
     )
 
     var selectedHorizon by remember {
-        mutableStateOf(initialSavedSetup?.toPlanningHorizon() ?: PlanningHorizonOption.THREE_BALL)
+        mutableStateOf(
+            restoredWorkingTable?.planLength
+                ?: initialSavedSetup?.toPlanningHorizon()
+                ?: PlanningHorizonOption.THREE_BALL,
+        )
+    }
+
+    // Keeping the table in use. The table is written a moment after it last changed, and at once when the app goes to
+    // the background, which is the last the app can count on before the system ends it. Without a session there is
+    // nothing to keep, so Reset (which ends the session) also removes what was stored, and its Undo writes it again.
+    // The function reads the state holders when it runs, so the stop callback never sees an older table.
+    fun workingTableToKeep(): SavedWorkingTable? {
+        if (!hasActiveSession) return null
+        // Only a plan length that differs from the person's default is part of the table: the default can change later.
+        val defaultLength = storedPrefs.toPlanningHorizon()
+        return tableSession.toSavedWorkingTable(planLength = selectedHorizon.takeIf { it != defaultLength })
+    }
+    val workingTableWritten = remember(setupStore) { WorkingTableWritten(restoredWorkingTable) }
+    fun writeWorkingTable() {
+        val toKeep = workingTableToKeep()
+        if (toKeep == workingTableWritten.value) return
+        setupStore.saveWorkingTable(toKeep)
+        workingTableWritten.value = toKeep
+    }
+    // Reading it here, in composition, is what restarts the wait below when the table, the session or the plan length
+    // changes; a drag that moves a ball many times a second writes once, after it settles.
+    val workingTableNow = workingTableToKeep()
+    LaunchedEffect(setupStore, workingTableNow) {
+        delay(WORKING_TABLE_WRITE_DELAY_MS)
+        writeWorkingTable()
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, setupStore) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) writeWorkingTable()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    // The saved table the working table was set from may have been deleted since; then it is not active any more.
+    // Saved tables load after the first frame, so this waits for the stored list instead of reading the empty start value.
+    LaunchedEffect(runoutStorage, restoredWorkingTable) {
+        val restoredId = restoredWorkingTable?.activeProfileId ?: return@LaunchedEffect
+        val stored = runoutStorage.tableProfiles.observeAll().first()
+        val exists = stored.any { it.id == restoredId } || sampleTableProfiles.any { it.id == restoredId }
+        if (!exists && tableSession.activeProfileId == restoredId) tableSession = tableSession.clearProfile()
     }
     var showHeatZone by remember { mutableStateOf(false) }
     var showLandingCloud by remember { mutableStateOf(true) }

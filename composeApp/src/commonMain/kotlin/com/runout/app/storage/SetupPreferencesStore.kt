@@ -314,6 +314,15 @@ interface SetupPreferencesStore {
 
     /** Records that the person accepted the terms at [version]. */
     fun saveAcceptedTermsVersion(version: String)
+
+    /**
+     * The stored working table as the JSON [saveWorkingTableJson] was given, or `null` when there is none. Read it
+     * through [loadWorkingTable]. A store that keeps no working table (a test double) returns `null`.
+     */
+    fun loadWorkingTableJson(): String? = null
+
+    /** Stores [json], the encoded working table, under one key, or removes the stored value when it is `null`. */
+    fun saveWorkingTableJson(json: String?) = Unit
 }
 
 /**
@@ -322,6 +331,14 @@ interface SetupPreferencesStore {
 object TermsAcceptanceKeys {
     const val KEY_TERMS_ACCEPTED: String = "terms_accepted"
     const val KEY_TERMS_VERSION: String = "terms_accepted_version"
+}
+
+/**
+ * The key the working table is stored under, beside the setup keys in the same private storage. It is not one of
+ * [SavedSetupPreferences.ALL_KEYS]: saving the setup preferences leaves it alone.
+ */
+object WorkingTableKeys {
+    const val KEY_WORKING_TABLE: String = "working_table"
 }
 
 /**
