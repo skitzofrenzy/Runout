@@ -579,9 +579,14 @@ private fun positionLine(position: PositionStats): String? {
     return "Cue ball stopped where planned on ${position.held} of ${position.evaluated} shots.$expected"
 }
 
-private fun speedBandLabel(band: SpeedBand): String = when (band) {
-    SpeedBand.SOFT -> "Soft (up to 3)"
-    SpeedBand.MEDIUM -> "Medium (3.5 to 6)"
-    SpeedBand.FIRM -> "Firm (6.5 to 8)"
-    SpeedBand.POWER -> "Power (8.5 and up)"
+/** The band's word and its range on the speed scale, such as "Medium (4.75 to 7)". */
+private fun speedBandLabel(band: SpeedBand): String {
+    val range = when (val below = SpeedBand.entries.getOrNull(band.ordinal - 1)) {
+        null -> "up to ${PlayerProfile.formatSpeedUnits(band.upToUnits)}"
+        else -> {
+            val from = PlayerProfile.formatSpeedUnits(below.upToUnits + PlayerProfile.SPEED_UNIT_STEP)
+            if (band == SpeedBand.entries.last()) "$from and up" else "$from to ${PlayerProfile.formatSpeedUnits(band.upToUnits)}"
+        }
+    }
+    return "${band.word} ($range)"
 }

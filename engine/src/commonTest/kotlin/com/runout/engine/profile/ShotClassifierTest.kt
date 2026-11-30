@@ -45,23 +45,24 @@ class ShotClassifierTest {
     @Test
     fun quarterMarksFallInTheBandOfTheEdgeTheyPass() {
         fun band(units: Double) = ShotClassifier.speedBand(PlayerProfile.speedForUnits(units))
-        assertEquals(SpeedBand.SOFT, band(2.75))
-        assertEquals(SpeedBand.SOFT, band(3.0))
-        assertEquals(SpeedBand.MEDIUM, band(3.25))
-        assertEquals(SpeedBand.MEDIUM, band(5.75))
-        assertEquals(SpeedBand.MEDIUM, band(6.0))
-        assertEquals(SpeedBand.FIRM, band(6.25))
-        assertEquals(SpeedBand.FIRM, band(7.75))
-        assertEquals(SpeedBand.FIRM, band(8.0))
-        assertEquals(SpeedBand.POWER, band(8.25))
-        assertEquals(SpeedBand.POWER, band(9.75))
+        assertEquals(SpeedBand.TOUCH, band(0.0))
+        assertEquals(SpeedBand.TOUCH, band(2.0))
+        assertEquals(SpeedBand.SOFT, band(2.25))
+        assertEquals(SpeedBand.SOFT, band(4.5))
+        assertEquals(SpeedBand.MEDIUM, band(4.75))
+        assertEquals(SpeedBand.MEDIUM, band(7.0))
+        assertEquals(SpeedBand.FIRM, band(7.25))
+        assertEquals(SpeedBand.FIRM, band(8.5))
+        assertEquals(SpeedBand.POWER, band(8.75))
+        assertEquals(SpeedBand.POWER, band(10.0))
         // A speed stored in m/s by an older half-step record bands as it did: the half marks are quarter marks.
         for (half in 0..20) {
             val units = half * 0.5
             val expected = when {
-                units <= 3.0 -> SpeedBand.SOFT
-                units <= 6.0 -> SpeedBand.MEDIUM
-                units <= 8.0 -> SpeedBand.FIRM
+                units <= 2.0 -> SpeedBand.TOUCH
+                units <= 4.5 -> SpeedBand.SOFT
+                units <= 7.0 -> SpeedBand.MEDIUM
+                units <= 8.5 -> SpeedBand.FIRM
                 else -> SpeedBand.POWER
             }
             assertEquals(expected, band(units), "half mark $units")
@@ -72,16 +73,26 @@ class ShotClassifierTest {
     @Test
     fun speedBandsFollowThePlayersScale() {
         fun band(units: Double) = ShotClassifier.speedBand(PlayerProfile.speedForUnits(units))
-        assertEquals(SpeedBand.SOFT, band(0.5))
+        assertEquals(SpeedBand.TOUCH, band(0.5))
         assertEquals(SpeedBand.SOFT, band(3.0))
-        assertEquals(SpeedBand.MEDIUM, band(3.5))
-        assertEquals(SpeedBand.MEDIUM, band(6.0))
-        assertEquals(SpeedBand.FIRM, band(6.5))
+        assertEquals(SpeedBand.MEDIUM, band(5.0))
         assertEquals(SpeedBand.FIRM, band(8.0))
-        assertEquals(SpeedBand.POWER, band(8.5))
-        assertEquals(SpeedBand.POWER, band(10.0))
+        assertEquals(SpeedBand.POWER, band(9.0))
         assertEquals(10.0, ShotClassifier.speedBandTopUnits(SpeedBand.POWER))
-        assertEquals(3.0, ShotClassifier.speedBandTopUnits(SpeedBand.SOFT))
+        assertEquals(4.5, ShotClassifier.speedBandTopUnits(SpeedBand.SOFT))
+    }
+
+    @Test
+    fun theBandsCoverTheWholeScaleInOrderAndEachHasItsWord() {
+        assertEquals(listOf("Touch", "Soft", "Medium", "Firm", "Power"), SpeedBand.entries.map { it.word })
+        assertEquals(listOf(2.0, 4.5, 7.0, 8.5, PlayerProfile.MAX_SPEED_UNITS), SpeedBand.entries.map { it.upToUnits })
+        // Every speed mark lands in the band whose range holds it.
+        for (units in PlayerProfile.SPEED_UNITS) {
+            val band = ShotClassifier.speedBandOfUnits(units)
+            assertTrue(units <= band.upToUnits, "mark $units is within its band")
+            val below = SpeedBand.entries.getOrNull(band.ordinal - 1)
+            assertTrue(below == null || units > below.upToUnits, "mark $units is above the band before it")
+        }
     }
 
     @Test
@@ -156,17 +167,20 @@ class ShotClassifierTest {
 
     @Test
     fun speedAndSpinAreNamedWhenTheyStandOut() {
-        // 50 degree cut, 1.2 m + 1.0 m: a long thin cut. Units 7 is firm.
+        // 50 degree cut, 1.2 m + 1.0 m: a long thin cut. Units 8 is firm.
         val firm = RecordFixtures.plainRecord(
-            cutDeg = 50.0, cueToObject = 1.2, objectToPocket = 1.0, speedMps = PlayerProfile.speedForUnits(7.0),
+            cutDeg = 50.0, cueToObject = 1.2, objectToPocket = 1.0, speedMps = PlayerProfile.speedForUnits(8.0),
         )
         assertEquals("long thin cut, firm speed", ShotClassifier.plainName(ShotClassifier.classify(firm)))
 
         val medium = firm.copy(planned = firm.planned.copy(cueSpeedMps = PlayerProfile.speedForUnits(5.0)))
         assertEquals("long thin cut", ShotClassifier.plainName(ShotClassifier.classify(medium)))
 
-        val soft = firm.copy(planned = firm.planned.copy(cueSpeedMps = PlayerProfile.speedForUnits(2.0)))
+        val soft = firm.copy(planned = firm.planned.copy(cueSpeedMps = PlayerProfile.speedForUnits(3.0)))
         assertEquals("long thin cut, soft speed", ShotClassifier.plainName(ShotClassifier.classify(soft)))
+
+        val touch = firm.copy(planned = firm.planned.copy(cueSpeedMps = PlayerProfile.speedForUnits(2.0)))
+        assertEquals("long thin cut, touch speed", ShotClassifier.plainName(ShotClassifier.classify(touch)))
 
         val power = firm.copy(planned = firm.planned.copy(cueSpeedMps = PlayerProfile.speedForUnits(9.0)))
         assertEquals("long thin cut, power stroke", ShotClassifier.plainName(ShotClassifier.classify(power)))
@@ -184,7 +198,7 @@ class ShotClassifierTest {
     @Test
     fun aRecordIsClassifiedFromItsPlannedNumbers() {
         val record = RecordFixtures.plainRecord(
-            cutDeg = -45.0, cueToObject = 0.4, objectToPocket = 0.5, speedMps = PlayerProfile.speedForUnits(8.5),
+            cutDeg = -45.0, cueToObject = 0.4, objectToPocket = 0.5, speedMps = PlayerProfile.speedForUnits(9.0),
             tipVertical = 0.2, pocketIndex = 3,
         )
         val type = ShotClassifier.classify(record)

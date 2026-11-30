@@ -145,15 +145,24 @@ class PlayerStatsTest {
     @Test
     fun mostAccurateUpToTheHighestBandMadeAtThreeQuartersOfExpectedOrBetter() {
         fun band(units: Double, count: Int, made: Int) = shots(count, made, 0.5, unitsOfSpeed = units)
-        // soft r = 1.0, medium r = 1.2, firm r = 0.8 (below 0.85), power r = 1.0 with 10 shots.
-        val full = aggregate(band(2.0, 10, 5) + band(5.0, 10, 6) + band(7.0, 10, 4) + band(9.0, 10, 5))
+        // touch r = 1.0, soft r = 1.2, firm r = 0.8 (below 0.85), power r = 1.0 with 10 shots.
+        val full = aggregate(band(2.0, 10, 5) + band(4.0, 10, 6) + band(8.0, 10, 4) + band(9.0, 10, 5))
         assertEquals(10.0, full.mostAccurateUpToSpeedUnits)
-        // Power has only 7 shots: the highest band that qualifies is medium (firm is below 0.85).
-        val fewPower = aggregate(band(2.0, 10, 5) + band(5.0, 10, 6) + band(7.0, 10, 4) + band(9.0, 7, 4))
-        assertEquals(6.0, fewPower.mostAccurateUpToSpeedUnits)
+        // Power has only 7 shots: the highest band that qualifies is soft (firm is below 0.85).
+        val fewPower = aggregate(band(2.0, 10, 5) + band(4.0, 10, 6) + band(8.0, 10, 4) + band(9.0, 7, 4))
+        assertEquals(4.5, fewPower.mostAccurateUpToSpeedUnits)
         // Nothing qualifies.
         val none = aggregate(band(5.0, 10, 3))
         assertNull(none.mostAccurateUpToSpeedUnits)
+    }
+
+    @Test
+    fun touchShotsGetTheirOwnSpeedBandAheadOfSoft() {
+        val stats = aggregate(shots(3, 1, 0.5, unitsOfSpeed = 1.5) + shots(4, 2, 0.5, unitsOfSpeed = 2.25))
+        assertEquals(listOf(SpeedBand.TOUCH, SpeedBand.SOFT), stats.bySpeed.map { it.key })
+        assertEquals(listOf(3, 4), stats.bySpeed.map { it.attempts })
+        // Too few shots in a band to name it: the usual rule for small groups.
+        assertNull(stats.mostAccurateUpToSpeedUnits)
     }
 
     @Test

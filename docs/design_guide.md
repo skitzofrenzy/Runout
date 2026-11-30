@@ -46,7 +46,7 @@ Mapped directly to `ExperienceLevel` (`BEGINNER`, `INTERMEDIATE`, `ADVANCED`) in
 | **Home Quick-Start Card** | **"Start Here: 8-Ball Basics"** (2D/3D walkthrough) + **"Rules Lookup"** | **"Resume Last Table"** / **"Scan Photo"** + **"Weekly Practice Drill"** | **"Scan Photo"** + **"Saved Tables"** + **"Table Calibration & Drills"** |
 | **Learning Helpers** | `ⓘ` tap glossary chips visible on terms (`Ball in Hand`, `90° Stun`, `Kitchen`) | Contextual `ⓘ` tooltips on physics terms (`Heat Zone`, `Breakout`) | Quiet metrics; tooltips available on `ⓘ` icons when tapped |
 
-**One speed scale.** Every screen uses the same `0`–`10` speed scale in quarter units (`7`, `7.25`, `7.5`, `7.75`; written without trailing zeros, never `7.50`), defined by how far a ball rolls: unit 5 is a lag (two lengths of a 9 ft table, 5.08 m) and unit 10 is 4.20 m/s. Simple mode names the effort and the distance in table lengths (`Speed 4 · Soft · about one table length`), never `m/s` or `/10`; Pro mode shows the unit, the roll in metres and the speed (`Speed 4/10 · 2.86 m roll · 0.75 m/s`). The speed pickers move in quarter steps, and their step buttons are labelled only `−` and `+`. Skill level only sets the highest speed the planners suggest (8, 9.5 or 10).
+**One speed scale.** Every screen uses the same `0`–`10` speed scale in quarter units (`7`, `7.25`, `7.5`, `7.75`; written without trailing zeros, never `7.50`), defined by how far a ball rolls: unit 5 is a lag (two lengths of a 9 ft table, 5.08 m) and unit 10 is 4.20 m/s. Five words name the effort, and they mean the same range on every screen, My Stats included: **Touch** up to 2, **Soft** above 2 up to 4.5, **Medium** above 4.5 up to 7, **Firm** above 7 up to 8.5 and **Power** above 8.5. Simple mode names the effort and the distance in table lengths (`Speed 4 · Soft · about one table length`), never `m/s` or `/10`; Pro mode shows the unit, the roll in metres and the speed (`Speed 4/10 · 2.86 m roll · 0.75 m/s`). The speed pickers move in quarter steps, and their step buttons are labelled only `−` and `+`. Skill level only sets the highest speed the planners suggest (8, 9.5 or 10).
 
 ---
 
@@ -615,7 +615,7 @@ SIMPLE                                  PRO (adds these cards below the same one
 |                                   |   |  (Weak / Strong from 8 shots)     |
 | Your numbers                      |   |                                   |
 |  62 %      70 %      In words     |   | Speed bands                       |
-|  Shots     Cue ball  Your speed   |   |  Soft / Medium / Firm / Power     |
+|  Shots     Cue ball  Your speed   |   |  Touch, Soft, Medium, Firm, Power |
 |  made      where planned          |   |  "Most accurate up to speed N."   |
 |  Based on 12 shots                |   |                                   |
 |                                   |   | Your aim error                    |

@@ -15,8 +15,20 @@ enum class CutBand { FULL, THREE_QUARTER, HALF, QUARTER, THIN }
 /** How far the shot is: the cue ball to the object ball plus the object ball to the pocket. */
 enum class DistanceBand { SHORT, MEDIUM, LONG }
 
-/** How hard the shot is played, on the player's speed scale (units `0..10`, [PlayerProfile.unitsForSpeed]). */
-enum class SpeedBand { SOFT, MEDIUM, FIRM, POWER }
+/**
+ * How hard the shot is played, on the player's speed scale (units `0..10`, [PlayerProfile.unitsForSpeed]).
+ *
+ * This is the only definition of the five speed words and their edges: every screen that names a speed, the shot
+ * read-outs as well as My Stats, takes the word from here. Each band runs up to and including [upToUnits] and starts
+ * above the band before it.
+ */
+enum class SpeedBand(val word: String, val upToUnits: Double) {
+    TOUCH("Touch", 2.0),
+    SOFT("Soft", 4.5),
+    MEDIUM("Medium", 7.0),
+    FIRM("Firm", 8.5),
+    POWER("Power", PlayerProfile.MAX_SPEED_UNITS),
+}
 
 /** The tip's vertical offset: none (stun), above centre (follow) or below it (draw). */
 enum class SpinClass { STUN, FOLLOW, DRAW }
@@ -69,10 +81,6 @@ object ShotClassifier {
     private const val MEDIUM_DISTANCE_FROM_M: Double = 1.0
     private const val LONG_DISTANCE_FROM_M: Double = 2.0
 
-    private const val SOFT_UP_TO_UNITS: Double = 3.0
-    private const val MEDIUM_UP_TO_UNITS: Double = 6.0
-    private const val FIRM_UP_TO_UNITS: Double = 8.0
-
     /** Tip offset (ratio of the ball radius) from which a vertical or side offset counts as spin. */
     const val SPIN_TIP_RATIO: Double = 0.15
 
@@ -102,20 +110,11 @@ object ShotClassifier {
     fun speedBand(speedMps: Double): SpeedBand = speedBandOfUnits(PlayerProfile.unitsForSpeed(speedMps))
 
     /** Speed band of a speed of [units] on the player's scale. */
-    fun speedBandOfUnits(units: Double): SpeedBand = when {
-        units <= SOFT_UP_TO_UNITS -> SpeedBand.SOFT
-        units <= MEDIUM_UP_TO_UNITS -> SpeedBand.MEDIUM
-        units <= FIRM_UP_TO_UNITS -> SpeedBand.FIRM
-        else -> SpeedBand.POWER
-    }
+    fun speedBandOfUnits(units: Double): SpeedBand =
+        SpeedBand.entries.firstOrNull { units <= it.upToUnits } ?: SpeedBand.POWER
 
     /** The highest speed, in units, of [band] on the player's scale. */
-    fun speedBandTopUnits(band: SpeedBand): Double = when (band) {
-        SpeedBand.SOFT -> SOFT_UP_TO_UNITS
-        SpeedBand.MEDIUM -> MEDIUM_UP_TO_UNITS
-        SpeedBand.FIRM -> FIRM_UP_TO_UNITS
-        SpeedBand.POWER -> PlayerProfile.MAX_SPEED_UNITS
-    }
+    fun speedBandTopUnits(band: SpeedBand): Double = band.upToUnits
 
     /** Spin class of a tip [verticalRatio] above (positive) or below (negative) the ball's centre. */
     fun spinClass(verticalRatio: Double): SpinClass = when {
@@ -184,13 +183,14 @@ object ShotClassifier {
 
     /**
      * The name of [type] in plain English: its group name ([plainGroupName]), then what stands out about it, each after a
-     * comma: a soft, firm or power stroke (a medium one says nothing), follow, draw or side spin, a ball along the rail
+     * comma: a touch, soft, firm or power stroke (a medium one says nothing), follow, draw or side spin, a ball along the rail
      * and a side pocket. For example "long thin cut, firm speed" or "short straight pot, with draw, into the side pocket".
      */
     fun plainName(type: ShotType): String {
         val parts = ArrayList<String>(5)
         parts += plainGroupName(type.group)
         when (type.speed) {
+            SpeedBand.TOUCH -> parts += "touch speed"
             SpeedBand.SOFT -> parts += "soft speed"
             SpeedBand.FIRM -> parts += "firm speed"
             SpeedBand.POWER -> parts += "power stroke"

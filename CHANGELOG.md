@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.3.3] - 2026-11-30
+
+### Fixed
+- **Speed Words Agree Everywhere:** Touch, Soft, Medium, Firm and Power now mean the same speeds on the shot and in My Stats (Touch up to 2, Soft up to 4.5, Medium up to 7, Firm up to 8.5, Power above). A speed-7 shot that reads Medium now counts as Medium in My Stats, and My Stats has a Touch group of its own.
+
 ## [0.3.2] - 2026-11-30
 
 ### Fixed

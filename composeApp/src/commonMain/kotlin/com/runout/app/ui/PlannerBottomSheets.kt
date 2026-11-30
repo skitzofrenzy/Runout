@@ -63,6 +63,7 @@ import com.runout.engine.physics.AimGeometry
 import com.runout.engine.physics.CueBallSpinPreset
 import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.TipOffset
+import com.runout.engine.profile.ShotClassifier
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -1166,18 +1167,11 @@ internal const val SPEED_INCREASE_LABEL: String = "Harder"
 internal const val SPEED_SLIDER_LABEL: String = "Speed"
 
 /**
- * Plain-English effort band on the shared geometric 0–10 rolling-distance speed scale.
+ * Plain-English effort word on the shared geometric 0–10 rolling-distance speed scale; the words and their edges are
+ * those of [SpeedBand], which My Stats groups by too.
  */
-fun speedWordForUnits(units: Double): String {
-    val snapped = PlayerProfile.snapSpeedUnits(units)
-    return when {
-        snapped <= 2.0 -> "Touch"
-        snapped <= 4.5 -> "Soft"
-        snapped <= 7.0 -> "Medium"
-        snapped <= 8.5 -> "Firm"
-        else -> "Power"
-    }
-}
+fun speedWordForUnits(units: Double): String =
+    ShotClassifier.speedBandOfUnits(PlayerProfile.snapSpeedUnits(units)).word
 
 /**
  * Formats a rolling stopping distance in plain English as table lengths of [tableLengthMeters]

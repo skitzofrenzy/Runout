@@ -162,7 +162,7 @@ class TrainingAdvisorTest {
     @Test
     fun theLastMissCarriesItsTypeAndName() {
         val missed = RecordFixtures.plainRecord(
-            cutDeg = 50.0, cueToObject = 1.2, objectToPocket = 1.0, speedMps = PlayerProfile.speedForUnits(7.0), made = false,
+            cutDeg = 50.0, cueToObject = 1.2, objectToPocket = 1.0, speedMps = PlayerProfile.speedForUnits(8.0), made = false,
         )
         val advice = TrainingAdvisor.advise(statsOf(shots(3, 1, 0.5)), null, missed, drills)
         val last = assertNotNull(advice.lastMiss)

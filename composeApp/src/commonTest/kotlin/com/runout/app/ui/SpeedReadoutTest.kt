@@ -2,6 +2,7 @@ package com.runout.app.ui
 
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.TableSpec
+import com.runout.engine.profile.ShotClassifier
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -123,5 +124,22 @@ class SpeedReadoutTest {
         assertEquals("Medium", speedWordForUnits(5.0))
         assertEquals("Firm", speedWordForUnits(8.0))
         assertEquals("Power", speedWordForUnits(10.0))
+    }
+
+    @Test
+    fun theWordsAndEdgesAreThoseOfTheStatsSpeedBands() {
+        assertEquals(41, PlayerProfile.SPEED_UNITS.size)
+        for (units in PlayerProfile.SPEED_UNITS) {
+            assertEquals(ShotClassifier.speedBandOfUnits(units).word, speedWordForUnits(units), "speed $units")
+        }
+        // On an edge the mark keeps the lower word; the next mark takes the higher one.
+        assertEquals("Touch", speedWordForUnits(2.0))
+        assertEquals("Soft", speedWordForUnits(2.25))
+        assertEquals("Soft", speedWordForUnits(4.5))
+        assertEquals("Medium", speedWordForUnits(4.75))
+        assertEquals("Medium", speedWordForUnits(7.0))
+        assertEquals("Firm", speedWordForUnits(7.25))
+        assertEquals("Firm", speedWordForUnits(8.5))
+        assertEquals("Power", speedWordForUnits(8.75))
     }
 }
