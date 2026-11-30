@@ -121,6 +121,13 @@ internal data class PlayerStatsUiState(
     /** True when nothing is recorded to show (no shot with a known outcome in the selection). */
     val isEmpty: Boolean get() = loaded && counted == 0
 
+    /**
+     * True while the fit that plans may use is on its way: enough shots are recorded for one, there is none yet, and the
+     * numbers have not said that the shots cannot give one. It is false once the fit lands or is known to be out of reach.
+     */
+    val planFitPending: Boolean
+        get() = planFit == null && recordCount >= AimErrorEstimator.MIN_RECORDS && aim !is AimFitState.NeedsMore
+
     /** The first drill of the plan for the Home screen, once enough shots are recorded; `null` otherwise. */
     fun homeTrainingPlan(): HomeTrainingPlan? {
         if (tableFilter != null || recordCount < HOME_PLAN_MIN_RECORDS) return null

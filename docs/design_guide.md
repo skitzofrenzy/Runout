@@ -490,7 +490,7 @@ Opened from the side menu (`Settings & Help`, above `Replay Welcome Tour`). A pl
 - **Plan length:** a segmented choice `1 · 2 · 3 · 5 · Full rack`, each segment at least 48 dp high, `Full rack` on a wider segment so it does not clip at 384 dp. It sets the starting plan length; unset, the skill level picks `2-Ball` for beginners and `3-Ball` otherwise. The `Shot Options` sheet still changes it for the current session only.
 - **Next button:** two radio rows, `Preview the plan` and `Record what I played`.
 - **Show run-out chance** and **Show safety success:** switch rows (title and switch on one 48 dp toggleable line, explanation below), both on by default.
-- **Use my stats in plans:** a switch row, off by default and disabled with *"Record 20 shots to use this"* until the player's aim can be fitted; on, it reads *"Using your aim from N shots"*, and it can always be turned off. **Speed advice:** a switch row, on by default.
+- **Use my stats in plans:** a switch row, off by default and disabled with *"Record 20 shots to use this"* until the player's aim can be fitted. With 20 or more readable shots, opening `Defaults` works the fit out (in Simple and Pro alike) and the row reads *"Working out your accuracy…"*, disabled, until it lands; on, it reads *"Using your aim from N shots"*, and it can always be turned off. **Speed advice:** a switch row, on by default.
 - **Your shot history:** an outlined button `Delete my shot history …` opens the dialog *"Delete all recorded shots and table notes?"* (`Delete` / `Keep`); the confirmation reads *"Shot history deleted"*.
 
 ## 10. UX Acceptance Checklist

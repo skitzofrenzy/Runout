@@ -231,6 +231,21 @@ class PlayerStatsStateTest {
     }
 
     @Test
+    fun theFitForPlansIsPendingFromTheFirstNumbersUntilItLandsAndNeverWithTooFewShots() = runTest {
+        val few = stateOver(stored(thirtyRecords().take(19)))
+        few.requestAimFit()
+        assertFalse(few.settled().planFitPending, "19 shots never give a fit, so nothing is on its way")
+
+        val state = stateOver(stored(thirtyRecords().take(20)))
+        assertTrue(state.settled().planFitPending, "enough shots, not asked for yet: the row waits")
+
+        state.requestAimFit()
+        val landed = state.settled { it.planFit != null }
+        assertFalse(landed.planFitPending)
+        assertEquals(20, landed.planFit?.recordCount)
+    }
+
+    @Test
     fun theFitForPlansGoesWhenTooFewShotsRemain() = runTest {
         val history = InMemoryShotHistoryRepository(stored(thirtyRecords()))
         val state = stateOver(emptyList(), history)

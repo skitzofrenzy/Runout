@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.2.21] - 2026-11-30
+
+### Fixed
+- **Use My Stats in Simple Mode:** With 20 or more recorded shots, opening Defaults now works out your accuracy, so "Use my stats in plans" can be turned on in Simple mode too. The row says "Working out your accuracy…" while it does.
+
 ## [0.2.20] - 2026-11-29
 
 ### Added

@@ -193,6 +193,7 @@ import com.runout.app.ui.spinColor
 import com.runout.app.version.AppVersion
 import com.runout.app.version.WhatsNewScreen
 import com.runout.engine.math.Vec2
+import com.runout.engine.profile.AimErrorEstimator
 import com.runout.engine.profile.MissReason
 import com.runout.engine.model.AssumedSurfacePreset
 import com.runout.engine.model.Ball
@@ -1840,50 +1841,59 @@ internal fun AppContent(setupStore: SetupPreferencesStore, runoutStorage: Runout
                             onLoadLayoutIntoPlanner = { _, _ -> navigateToTab(PrimaryTab.PLAN) },
                         )
 
-                        ActiveRoute.Defaults -> DefaultsScreen(
-                            planLength = storedPrefs.defaultPlanLength
-                                ?: DefaultPlanLength.fromOption(storedPrefs.toPlanningHorizon())
-                                ?: DefaultPlanLength.THREE,
-                            onPlanLengthChange = { choice ->
-                                // The new value starts the current plan too; Shot Options can still change it per session.
-                                selectedHorizon = choice.option
-                                persistSetupPreferences(planLength = choice)
-                            },
-                            nextButtonMode = storedPrefs.nextButtonMode,
-                            onNextButtonModeChange = { mode ->
-                                playedSheet = null
-                                tableUpdate = null
-                                persistSetupPreferences(nextButtonMode = mode)
-                            },
-                            showRunoutChance = storedPrefs.showRunoutChance,
-                            onShowRunoutChanceChange = { persistSetupPreferences(showRunoutChance = it) },
-                            showSafetyChance = storedPrefs.showSafetyChance,
-                            onShowSafetyChanceChange = { persistSetupPreferences(showSafetyChance = it) },
-                            useMyStats = storedPrefs.useMyStats,
-                            onUseMyStatsChange = { persistSetupPreferences(useMyStats = it) },
-                            myStatsShots = playerStatsUi.planFit?.recordCount,
-                            speedAdvice = storedPrefs.speedAdvice,
-                            onSpeedAdviceChange = { persistSetupPreferences(speedAdvice = it) },
-                            onDeleteShotHistory = {
-                                scope.launch {
-                                    val deleted = try {
-                                        withContext(Dispatchers.Default) {
-                                            runoutStorage.shotHistory.deleteAll()
-                                            runoutStorage.tableFeedback.deleteAll()
+                        ActiveRoute.Defaults -> {
+                            // The row can only be turned on once the fit exists, so opening Defaults asks for it when
+                            // enough shots are recorded (not at every start, and not for a player who never looks).
+                            val enoughShots = playerStatsUi.recordCount >= AimErrorEstimator.MIN_RECORDS
+                            LaunchedEffect(playerStats, enoughShots) {
+                                if (enoughShots) playerStats.requestAimFit()
+                            }
+                            DefaultsScreen(
+                                planLength = storedPrefs.defaultPlanLength
+                                    ?: DefaultPlanLength.fromOption(storedPrefs.toPlanningHorizon())
+                                    ?: DefaultPlanLength.THREE,
+                                onPlanLengthChange = { choice ->
+                                    // The new value starts the current plan too; Shot Options can still change it per session.
+                                    selectedHorizon = choice.option
+                                    persistSetupPreferences(planLength = choice)
+                                },
+                                nextButtonMode = storedPrefs.nextButtonMode,
+                                onNextButtonModeChange = { mode ->
+                                    playedSheet = null
+                                    tableUpdate = null
+                                    persistSetupPreferences(nextButtonMode = mode)
+                                },
+                                showRunoutChance = storedPrefs.showRunoutChance,
+                                onShowRunoutChanceChange = { persistSetupPreferences(showRunoutChance = it) },
+                                showSafetyChance = storedPrefs.showSafetyChance,
+                                onShowSafetyChanceChange = { persistSetupPreferences(showSafetyChance = it) },
+                                useMyStats = storedPrefs.useMyStats,
+                                onUseMyStatsChange = { persistSetupPreferences(useMyStats = it) },
+                                myStatsShots = playerStatsUi.planFit?.recordCount,
+                                myStatsWorking = playerStatsUi.planFitPending,
+                                speedAdvice = storedPrefs.speedAdvice,
+                                onSpeedAdviceChange = { persistSetupPreferences(speedAdvice = it) },
+                                onDeleteShotHistory = {
+                                    scope.launch {
+                                        val deleted = try {
+                                            withContext(Dispatchers.Default) {
+                                                runoutStorage.shotHistory.deleteAll()
+                                                runoutStorage.tableFeedback.deleteAll()
+                                            }
+                                            true
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (failure: Exception) {
+                                            false
                                         }
-                                        true
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (failure: Exception) {
-                                        false
+                                        snackbarHostState.showSnackbar(
+                                            message = if (deleted) "Shot history deleted" else "Couldn't delete the shot history",
+                                            duration = SnackbarDuration.Short,
+                                        )
                                     }
-                                    snackbarHostState.showSnackbar(
-                                        message = if (deleted) "Shot history deleted" else "Couldn't delete the shot history",
-                                        duration = SnackbarDuration.Short,
-                                    )
-                                }
-                            },
-                        )
+                                },
+                            )
+                        }
 
                         ActiveRoute.PlayerStats -> {
                             // Pro shows the personal aim error, which is only worked out while it is wanted.

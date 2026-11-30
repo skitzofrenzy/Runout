@@ -60,6 +60,8 @@ import com.runout.engine.profile.AimErrorEstimator
  * @param useMyStats Whether plans use the player's own aim and speed accuracy from the recorded shots.
  * @param onUseMyStatsChange Called with the new setting.
  * @param myStatsShots The shots the player's own aim was fitted to, `null` when there is no fit yet.
+ * @param myStatsWorking True while the fit is being worked out from enough recorded shots; the row says so and stays
+ * disabled until [myStatsShots] arrives.
  * @param speedAdvice Whether the shot card says to play harder or softer to match the plan on the table in use.
  * @param onSpeedAdviceChange Called with the new setting.
  * @param onDeleteShotHistory Called when the person confirms deleting every recorded shot and table note; `null` leaves
@@ -79,6 +81,7 @@ internal fun DefaultsScreen(
     useMyStats: Boolean = false,
     onUseMyStatsChange: (Boolean) -> Unit = {},
     myStatsShots: Int? = null,
+    myStatsWorking: Boolean = false,
     speedAdvice: Boolean = true,
     onSpeedAdviceChange: (Boolean) -> Unit = {},
     onDeleteShotHistory: (() -> Unit)? = null,
@@ -94,7 +97,7 @@ internal fun DefaultsScreen(
         NextButtonRow(selected = nextButtonMode, onSelect = onNextButtonModeChange)
         ShowRunoutChanceRow(checked = showRunoutChance, onCheckedChange = onShowRunoutChanceChange)
         ShowSafetyChanceRow(checked = showSafetyChance, onCheckedChange = onShowSafetyChanceChange)
-        UseMyStatsRow(checked = useMyStats, onCheckedChange = onUseMyStatsChange, fitShots = myStatsShots)
+        UseMyStatsRow(checked = useMyStats, onCheckedChange = onUseMyStatsChange, fitShots = myStatsShots, working = myStatsWorking)
         SpeedAdviceRow(checked = speedAdvice, onCheckedChange = onSpeedAdviceChange)
         if (onDeleteShotHistory != null) {
             DeleteShotHistoryRow(onConfirmDelete = onDeleteShotHistory)
@@ -279,16 +282,21 @@ internal fun ShowSafetyChanceRow(
 }
 
 /** What the "Use my stats in plans" row says under its title. */
-internal fun useMyStatsDescription(checked: Boolean, fitShots: Int?): String = when {
+internal fun useMyStatsDescription(checked: Boolean, fitShots: Int?, working: Boolean = false): String = when {
     fitShots != null && checked -> "Using your aim from $fitShots shots"
     fitShots != null -> "Plan with how accurately you really play, worked out from $fitShots recorded shots, " +
         "instead of the answers you gave at setup."
+    working && checked -> "$WORKING_OUT_ACCURACY_TEXT Until then plans use your answers."
+    working -> WORKING_OUT_ACCURACY_TEXT
     checked -> "$NEEDS_SHOTS_FOR_STATS_TEXT. Until then plans use your answers."
     else -> NEEDS_SHOTS_FOR_STATS_TEXT
 }
 
 /** What the "Use my stats in plans" row says while there are too few recorded shots. */
 internal const val NEEDS_SHOTS_FOR_STATS_TEXT: String = "Record ${AimErrorEstimator.MIN_RECORDS} shots to use this"
+
+/** What the "Use my stats in plans" row says while the fit is being worked out from enough recorded shots. */
+internal const val WORKING_OUT_ACCURACY_TEXT: String = "Working out your accuracy…"
 
 /**
  * Use my stats in plans: plan with the aim error and speed accuracy fitted to the shots the player recorded. It cannot
@@ -300,10 +308,11 @@ internal fun UseMyStatsRow(
     onCheckedChange: (Boolean) -> Unit,
     fitShots: Int?,
     modifier: Modifier = Modifier,
+    working: Boolean = false,
 ) {
     DefaultsSwitchRow(
         title = "Use my stats in plans",
-        description = useMyStatsDescription(checked, fitShots),
+        description = useMyStatsDescription(checked, fitShots, working),
         checked = checked,
         onCheckedChange = onCheckedChange,
         modifier = modifier,
