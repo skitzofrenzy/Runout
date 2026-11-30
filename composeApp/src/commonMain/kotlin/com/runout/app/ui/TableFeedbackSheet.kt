@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -21,7 +20,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -60,6 +58,10 @@ internal const val TABLE_FEEDBACK_SPEED_SLIDER_TAG: String = "table-feedback-har
 
 private const val SLIDER_STEPS: Int =
     ((PlayerProfile.MAX_SPEED_UNITS - TableFeedbackEffects.MIN_HARD_SHOT_UNITS) / PlayerProfile.SPEED_UNIT_STEP).toInt() - 1
+
+/** The text of the jump-limit slider's bubble, e.g. `"Speed 8"`. */
+internal fun formatJumpLimitBubble(units: Double): String =
+    "Speed ${PlayerProfile.formatSpeedUnits(PlayerProfile.snapSpeedUnits(units))}"
 
 /**
  * The bottom sheet that records how a table plays: its speed, pockets, rails and hard shots, and an optional note. The
@@ -209,22 +211,15 @@ internal fun TableFeedbackSheetContent(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                // The slider draws its own 44 dp handle; the row around it is the 48 dp the touch standard asks for.
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(RunoutSpacing.MinTouchTarget)
-                        .testTag(TABLE_FEEDBACK_SPEED_SLIDER_TAG),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Slider(
-                        value = choice.hardShotUnits.toFloat(),
-                        onValueChange = { choice = choice.copy(hardShotUnits = PlayerProfile.snapSpeedUnits(it.toDouble())) },
-                        valueRange = TableFeedbackEffects.MIN_HARD_SHOT_UNITS.toFloat()..PlayerProfile.MAX_SPEED_UNITS.toFloat(),
-                        steps = SLIDER_STEPS,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                RunoutSlider(
+                    value = choice.hardShotUnits.toFloat(),
+                    onValueChange = { choice = choice.copy(hardShotUnits = PlayerProfile.snapSpeedUnits(it.toDouble())) },
+                    valueRange = TableFeedbackEffects.MIN_HARD_SHOT_UNITS.toFloat()..PlayerProfile.MAX_SPEED_UNITS.toFloat(),
+                    steps = SLIDER_STEPS,
+                    valueText = { formatJumpLimitBubble(it.toDouble()) },
+                    label = "Jumps from speed",
+                    modifier = Modifier.testTag(TABLE_FEEDBACK_SPEED_SLIDER_TAG),
+                )
             }
         }
 

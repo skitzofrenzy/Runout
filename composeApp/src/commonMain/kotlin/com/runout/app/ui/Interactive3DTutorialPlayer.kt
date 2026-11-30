@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +22,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,6 +51,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -532,19 +533,22 @@ fun Interactive3DTableWithFrameSlider(
                 )
             }
 
-            Slider(
+            RunoutSlider(
                 value = frameProgress,
                 onValueChange = {
                     isPlaying = false
                     frameProgress = it.coerceIn(0.0f, 1.0f)
                 },
                 valueRange = 0.0f..1.0f,
-                modifier = Modifier.fillMaxWidth(),
+                steps = 0,
+                valueText = { formatTimelineBubble(it, totalSecs) },
+                label = "Timeline",
                 colors = SliderDefaults.colors(
                     thumbColor = DiagramCueAccent,
                     activeTrackColor = DiagramCueAccent,
                     inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
                 ),
+                accent = DiagramCueAccent,
             )
         }
 
@@ -746,57 +750,33 @@ private fun SpinAndSpeedControlsRow(
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = RunoutColors.SurfaceLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
-                        modifier = Modifier.clickable(enabled = snappedSpeed > PlayerProfile.MIN_SPEED_UNITS + 0.01) {
-                            onUpdateSpeedUnits(PlayerProfile.steppedSpeedUnits(snappedSpeed, -1))
-                        },
-                    ) {
-                        Text(
-                            text = "−",
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = RunoutColors.SurfaceLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
-                        modifier = Modifier.clickable(enabled = snappedSpeed < PlayerProfile.MAX_SPEED_UNITS - 0.01) {
-                            onUpdateSpeedUnits(PlayerProfile.steppedSpeedUnits(snappedSpeed, 1))
-                        },
-                    ) {
-                        Text(
-                            text = "+",
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
+                RunoutStepper(
+                    onDecrease = { onUpdateSpeedUnits(PlayerProfile.steppedSpeedUnits(snappedSpeed, -1)) },
+                    onIncrease = { onUpdateSpeedUnits(PlayerProfile.steppedSpeedUnits(snappedSpeed, 1)) },
+                    canDecrease = snappedSpeed > PlayerProfile.MIN_SPEED_UNITS + 0.01,
+                    canIncrease = snappedSpeed < PlayerProfile.MAX_SPEED_UNITS - 0.01,
+                    decreaseLabel = SPEED_DECREASE_LABEL,
+                    increaseLabel = SPEED_INCREASE_LABEL,
+                )
             }
-            Slider(
+            RunoutSlider(
                 value = snappedSpeed.toFloat(),
                 onValueChange = { raw -> onUpdateSpeedUnits(raw.toDouble()) },
                 valueRange = PlayerProfile.MIN_SPEED_UNITS.toFloat()..PlayerProfile.MAX_SPEED_UNITS.toFloat(),
                 steps = PlayerProfile.SPEED_UNITS.size - 2,
-                modifier = Modifier.fillMaxWidth(),
+                valueText = { formatSpeedBubble(it.toDouble(), displayMode) },
+                label = SPEED_SLIDER_LABEL,
+                stateDescription = { formatSpeedStateDescription(it.toDouble(), displayMode) },
                 colors = SliderDefaults.colors(
                     thumbColor = DiagramPotGold,
                     activeTrackColor = DiagramPotGold,
                     inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
                 ),
+                accent = DiagramPotGold,
             )
             Row(
                 modifier = Modifier
@@ -1856,6 +1836,10 @@ private fun defaultFallbackStages(): List<WalkthroughVisualStage> = listOf(
         frameProgress = 1.0,
     ),
 )
+
+/** The text of the timeline slider's bubble: the time into the replay at [progress] (0 to 1), e.g. `"1.24 s"`. */
+internal fun formatTimelineBubble(progress: Float, totalSeconds: Double): String =
+    "${formatDecimal(progress.coerceIn(0f, 1f) * totalSeconds, 2)} s"
 
 private fun formatDecimal(value: Double, decimals: Int): String {
     if (!value.isFinite()) return "0"

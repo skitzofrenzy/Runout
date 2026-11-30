@@ -2,6 +2,12 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.3.1] - 2026-11-30
+
+### Improved
+- **Clearer Speed Buttons:** The − and + beside every speed are now proper buttons, big enough to tap easily, and screen readers announce them as "Softer" and "Harder".
+- **Slider Values While You Drag:** Dragging any slider (speed, the replay timeline, the jump limit in table notes) shows its value in a bubble above your finger.
+
 ## [0.3.0] - 2026-11-30
 
 ### Changed

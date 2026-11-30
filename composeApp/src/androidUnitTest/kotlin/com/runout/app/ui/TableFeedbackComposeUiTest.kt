@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,13 +17,16 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.down
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.moveTo
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -29,6 +34,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.up
 import androidx.compose.ui.unit.dp
 import com.runout.app.AppContent
 import com.runout.app.calibration.SampleCalibrationSessions
@@ -203,6 +210,41 @@ class TableFeedbackComposeUiTest {
         assertEquals(RailFeel.NORMAL, choice.rails)
         assertEquals(HardShotFeel.STAY_ON, choice.hardShots)
         assertEquals(TableFeedbackEffects.NOTE_MAX_LENGTH, choice.note.length)
+    }
+
+    @Test
+    fun draggingTheJumpLimitSliderShowsTheSpeedInABubbleUntilRelease() {
+        composeRule.setContent {
+            MaterialTheme(colorScheme = RunoutDarkColorScheme) {
+                Box(modifier = Modifier.width(384.dp).height(800.dp)) {
+                    TableFeedbackSheetContent(
+                        initial = TableFeedbackEffects.choiceOf(null),
+                        tableName = "Club table 3",
+                        base = base(),
+                        displayMode = AppDisplayMode.SIMPLE,
+                        onSave = { _, _ -> },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("Sometimes jump").performScrollTo().performClick()
+        composeRule.onNodeWithTag(TABLE_FEEDBACK_SPEED_SLIDER_TAG).performScrollTo()
+        composeRule.onNodeWithContentDescription("Jumps from speed")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Speed 8"))
+
+        composeRule.onAllNodesWithTag(RUNOUT_SLIDER_BUBBLE_TAG).assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("Jumps from speed").performTouchInput { down(center) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(RUNOUT_SLIDER_BUBBLE_TAG).assertTextEquals("Speed 8")
+        // Dragging to the far end moves the thumb to the top of the scale.
+        composeRule.onNodeWithContentDescription("Jumps from speed").performTouchInput { moveTo(centerRight) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(RUNOUT_SLIDER_BUBBLE_TAG).assertTextEquals("Speed 10")
+        composeRule.onNodeWithContentDescription("Jumps from speed").performTouchInput { up() }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onAllNodesWithTag(RUNOUT_SLIDER_BUBBLE_TAG).assertCountEquals(0)
     }
 
     @Test
