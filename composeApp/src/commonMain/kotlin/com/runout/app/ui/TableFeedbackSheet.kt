@@ -58,7 +58,8 @@ internal const val TABLE_FEEDBACK_NAME_HINT: String = "Name this table, e.g. Clu
 /** The test tag of the speed slider shown for "Sometimes jump". */
 internal const val TABLE_FEEDBACK_SPEED_SLIDER_TAG: String = "table-feedback-hard-shot-speed"
 
-private const val SLIDER_STEPS: Int = 13
+private const val SLIDER_STEPS: Int =
+    ((PlayerProfile.MAX_SPEED_UNITS - TableFeedbackEffects.MIN_HARD_SHOT_UNITS) / PlayerProfile.SPEED_UNIT_STEP).toInt() - 1
 
 /**
  * The bottom sheet that records how a table plays: its speed, pockets, rails and hard shots, and an optional note. The

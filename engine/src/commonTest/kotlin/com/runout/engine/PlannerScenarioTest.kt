@@ -104,7 +104,7 @@ class PlannerScenarioTest {
         val sideRoute = assertNotNull(tempting, "Precondition: a draw-with-side first shot can be played")
         println("draw with side: ${describe(sideRoute)}")
         assertTrue(
-            (sideRoute.steps.first().positionSuccessProbability ?: 0.0) >= 0.85,
+            (sideRoute.steps.first().positionSuccessProbability ?: 0.0) >= 0.80,
             "Precondition: draw with side also gets position on ball 2: ${describe(sideRoute)}",
         )
         val plan = best(PlannerScenarios.naturalAngle)

@@ -120,12 +120,24 @@ class EffectivePlayerProfileTest {
     }
 
     @Test
-    fun theAdvisedSpeedIsThePlanSpeedDividedByTheRatioOnTheHalfUnitScale() {
+    fun theAdvisedSpeedIsThePlanSpeedDividedByTheRatioOnTheQuarterUnitScale() {
         val advice = SpeedAdvice(ratio = 1.15, shots = 12)
-        listOf(3.0, 4.5, 6.0, 8.5).forEach { planUnits ->
+        listOf(3.0, 4.5, 6.0, 7.25, 8.5).forEach { planUnits ->
             val expected = PlayerProfile.unitsForSpeed(PlayerProfile.speedForUnits(planUnits) / 1.15)
             assertEquals(expected, advice.advisedUnits(planUnits), "plan speed $planUnits")
         }
+    }
+
+    @Test
+    fun theAdvisedSpeedLandsOnAQuarterMark() {
+        // 5 / 1.05 = 0.95 m/s: the scale unit 4.83, so the nearest quarter mark is 4.75 (the nearest half mark, 5, said nothing).
+        val advice = SpeedAdvice(ratio = 1.05, shots = 12)
+        assertEquals(4.75, advice.advisedUnits(5.0))
+        assertEquals(
+            "Play this a touch softer: about speed 4.75 (your shots run long on this table)",
+            advice.simpleLine(5.0),
+        )
+        assertEquals("Play speed 4.75 (plan 5 · your strokes run +5 % here, 12 shots)", advice.proLine(5.0))
     }
 
     @Test

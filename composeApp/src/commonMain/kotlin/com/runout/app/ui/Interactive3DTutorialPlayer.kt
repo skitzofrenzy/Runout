@@ -757,11 +757,11 @@ private fun SpinAndSpeedControlsRow(
                         color = RunoutColors.SurfaceLow,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
                         modifier = Modifier.clickable(enabled = snappedSpeed > PlayerProfile.MIN_SPEED_UNITS + 0.01) {
-                            onUpdateSpeedUnits(snappedSpeed - PlayerProfile.SPEED_UNIT_STEP)
+                            onUpdateSpeedUnits(PlayerProfile.steppedSpeedUnits(snappedSpeed, -1))
                         },
                     ) {
                         Text(
-                            text = "−.5",
+                            text = "−",
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
@@ -773,11 +773,11 @@ private fun SpinAndSpeedControlsRow(
                         color = RunoutColors.SurfaceLow,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
                         modifier = Modifier.clickable(enabled = snappedSpeed < PlayerProfile.MAX_SPEED_UNITS - 0.01) {
-                            onUpdateSpeedUnits(snappedSpeed + PlayerProfile.SPEED_UNIT_STEP)
+                            onUpdateSpeedUnits(PlayerProfile.steppedSpeedUnits(snappedSpeed, 1))
                         },
                     ) {
                         Text(
-                            text = "+.5",
+                            text = "+",
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,

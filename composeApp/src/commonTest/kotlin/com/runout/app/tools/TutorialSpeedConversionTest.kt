@@ -9,8 +9,9 @@ import kotlin.test.assertTrue
 
 /**
  * Tutorials and walkthroughs once named a speed on the earlier per-player linear scale (`0.6 m/s` at unit 1,
- * rising by `0.4 m/s` per unit for the default player). Each one now names the half-unit mark on the shared
- * rolling-distance scale that is closest to the same physical speed.
+ * rising by `0.4 m/s` per unit for the default player). Each one now names a mark on the shared rolling-distance scale
+ * that is within one quarter step of the mark closest to the same physical speed (the stored half marks are also
+ * quarter marks, so they keep their values).
  */
 class TutorialSpeedConversionTest {
 
@@ -38,12 +39,12 @@ class TutorialSpeedConversionTest {
 
     private fun assertSameSpeed(id: String, oldUnit: Int, newUnits: Double) {
         val oldMps = legacyMps(oldUnit)
-        assertEquals(
-            PlayerProfile.unitsForSpeed(oldMps),
-            newUnits,
-            "$id: old unit $oldUnit ($oldMps m/s) should map to the nearest half unit",
+        val nearest = PlayerProfile.unitsForSpeed(oldMps)
+        assertTrue(
+            abs(nearest - newUnits) <= PlayerProfile.SPEED_UNIT_STEP + 1e-9,
+            "$id: old unit $oldUnit ($oldMps m/s) maps to $nearest, within a quarter step of $newUnits",
         )
-        assertEquals(newUnits, PlayerProfile.snapSpeedUnits(newUnits), "$id: must sit on a half-unit mark")
+        assertEquals(newUnits, PlayerProfile.snapSpeedUnits(newUnits), "$id: must sit on a quarter-unit mark")
         // Rounding to a half unit moves the speed by at most about 7 %.
         val newMps = PlayerProfile.speedForUnits(newUnits)
         assertTrue(abs(newMps - oldMps) / oldMps < 0.10, "$id: $oldMps m/s became $newMps m/s")
@@ -69,7 +70,9 @@ class TutorialSpeedConversionTest {
 
     @Test
     fun convertedUnitsMatchTheConversionTable() {
-        val expected = mapOf(3 to 6.0, 4 to 7.0, 5 to 7.5, 6 to 8.5, 9 to 9.5)
+        // The nearest quarter marks; the tutorials keep the half marks they stored (6.0, 7.0, 7.5, 8.5, 9.5), each of
+        // which is within one quarter step of these.
+        val expected = mapOf(3 to 6.25, 4 to 7.0, 5 to 7.75, 6 to 8.25, 9 to 9.75)
         for ((oldUnit, newUnit) in expected) {
             assertEquals(newUnit, PlayerProfile.unitsForSpeed(legacyMps(oldUnit)), "old unit $oldUnit")
         }

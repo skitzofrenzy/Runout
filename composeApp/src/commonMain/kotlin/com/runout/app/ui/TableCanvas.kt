@@ -80,6 +80,7 @@ import com.runout.engine.math.Vec2
 import com.runout.engine.model.Ball
 import com.runout.engine.model.BallPaletteColor
 import com.runout.engine.model.BallSetProfile
+import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.PocketId
 import com.runout.engine.model.PocketSpec
 import com.runout.engine.model.TableLayout
@@ -1141,11 +1142,6 @@ private fun fmtCm(meters: Double): String = "${(meters * 100.0).roundToInt().coe
 private fun pctOf(part: Double, whole: Double): Int =
     if (whole <= 1e-9) 0 else ((part / whole) * 100.0).roundToInt().coerceIn(0, 999)
 
-private fun fmtSpeedUnits(units: Double): String {
-    val halves = (units * 2.0).roundToInt()
-    return if (halves % 2 == 0) "${halves / 2}" else "${halves / 2}.5"
-}
-
 private fun ballTag(number: Int?): String = if (number == null) "another ball" else "#$number"
 
 /** Plain-English name for the vertical spin factor `k` (-1 full draw, 0 stun, +1 natural roll). */
@@ -1252,7 +1248,7 @@ internal fun describePathWaypoint(
             val lines = if (pro) {
                 listOf(
                     "Starting speed 100% (${fmtMps(wp.speedOutMps ?: 0.0)}" +
-                        (wp.speedUnits?.let { ", ${fmtSpeedUnits(it)}/10" } ?: "") + ").",
+                        (wp.speedUnits?.let { ", ${PlayerProfile.formatSpeedUnits(it)}/10" } ?: "") + ").",
                     "Spin at the tip: ${spinPercentText(tipK)}.",
                     if (hasEnglish) {
                         "English: ${englishPercent(side)}% of max, ${englishSide(side)}."
@@ -1262,7 +1258,7 @@ internal fun describePathWaypoint(
                 )
             } else {
                 listOfNotNull(
-                    wp.speedUnits?.let { "Starting speed: 100% (speed ${fmtSpeedUnits(it)}/10)." }
+                    wp.speedUnits?.let { "Starting speed: 100% (speed ${PlayerProfile.formatSpeedUnits(it)}/10)." }
                         ?: "Starting speed: 100%.",
                     when {
                         tipK < -0.08 -> "Low on the ball: backspin (draw)."

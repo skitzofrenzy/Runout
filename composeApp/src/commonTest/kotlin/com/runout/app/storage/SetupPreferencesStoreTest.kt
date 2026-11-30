@@ -328,6 +328,24 @@ class SetupPreferencesStoreTest {
     }
 
     @Test
+    fun aStoredSpeedOnTheCurrentScaleKeepsItsQuarterOrHalfMarkAndIsWrittenWithoutTrailingZeros() {
+        fun loaded(text: String) = assertNotNull(
+            SavedSetupPreferences.migrateIfNeeded(
+                legacyMap(ExperienceLevel.INTERMEDIATE, speedUnits = text, version = "2"),
+            ),
+        ).first.preferredSpeedUnits
+        // A half mark written by an earlier release, and a quarter mark.
+        assertEquals(7.5, loaded("7.5"))
+        assertEquals(7.25, loaded("7.25"))
+
+        fun written(units: Double) = SavedSetupPreferences(preferredSpeedUnits = units)
+            .toKeyValueMap()[SavedSetupPreferences.KEY_PREFERRED_SPEED_UNITS]
+        assertEquals("7.25", written(7.25))
+        assertEquals("7.5", written(7.5))
+        assertEquals("8", written(8.0))
+    }
+
+    @Test
     fun storedLegacySpeedUnitIsConvertedByMetresPerSecond() {
         // Old meaning: a beginner with speed control rating 4 had 0.75 m/s at unit 1 and 3.80 m/s at unit 10.
         // Unit 5 was 0.75 + 4 * (3.05 / 9) = 2.11 m/s, which is 7.5 on the shared scale.
@@ -392,7 +410,7 @@ class SetupPreferencesStoreTest {
             ),
         )
         assertFalse(didMigrate)
-        assertEquals(7.5, prefs.preferredSpeedUnits)
+        assertEquals(7.25, prefs.preferredSpeedUnits)
         assertEquals(prefs, SavedSetupPreferences.fromKeyValueMap(prefs.toKeyValueMap()))
     }
 

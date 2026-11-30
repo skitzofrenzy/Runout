@@ -136,9 +136,9 @@ data class SelfPlayBenchmarkResult(
  * Expectimax beam-search run-out planner.
  *
  * Every ply enumerates legal target balls, unobstructed pockets, and a coarse grid of speeds and cue-tip offsets; the
- * best strokes of each target-pocket pair are then refined in half speed steps and one vertical tip step while the
- * plan improves. Each candidate is simulated with the spin-compensated aim and the execution-error model and moves
- * the cue ball to its simulated resting place. A plan is scored as
+ * best strokes of each target-pocket pair are then refined in half speed steps, one quarter step toward the better
+ * side of the best of those and one vertical tip step, while the plan improves. Each candidate is simulated with the
+ * spin-compensated aim and the execution-error model and moves the cue ball to its simulated resting place. A plan is scored as
  *
  * > value = product of P(make and no scratch) x product of hold x product of control x leave
  *
@@ -212,7 +212,9 @@ object MultiShotPlanner {
         it.sideRatio == 0.0 || (abs(it.sideRatio) == 0.16 && it.verticalRatio == 0.20)
     }
 
+    /** Speed refinement walks in half units first, then takes one quarter step toward the better side of where it ended. */
     private const val REFINE_SPEED_STEP: Double = 0.5
+    private const val REFINE_FINE_SPEED_STEP: Double = PlayerProfile.SPEED_UNIT_STEP
     private const val REFINE_TIP_STEP: Double = 0.09
     private const val REFINE_MAX_SPEED_STEPS: Int = 6
     private const val REFINE_MIN_SPEED: Double = 0.5
@@ -907,8 +909,9 @@ object MultiShotPlanner {
 
     /**
      * Hill-climbs the stroke of [seed]'s last step: speed in [REFINE_SPEED_STEP] steps in each direction while the plan
-     * improves ([preferable]), then one [REFINE_TIP_STEP] of the vertical tip either way. [stroke] evaluates (and
-     * remembers) a stroke.
+     * improves ([preferable]), then one [REFINE_FINE_SPEED_STEP] from the best speed so found toward whichever neighbour
+     * half step did better, so that the stroke can sit on any quarter mark of the speed scale, then one
+     * [REFINE_TIP_STEP] of the vertical tip either way. [stroke] evaluates (and remembers) a stroke.
      */
     private fun refine(
         seed: SearchNode,
@@ -935,6 +938,24 @@ object MultiShotPlanner {
                     steps++
                 }
                 if (preferable(current, best, bestValue)) best = current
+            }
+            // The half steps on either side of the best speed are already evaluated: the plan can only be better between
+            // the best speed and the better of them, so one quarter step that way is all the speed scale's step needs.
+            val last = best.steps.last()
+            val toward = intArrayOf(1, -1)
+                .filter { last.recommendedSpeedUnits + it * REFINE_SPEED_STEP in REFINE_MIN_SPEED..maxSpeedUnits }
+                .mapNotNull { direction ->
+                    stroke(last.recommendedSpeedUnits + direction * REFINE_SPEED_STEP, last.recommendedTip)
+                        ?.let { direction to it.value }
+                }
+                .maxByOrNull { it.second }
+                ?.first
+            if (toward != null) {
+                val candidate = stroke(last.recommendedSpeedUnits + toward * REFINE_FINE_SPEED_STEP, last.recommendedTip)
+                if (candidate != null) {
+                    bestValue = maxOf(bestValue, candidate.value)
+                    if (preferable(candidate, best, bestValue)) best = candidate
+                }
             }
         }
         if (!tipPinned) {

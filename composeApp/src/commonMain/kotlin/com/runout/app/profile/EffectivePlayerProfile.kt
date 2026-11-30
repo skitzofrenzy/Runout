@@ -52,7 +52,7 @@ internal fun rememberPlanProfile(
  *
  * [ratio] is the median factor on the planned speed at which the player's strokes reproduce where the cue ball stopped
  * (above 1: the cue ball runs further than planned) and [shots] the shots it is taken over. The planner's stroke is not
- * touched; the advised speed is the plan's speed divided by [ratio], on the half-unit speed scale.
+ * touched; the advised speed is the plan's speed divided by [ratio], on the quarter-unit speed scale.
  */
 data class SpeedAdvice(val ratio: Double, val shots: Int) {
 

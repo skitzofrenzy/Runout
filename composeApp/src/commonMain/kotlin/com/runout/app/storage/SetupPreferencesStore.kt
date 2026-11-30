@@ -172,7 +172,7 @@ data class SavedSetupPreferences(
         /** Previous per-player linear speed scale (pre-geometric). */
         const val SPEED_SCALE_VERSION_LINEAR_LEGACY: Int = 1
 
-        /** Shared geometric rolling-distance speed scale (0..10 in half-unit steps, unit 5 = lag). */
+        /** Shared geometric rolling-distance speed scale (0..10 in quarter-unit steps, unit 5 = lag). */
         const val SPEED_SCALE_VERSION_GEOMETRIC: Int = 2
 
         /** Neutral questionnaire speed-control rating so [ExperienceLevel] alone sets [PlayerProfile.maxSuggestedSpeedUnits]. */
@@ -228,7 +228,7 @@ data class SavedSetupPreferences(
         }
 
         /**
-         * Converts a speed unit stored under the old linear per-player scale to the equivalent half-unit
+         * Converts a speed unit stored under the old linear per-player scale to the equivalent quarter-unit
          * mark on the shared geometric rolling-distance scale via SI speed in m/s.
          */
         fun migrateLegacySpeedUnits(

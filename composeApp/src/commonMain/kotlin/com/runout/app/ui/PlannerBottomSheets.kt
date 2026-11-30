@@ -564,7 +564,7 @@ fun ShotOptionsSheet(
                 }
             }
 
-            // Shared geometric speed scale (0.0 .. 10.0 in half-unit steps)
+            // Shared geometric speed scale (0.0 .. 10.0 in quarter-unit steps)
             Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
                 val effectiveTable = remember(tableSpec, clothParams) {
                     tableSpec.copy(cloth = clothParams)
@@ -958,7 +958,7 @@ fun CueBallSandboxPanel(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    SpeedHalfStepControlBlock(
+                    SpeedStepControlBlock(
                         snappedSpeed = snappedSpeed,
                         formattedSpeed = formattedSpeed,
                         speedWord = speedWord,
@@ -1019,7 +1019,7 @@ fun CueBallSandboxPanel(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        SpeedHalfStepControlBlock(
+                        SpeedStepControlBlock(
                             snappedSpeed = snappedSpeed,
                             formattedSpeed = formattedSpeed,
                             speedWord = speedWord,
@@ -1095,7 +1095,7 @@ fun CueBallSandboxPanel(
 }
 
 @Composable
-private fun SpeedHalfStepControlBlock(
+internal fun SpeedStepControlBlock(
     snappedSpeed: Double,
     formattedSpeed: String,
     speedWord: String,
@@ -1138,11 +1138,11 @@ private fun SpeedHalfStepControlBlock(
                     color = RunoutColors.SurfaceLow,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
                     modifier = Modifier.clickable(enabled = snappedSpeed > PlayerProfile.MIN_SPEED_UNITS + 0.01) {
-                        onUpdateSpeedUnits(PlayerProfile.snapSpeedUnits(snappedSpeed - PlayerProfile.SPEED_UNIT_STEP))
+                        onUpdateSpeedUnits(PlayerProfile.steppedSpeedUnits(snappedSpeed, -1))
                     },
                 ) {
                     Text(
-                        text = "−.5",
+                        text = "−",
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
@@ -1155,11 +1155,11 @@ private fun SpeedHalfStepControlBlock(
                     color = RunoutColors.SurfaceLow,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
                     modifier = Modifier.clickable(enabled = snappedSpeed < PlayerProfile.MAX_SPEED_UNITS - 0.01) {
-                        onUpdateSpeedUnits(PlayerProfile.snapSpeedUnits(snappedSpeed + PlayerProfile.SPEED_UNIT_STEP))
+                        onUpdateSpeedUnits(PlayerProfile.steppedSpeedUnits(snappedSpeed, 1))
                     },
                 ) {
                     Text(
-                        text = "+.5",
+                        text = "+",
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,

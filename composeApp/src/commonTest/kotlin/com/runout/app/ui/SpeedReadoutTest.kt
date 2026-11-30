@@ -43,10 +43,14 @@ class SpeedReadoutTest {
     }
 
     @Test
-    fun readoutSnapsToHalfUnitsAndClampsToTheScale() {
+    fun readoutSnapsToQuarterUnitsAndClampsToTheScale() {
         assertEquals(
             formatSpeedReadout(7.5, nineFoot, AppDisplayMode.PRO),
             formatSpeedReadout(7.4, nineFoot, AppDisplayMode.PRO),
+        )
+        assertEquals(
+            formatSpeedReadout(7.25, nineFoot, AppDisplayMode.PRO),
+            formatSpeedReadout(7.3, nineFoot, AppDisplayMode.PRO),
         )
         assertEquals(
             formatSpeedReadout(10.0, nineFoot, AppDisplayMode.PRO),
@@ -56,6 +60,21 @@ class SpeedReadoutTest {
             formatSpeedReadout(0.0, nineFoot, AppDisplayMode.PRO),
             formatSpeedReadout(-3.0, nineFoot, AppDisplayMode.PRO),
         )
+    }
+
+    @Test
+    fun speedsReadWithUpToTwoDecimalsAndNoTrailingZero() {
+        assertTrue(formatSpeedReadout(7.25, nineFoot, AppDisplayMode.SIMPLE).startsWith("Speed 7.25 · "))
+        assertTrue(formatSpeedReadout(7.5, nineFoot, AppDisplayMode.SIMPLE).startsWith("Speed 7.5 · "))
+        assertTrue(formatSpeedReadout(8.0, nineFoot, AppDisplayMode.SIMPLE).startsWith("Speed 8 · "))
+        assertTrue(formatSpeedReadout(7.25, nineFoot, AppDisplayMode.PRO).startsWith("Speed 7.25/10 · "))
+        assertTrue(formatSpeedReadout(7.5, nineFoot, AppDisplayMode.PRO).startsWith("Speed 7.5/10 · "))
+        assertTrue(formatSpeedReadout(8.0, nineFoot, AppDisplayMode.PRO).startsWith("Speed 8/10 · "))
+        for (units in PlayerProfile.SPEED_UNITS) {
+            val text = PlayerProfile.formatSpeedUnits(units)
+            assertFalse(text.endsWith("0") && text.contains('.'), "No trailing zero after the point: $text")
+            assertEquals(units, text.toDouble(), "The text reads back as the same speed: $text")
+        }
     }
 
     @Test
@@ -99,6 +118,8 @@ class SpeedReadoutTest {
     fun effortWordsRiseWithTheUnit() {
         assertEquals("Touch", speedWordForUnits(0.0))
         assertEquals("Soft", speedWordForUnits(3.0))
+        assertEquals("Soft", speedWordForUnits(4.25))
+        assertEquals("Medium", speedWordForUnits(4.75))
         assertEquals("Medium", speedWordForUnits(5.0))
         assertEquals("Firm", speedWordForUnits(8.0))
         assertEquals("Power", speedWordForUnits(10.0))

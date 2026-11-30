@@ -304,7 +304,7 @@ class SpeedAccuracyLawTest {
     fun theCeilingFiltersAGridAndKeepsAStrokeWhenNothingIsLeft() {
         assertEquals(listOf(2.0, 4.0, 6.0), cautious.suggestedSpeedUnits(listOf(2.0, 4.0, 6.0, 6.5, 8.0)))
         assertEquals(listOf(ceilingUnits), cautious.suggestedSpeedUnits(listOf(7.0, 9.0)))
-        // Not snapped up to the next half unit: a ceiling of 6.3 is not 6.5.
+        // Not snapped up to the next speed mark: a ceiling of 6.3 is not 6.5.
         assertEquals(listOf(6.0), PlayerProfile(maxSuggestedSpeedUnits = 6.3).suggestedSpeedUnits(listOf(6.0, 6.5)))
         assertTrue(cautious.speedForUnits(ceilingUnits) <= cautious.maxControlledSpeedMps + 1e-12)
     }

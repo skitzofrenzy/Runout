@@ -25,7 +25,7 @@ enum class ShaftType {
 /**
  * Calibrated player stroke profile in SI units (metres/second, radians).
  *
- * The speed scale (`0..10` in half-unit steps) is shared by every player and defined geometrically by rolling
+ * The speed scale (`0..10` in quarter-unit steps) is shared by every player and defined geometrically by rolling
  * distance on the reference cloth (`mu_r = 0.010`):
  * - Unit `5` is lag speed: a rolling ball stops after two lengths of a 9 ft table (`5.08 m`), `v_5 ≈ 1.00 m/s`.
  * - Unit `10` is `4.20 m/s` (a firm break-range stroke).
@@ -109,7 +109,7 @@ data class PlayerProfile(
     fun speedForScale(scale: Int): Double = Companion.speedForScale(scale)
 
     /**
-     * Maps a speed unit (`0.0..10.0`, including half-unit marks) geometrically to SI speed in m/s
+     * Maps a speed unit (`0.0..10.0`, including quarter-unit marks) geometrically to SI speed in m/s
      * on the shared rolling-distance scale.
      */
     fun speedForUnits(units: Double): Double = Companion.speedForUnits(units)
@@ -120,7 +120,7 @@ data class PlayerProfile(
     fun scaleForSpeed(speedMps: Double): Int = Companion.scaleForSpeed(speedMps)
 
     /**
-     * Maps an SI speed in m/s to the nearest half-unit speed mark (`0.0..10.0` in `0.5` steps).
+     * Maps an SI speed in m/s to the nearest quarter-unit speed mark (`0.0..10.0` in `0.25` steps).
      */
     fun unitsForSpeed(speedMps: Double): Double = Companion.unitsForSpeed(speedMps)
 
@@ -147,7 +147,15 @@ data class PlayerProfile(
         const val MAX_SPEED_SCALE: Int = 10
         const val MIN_SPEED_UNITS: Double = 0.0
         const val MAX_SPEED_UNITS: Double = 10.0
-        const val SPEED_UNIT_STEP: Double = 0.5
+
+        /** Step of the speed scale: every speed is a multiple of a quarter unit. */
+        const val SPEED_UNIT_STEP: Double = 0.25
+
+        /** Number of [SPEED_UNIT_STEP] steps from [MIN_SPEED_UNITS] to [MAX_SPEED_UNITS]. */
+        const val SPEED_UNIT_STEP_COUNT: Int = 40
+
+        /** Step of the original half-unit grid, kept for the legacy list and the questionnaire's per-rating offset. */
+        private const val HALF_UNIT_STEP: Double = 0.5
 
         /** Top of the shared speed scale at unit `10`, in m/s (firm break-range stroke). */
         const val TOP_SPEED_MPS: Double = 4.20
@@ -190,11 +198,11 @@ data class PlayerProfile(
 
         private const val SPEED_UNITS_EPSILON: Double = 1e-9
 
-        /** All 21 half-unit speed marks (`0.0, 0.5, 1.0, ..., 10.0`). */
-        val SPEED_UNITS: List<Double> = (0..20).map { it * SPEED_UNIT_STEP }
+        /** All 41 quarter-unit speed marks (`0.0, 0.25, 0.5, ..., 10.0`). */
+        val SPEED_UNITS: List<Double> = (0..SPEED_UNIT_STEP_COUNT).map { it * SPEED_UNIT_STEP }
 
-        /** Legacy 20-point list (`0.5, 1.0, ..., 10.0`) retained for compatibility; prefer [SPEED_UNITS]. */
-        val TWENTY_POINT_SPEED_UNITS: List<Double> = (1..20).map { it * SPEED_UNIT_STEP }
+        /** Legacy 20-point half-unit list (`0.5, 1.0, ..., 10.0`) retained for compatibility; prefer [SPEED_UNITS]. */
+        val TWENTY_POINT_SPEED_UNITS: List<Double> = (1..20).map { it * HALF_UNIT_STEP }
 
         /**
          * Maps a speed unit (`0.0..10.0`) geometrically to SI speed in m/s on the shared rolling-distance scale:
@@ -230,7 +238,7 @@ data class PlayerProfile(
             rawUnitsForSpeed(speedMps).roundToInt().coerceIn(MIN_SPEED_SCALE, MAX_SPEED_SCALE)
 
         /**
-         * Maps an SI speed in m/s to the nearest half-unit speed mark (`0.0..10.0` in `0.5` steps).
+         * Maps an SI speed in m/s to the nearest quarter-unit speed mark (`0.0..10.0` in `0.25` steps).
          */
         fun unitsForSpeed(speedMps: Double): Double = snapSpeedUnits(rawUnitsForSpeed(speedMps))
 
@@ -241,21 +249,33 @@ data class PlayerProfile(
         fun rollingDistanceMeters(units: Double, cloth: ClothParams = ClothParams()): Double =
             MotionPhysics.rollingStoppingDistanceMeters(speedForUnits(units), cloth.rollingResistanceMuR)
 
-        /** Snaps [units] to the nearest `0.5` increment inside `0.0..10.0`. */
+        /** Snaps [units] to the nearest `0.25` increment inside `0.0..10.0`. */
         fun snapSpeedUnits(units: Double): Double {
             if (!units.isFinite()) return LAG_ANCHOR_UNITS
-            val halfSteps = (units / SPEED_UNIT_STEP).roundToInt().coerceIn(0, 20)
-            return halfSteps * SPEED_UNIT_STEP
+            val quarterSteps = (units / SPEED_UNIT_STEP).roundToInt().coerceIn(0, SPEED_UNIT_STEP_COUNT)
+            return quarterSteps * SPEED_UNIT_STEP
         }
 
-        /** Formats speed units cleanly without trailing `.0` on whole numbers (e.g. `2.5` -> `"2.5"`, `5.0` -> `"5"`). */
+        /**
+         * The speed [steps] quarter steps above (positive) or below (negative) [units], snapped and kept on the scale:
+         * what a picker's step buttons move to.
+         */
+        fun steppedSpeedUnits(units: Double, steps: Int): Double =
+            snapSpeedUnits(snapSpeedUnits(units) + steps * SPEED_UNIT_STEP)
+
+        /**
+         * Formats speed units with up to two decimals and no trailing zeros (`7.25` -> `"7.25"`, `7.5` -> `"7.5"`,
+         * `8.0` -> `"8"`).
+         */
         fun formatSpeedUnits(units: Double): String {
             val snapped = snapSpeedUnits(units)
-            val tenths = (snapped * 10.0).roundToInt()
-            return if (tenths % 10 == 0) {
-                "${tenths / 10}"
-            } else {
-                "${tenths / 10}.${tenths % 10}"
+            val hundredths = (snapped * 100.0).roundToInt()
+            val whole = hundredths / 100
+            val fraction = hundredths % 100
+            return when {
+                fraction == 0 -> "$whole"
+                fraction % 10 == 0 -> "$whole.${fraction / 10}"
+                else -> "$whole.${fraction.toString().padStart(2, '0')}"
             }
         }
 
@@ -282,7 +302,7 @@ data class PlayerProfile(
             }
 
             val maxSuggested = snapSpeedUnits(
-                (maxUnitsBase + (clampedSpeed - 3) * SPEED_UNIT_STEP).coerceIn(6.0, MAX_SPEED_UNITS),
+                (maxUnitsBase + (clampedSpeed - 3) * HALF_UNIT_STEP).coerceIn(6.0, MAX_SPEED_UNITS),
             )
 
             val baseDrawByRating = when (clampedSpin) {

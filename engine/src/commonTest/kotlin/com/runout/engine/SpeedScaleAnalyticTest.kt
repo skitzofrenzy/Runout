@@ -55,17 +55,17 @@ class SpeedScaleAnalyticTest {
     }
 
     @Test
-    fun topOfScaleIsFourPointTwoAndGeometricStepRatioHoldsAcrossEveryHalfUnit() {
+    fun topOfScaleIsFourPointTwoAndGeometricStepRatioHoldsAcrossEveryQuarterUnit() {
         assertEquals(4.20, PlayerProfile.speedForUnits(10.0), 1e-12)
         assertEquals(4.20, PlayerProfile.speedForScale(10), 1e-12)
 
         val expectedUnitRatio = (4.20 / PlayerProfile.LAG_ANCHOR_SPEED_MPS).pow(1.0 / 5.0)
-        val expectedHalfUnitRatio = expectedUnitRatio.pow(0.5)
+        val expectedStepRatio = expectedUnitRatio.pow(PlayerProfile.SPEED_UNIT_STEP)
         val expectedDistanceUnitRatio = expectedUnitRatio * expectedUnitRatio
         assertEquals(expectedUnitRatio, PlayerProfile.SPEED_RATIO_PER_UNIT, 1e-12)
 
         val units = PlayerProfile.SPEED_UNITS
-        assertEquals(21, units.size, "0.0..10.0 in 0.5 steps has 21 marks")
+        assertEquals(41, units.size, "0.0..10.0 in 0.25 steps has 41 marks")
         assertEquals(0.0, units.first(), 1e-12)
         assertEquals(10.0, units.last(), 1e-12)
 
@@ -74,7 +74,7 @@ class SpeedScaleAnalyticTest {
             val prevSpeed = PlayerProfile.speedForUnits(units[i - 1])
             val currSpeed = PlayerProfile.speedForUnits(units[i])
             assertTrue(currSpeed > prevSpeed, "Speed must increase strictly from ${units[i - 1]} to ${units[i]}")
-            assertEquals(expectedHalfUnitRatio, currSpeed / prevSpeed, 1e-12)
+            assertEquals(expectedStepRatio, currSpeed / prevSpeed, 1e-12)
 
             val prevDist = PlayerProfile.rollingDistanceMeters(units[i - 1], referenceCloth)
             val currDist = PlayerProfile.rollingDistanceMeters(units[i], referenceCloth)
@@ -89,11 +89,11 @@ class SpeedScaleAnalyticTest {
     }
 
     @Test
-    fun roundTripUnitsToSpeedToUnitsAndHalfUnitFormattingAreExact() {
+    fun roundTripUnitsToSpeedToUnitsAndQuarterUnitFormattingAreExact() {
         val profile = PlayerProfile()
         for (u in PlayerProfile.SPEED_UNITS) {
             val speed = profile.speedForUnits(u)
-            assertEquals(u, profile.unitsForSpeed(speed), 1e-12, "Half-unit round trip failed at $u")
+            assertEquals(u, profile.unitsForSpeed(speed), 1e-12, "Quarter-unit round trip failed at $u")
             assertEquals(u, PlayerProfile.unitsForSpeed(speed), 1e-12)
         }
         for (s in 0..10) {
@@ -102,10 +102,20 @@ class SpeedScaleAnalyticTest {
             assertEquals(s, profile.scaleForSpeed(speed), "Integer round trip failed at $s")
         }
 
-        // Clamping and half-unit snapping / formatting edge cases.
+        // Clamping and quarter-unit snapping / formatting edge cases.
         assertEquals(0.0, PlayerProfile.snapSpeedUnits(-2.0), 1e-12)
-        assertEquals(0.0, PlayerProfile.snapSpeedUnits(0.2), 1e-12)
-        assertEquals(0.5, PlayerProfile.snapSpeedUnits(0.3), 1e-12)
+        assertEquals(0.0, PlayerProfile.snapSpeedUnits(0.1), 1e-12)
+        assertEquals(0.25, PlayerProfile.snapSpeedUnits(0.2), 1e-12)
+        assertEquals(0.25, PlayerProfile.snapSpeedUnits(0.3), 1e-12)
+        assertEquals(0.5, PlayerProfile.snapSpeedUnits(0.4), 1e-12)
+        assertEquals(7.25, PlayerProfile.snapSpeedUnits(7.25), 1e-12)
+        assertEquals(7.25, PlayerProfile.snapSpeedUnits(7.2), 1e-12)
+        assertEquals(7.5, PlayerProfile.snapSpeedUnits(7.4), 1e-12)
+        assertEquals(7.75, PlayerProfile.snapSpeedUnits(7.7), 1e-12)
+        assertEquals(10.0, PlayerProfile.snapSpeedUnits(9.9), 1e-12)
+        assertEquals(0.0, PlayerProfile.snapSpeedUnits(-0.2), 1e-12)
+        // Every old half mark is still a mark.
+        for (half in 0..20) assertEquals(half * 0.5, PlayerProfile.snapSpeedUnits(half * 0.5), 1e-12)
         assertEquals(5.0, PlayerProfile.snapSpeedUnits(Double.NaN), 1e-12)
         assertEquals(10.0, PlayerProfile.snapSpeedUnits(14.0), 1e-12)
         assertEquals(0.0, profile.unitsForSpeed(0.0), 1e-12)
@@ -113,10 +123,58 @@ class SpeedScaleAnalyticTest {
         assertEquals(10.0, profile.unitsForSpeed(9.0), 1e-12)
 
         assertEquals("0", PlayerProfile.formatSpeedUnits(0.0))
+        assertEquals("0.25", PlayerProfile.formatSpeedUnits(0.25))
         assertEquals("0.5", PlayerProfile.formatSpeedUnits(0.5))
+        assertEquals("0.75", PlayerProfile.formatSpeedUnits(0.75))
+        assertEquals("7.25", PlayerProfile.formatSpeedUnits(7.25))
+        assertEquals("7.5", PlayerProfile.formatSpeedUnits(7.5))
+        assertEquals("7.75", PlayerProfile.formatSpeedUnits(7.75))
+        assertEquals("8", PlayerProfile.formatSpeedUnits(8.0))
+        assertEquals("8", PlayerProfile.formatSpeedUnits(8.1))
         assertEquals("3.5", PlayerProfile.formatSpeedUnits(3.5))
         assertEquals("5", PlayerProfile.formatSpeedUnits(5.0))
         assertEquals("10", PlayerProfile.formatSpeedUnits(10.0))
+    }
+
+    @Test
+    fun theStepButtonsMoveOneQuarterAndStopAtTheEndsOfTheScale() {
+        assertEquals(7.25, PlayerProfile.steppedSpeedUnits(7.0, 1), 1e-12)
+        assertEquals(7.5, PlayerProfile.steppedSpeedUnits(7.25, 1), 1e-12)
+        assertEquals(6.75, PlayerProfile.steppedSpeedUnits(7.0, -1), 1e-12)
+        assertEquals(10.0, PlayerProfile.steppedSpeedUnits(10.0, 1), 1e-12)
+        assertEquals(0.0, PlayerProfile.steppedSpeedUnits(0.0, -1), 1e-12)
+        // A value between marks is snapped first.
+        assertEquals(7.5, PlayerProfile.steppedSpeedUnits(7.3, 1), 1e-12)
+
+        // Stepping up from 0 visits every mark once, in order, and ends at 10.
+        val visited = ArrayList<Double>()
+        var units = PlayerProfile.MIN_SPEED_UNITS
+        while (true) {
+            visited += units
+            val next = PlayerProfile.steppedSpeedUnits(units, 1)
+            if (next == units) break
+            units = next
+        }
+        assertEquals(PlayerProfile.SPEED_UNITS, visited)
+        assertEquals(PlayerProfile.SPEED_UNIT_STEP_COUNT, PlayerProfile.SPEED_UNITS.size - 1)
+        assertEquals(
+            PlayerProfile.MAX_SPEED_UNITS,
+            PlayerProfile.SPEED_UNIT_STEP_COUNT * PlayerProfile.SPEED_UNIT_STEP,
+            1e-12,
+        )
+    }
+
+    @Test
+    fun theQuestionnaireCeilingsKeepTheirHalfUnitOffsetsPerRating() {
+        fun ceiling(level: ExperienceLevel, rating: Int) =
+            PlayerProfile.fromQuestionnaire(level, ShaftType.STANDARD, rating, 3).maxSuggestedSpeedUnits
+        assertEquals(9.5, ceiling(ExperienceLevel.INTERMEDIATE, 3), 1e-12)
+        assertEquals(10.0, ceiling(ExperienceLevel.INTERMEDIATE, 4), 1e-12)
+        assertEquals(9.0, ceiling(ExperienceLevel.INTERMEDIATE, 2), 1e-12)
+        assertEquals(8.0, ceiling(ExperienceLevel.BEGINNER, 3), 1e-12)
+        assertEquals(7.0, ceiling(ExperienceLevel.BEGINNER, 1), 1e-12)
+        assertEquals(20, PlayerProfile.TWENTY_POINT_SPEED_UNITS.size)
+        assertEquals(0.5, PlayerProfile.TWENTY_POINT_SPEED_UNITS.first(), 1e-12)
     }
 
     @Test
@@ -192,6 +250,27 @@ class SpeedScaleAnalyticTest {
         )
         assertTrue(overridden.isNotEmpty())
         assertEquals(8.5, overridden.first().steps.first().recommendedSpeedUnits, 1e-9)
+
+        // An override between two marks snaps to the nearest quarter, not the nearest half.
+        val quarterOverride = MultiShotPlanner.planRunout(
+            layout = layout,
+            rulesState = nineBall,
+            playerProfile = cappedProfile,
+            horizonShots = 1,
+            customFirstShotSpeedUnits = 6.3,
+        )
+        assertTrue(quarterOverride.isNotEmpty())
+        assertEquals(6.25, quarterOverride.first().steps.first().recommendedSpeedUnits, 1e-9)
+
+        // Every speed the planner recommends sits on a quarter mark.
+        for (plan in multiPlans) for (step in plan.steps) {
+            assertEquals(
+                step.recommendedSpeedUnits,
+                PlayerProfile.snapSpeedUnits(step.recommendedSpeedUnits),
+                1e-9,
+                "recommended speed ${step.recommendedSpeedUnits} is not a quarter mark",
+            )
+        }
 
         val oneShotRanked = OneShotPlanner.rankShots(layout, nineBall, playerProfile = cappedProfile)
         assertTrue(oneShotRanked.isNotEmpty())

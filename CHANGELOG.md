@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.3.0] - 2026-11-30
+
+### Changed
+- **Finer Speed Steps:** Speeds now move in quarter steps (7, 7.25, 7.5, 7.75), so the plan can suggest the speed between two half marks and you can set it. The speed buttons now read just − and +.
+
 ## [0.2.29] - 2026-11-30
 
 ### Fixed

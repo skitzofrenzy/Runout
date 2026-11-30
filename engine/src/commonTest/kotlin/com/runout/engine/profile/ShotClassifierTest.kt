@@ -43,6 +43,33 @@ class ShotClassifierTest {
     }
 
     @Test
+    fun quarterMarksFallInTheBandOfTheEdgeTheyPass() {
+        fun band(units: Double) = ShotClassifier.speedBand(PlayerProfile.speedForUnits(units))
+        assertEquals(SpeedBand.SOFT, band(2.75))
+        assertEquals(SpeedBand.SOFT, band(3.0))
+        assertEquals(SpeedBand.MEDIUM, band(3.25))
+        assertEquals(SpeedBand.MEDIUM, band(5.75))
+        assertEquals(SpeedBand.MEDIUM, band(6.0))
+        assertEquals(SpeedBand.FIRM, band(6.25))
+        assertEquals(SpeedBand.FIRM, band(7.75))
+        assertEquals(SpeedBand.FIRM, band(8.0))
+        assertEquals(SpeedBand.POWER, band(8.25))
+        assertEquals(SpeedBand.POWER, band(9.75))
+        // A speed stored in m/s by an older half-step record bands as it did: the half marks are quarter marks.
+        for (half in 0..20) {
+            val units = half * 0.5
+            val expected = when {
+                units <= 3.0 -> SpeedBand.SOFT
+                units <= 6.0 -> SpeedBand.MEDIUM
+                units <= 8.0 -> SpeedBand.FIRM
+                else -> SpeedBand.POWER
+            }
+            assertEquals(expected, band(units), "half mark $units")
+            assertEquals(units, PlayerProfile.unitsForSpeed(PlayerProfile.speedForUnits(units)), 1e-12)
+        }
+    }
+
+    @Test
     fun speedBandsFollowThePlayersScale() {
         fun band(units: Double) = ShotClassifier.speedBand(PlayerProfile.speedForUnits(units))
         assertEquals(SpeedBand.SOFT, band(0.5))

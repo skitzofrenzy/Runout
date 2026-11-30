@@ -14,7 +14,7 @@ The answers give starting values for the execution-error model (the aim error at
 
 ### Speed scale
 
-Runout gives every screen one speed scale, 0 to 10 in half-unit steps, the same for every player and defined by how far a ball rolls rather than by a drill.
+Runout gives every screen one speed scale, 0 to 10 in quarter-unit steps, the same for every player and defined by how far a ball rolls rather than by a drill.
 
 - Unit 5 is **lag speed**: the speed at which a rolling ball stops after two lengths of a 9 ft table (5.08 m) on the reference cloth (μr = 0.010), about 1.00 m/s. Unit 10 is 4.20 m/s, a firm break-range stroke.
 - The scale is geometric: each unit multiplies the speed by about 1.333 and the rolling distance by about 1.777. Unit 4, for example, is 0.75 m/s and a roll of 2.86 m on the reference cloth.

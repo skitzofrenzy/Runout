@@ -176,11 +176,11 @@ class TableFeedbackComposeUiTest {
         composeRule.onNodeWithText("Sometimes jump").assertIsSelected()
         composeRule.onNodeWithText("From about speed 8").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(TABLE_FEEDBACK_SPEED_SLIDER_TAG).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-        // Moving the slider changes the speed the limit starts from, in half units.
+        // Moving the slider changes the speed the limit starts from, in quarter units.
         composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
             .performSemanticsAction(SemanticsActions.SetProgress) { it(5.2f) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("From about speed 5", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("From about speed 5.25").assertIsDisplayed()
         composeRule.onNodeWithText("Stay on").performScrollTo().performClick()
         composeRule.onNodeWithText("Stay on").assertIsSelected()
         composeRule.onAllNodesWithTag(TABLE_FEEDBACK_SPEED_SLIDER_TAG).assertCountEquals(0)

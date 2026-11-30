@@ -101,7 +101,7 @@ class TrainingAdvisorTest {
         val sentence = TrainingAdvisor.speedSentence(speedOf(0.85, 10))
         assertTrue(sentence.contains("15 % slower"), sentence)
         assertTrue(sentence.contains("a touch firmer"), sentence)
-        // 5 / 0.85 = 1.176 m/s -> the scale unit 5.5 (the nearest half unit).
+        // 5 / 0.85 = 1.176 m/s -> the scale unit 5.5 (the nearest quarter unit).
         assertTrue(sentence.endsWith("about speed ${PlayerProfile.formatSpeedUnits(5.5)} where the plan says 5."), sentence)
     }
 

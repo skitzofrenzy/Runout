@@ -49,7 +49,7 @@ data class ShotType(
  * |---|---|
  * | Cut | angle at contact `< 7.5°` full, `< 22.5°` three-quarter, `< 40°` half, `< 60°` quarter, else thin |
  * | Distance | cue ball to object ball plus object ball to pocket `< 1.0 m` short, `< 2.0 m` medium, else long |
- * | Speed | the planned speed on the player's scale ([PlayerProfile.unitsForSpeed], half-unit steps): `<= 3` soft, `<= 6` medium, `<= 8` firm, else power |
+ * | Speed | the planned speed on the player's scale ([PlayerProfile.unitsForSpeed], quarter-unit steps): `<= 3` soft, `<= 6` medium, `<= 8` firm, else power |
  * | Spin | tip vertical offset (ratio of the ball radius) `>= 0.15` follow, `<= -0.15` draw, else stun; `sideSpin` when the side offset is `>= 0.15` in size |
  * | Pocket | side pockets are those of [PocketId.SIDE_LEFT] and [PocketId.SIDE_RIGHT], the rest are corners |
  * | Along rail | the object ball's centre is within 1.5 ball radii of a cushion nose line |

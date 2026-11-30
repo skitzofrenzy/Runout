@@ -69,8 +69,16 @@ class TableUpdateSessionTest {
     @Test
     fun missedKeepsTheTargetWhereItWasAndStartsTheCueBallAtThePlannedRest() {
         val state = planned()
-        val step = assertNotNull(state.focusStep)
-        val update = startUpdate(state, made = false, reason = MissReason.THIN)
+        // The plan's own rest can sit on another ball (it is then pushed clear, see below), so the rest is set to a clear spot.
+        val clearRest = Vec2(1.0, 0.2)
+        val step = assertNotNull(state.focusStep).let { it.copy(resultingLayout = it.resultingLayout?.withBallPosition(0, clearRest)) }
+        val update = TableUpdateSession.start(
+            step = step,
+            layoutBefore = state.focusLayout,
+            rulesBefore = state.focusRules,
+            made = false,
+            missReason = MissReason.THIN,
+        )
 
         val before = spotsOf(state.focusLayout)
         val target = step.targetBall.number
@@ -78,6 +86,7 @@ class TableUpdateSessionTest {
         for ((number, position) in before) {
             if (number != 0) assertEquals(position, update.layout.ballByNumber(number)?.position, "ball $number")
         }
+        assertTrue(near(update.plannedCueRest, clearRest))
         assertTrue(near(update.plannedCueRest, assertNotNull(update.layout.cueBall()).position))
         assertEquals(MissReason.THIN, update.missReason)
         assertEquals(state.focusLayout.balls.size, update.layout.balls.size)
