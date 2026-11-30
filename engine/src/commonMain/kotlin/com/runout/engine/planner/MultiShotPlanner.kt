@@ -16,6 +16,7 @@ import com.runout.engine.physics.GhostBallAiming
 import com.runout.engine.physics.PostShotTableSimulation
 import com.runout.engine.physics.SpinCompensatedAim
 import com.runout.engine.physics.SpinPhysics
+import com.runout.engine.physics.TableCollisionSimulator
 import com.runout.engine.physics.TipOffset
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -725,7 +726,7 @@ object MultiShotPlanner {
      * One simulated stroke. [pruned] marks a stroke that was skipped because its make probability cannot reach the
      * ply's bound; it then carries no [uncertainty] (and nothing else may be read from it).
      */
-    private class ShotEvaluation(
+    internal class ShotEvaluation(
         val compensatedAim: SpinCompensatedAim,
         private val result: ShotUncertaintyResult?,
         val cueSpeedMps: Double,
@@ -1206,7 +1207,7 @@ object MultiShotPlanner {
         return breakout.takeIf { moved }
     }
 
-    private fun playableAim(layout: TableLayout, cue: Ball, target: Ball, pocket: PocketSpec): AimGeometry? {
+    internal fun playableAim(layout: TableLayout, cue: Ball, target: Ball, pocket: PocketSpec): AimGeometry? {
         val aim = GhostBallAiming.computeAimGeometry(
             cueBall = cue,
             objectBall = target,
@@ -1228,7 +1229,7 @@ object MultiShotPlanner {
      * stroke's make probability (computed before any simulation) cannot reach the search's bound, the stroke is
      * returned [ShotEvaluation.pruned] without being simulated.
      */
-    private fun evaluateShot(
+    internal fun evaluateShot(
         layout: TableLayout,
         cue: Ball,
         target: Ball,
@@ -1240,23 +1241,9 @@ object MultiShotPlanner {
         allowHighScratch: Boolean = false,
         excludesMake: (Double) -> Boolean = { false },
     ): ShotEvaluation? {
-        val cueSpeed = profile.speedForUnits(speedUnits)
-        val preImpact = SpinPhysics.computePreImpactCueState(
-            cueSpeedMps = cueSpeed,
-            tip = tip,
-            cueToGhostDistanceMeters = aim.cueToGhostDistanceMeters,
-            table = layout.table,
-        )
-        if (!allowHighScratch && preImpact.state == SpinPhysics.ImpactSpinState.STOPPED_SHORT) return null
-        val compensated = SpinPhysics.solveCompensatedAim(
-            aim,
-            cue.radiusMeters,
-            target.radiusMeters,
-            cueSpeed,
-            tip,
-            profile.shaftType,
-            layout.table,
-        ) ?: return null
+        val setup = setUpStroke(layout, cue, target, aim, speedUnits, tip, profile, allowHighScratch) ?: return null
+        val cueSpeed = setup.cueSpeedMps
+        val compensated = setup.compensatedAim
         val make = ExecutionErrorModel.makeProbability(
             table = layout.table,
             targetBall = target,
@@ -1290,11 +1277,82 @@ object MultiShotPlanner {
      * cue ball does not scratch and no ball meets a cushion faster than the table's hard-shot limit
      * ([TableSpec.ballLeavesTable]; a table with no limit never rejects a stroke for it).
      */
-    private fun legalAsPlanned(simulation: PostShotTableSimulation, pocket: PocketSpec, table: TableSpec): Boolean =
+    internal fun legalAsPlanned(simulation: PostShotTableSimulation, pocket: PocketSpec, table: TableSpec): Boolean =
         ExecutionErrorModel.pottedAsIntended(simulation, pocket) &&
             simulation.cueBallTrajectory.hitsScratchPocket == null &&
             simulation.disturbedBalls.none { it.pocketedIn != null } &&
             !table.ballLeavesTable(simulation)
+
+    /** What a stroke needs before it is simulated: its cue speed, the cue ball's spin state at contact and the compensated aim. */
+    internal class StrokeSetup(
+        val cueSpeedMps: Double,
+        val impactState: SpinPhysics.ImpactSpinState,
+        val compensatedAim: SpinCompensatedAim,
+    )
+
+    /**
+     * The speed, the spin state at the object ball and the spin-compensated aim of the stroke ([speedUnits], [tip]) on
+     * [aim]; `null` when the cue ball stops short of the object ball (unless [allowHighScratch]) or no compensated aim
+     * exists.
+     */
+    internal fun setUpStroke(
+        layout: TableLayout,
+        cue: Ball,
+        target: Ball,
+        aim: AimGeometry,
+        speedUnits: Double,
+        tip: TipOffset,
+        profile: PlayerProfile,
+        allowHighScratch: Boolean = false,
+    ): StrokeSetup? {
+        val cueSpeed = profile.speedForUnits(speedUnits)
+        val preImpact = SpinPhysics.computePreImpactCueState(
+            cueSpeedMps = cueSpeed,
+            tip = tip,
+            cueToGhostDistanceMeters = aim.cueToGhostDistanceMeters,
+            table = layout.table,
+        )
+        if (!allowHighScratch && preImpact.state == SpinPhysics.ImpactSpinState.STOPPED_SHORT) return null
+        val compensated = SpinPhysics.solveCompensatedAim(
+            aim,
+            cue.radiusMeters,
+            target.radiusMeters,
+            cueSpeed,
+            tip,
+            profile.shaftType,
+            layout.table,
+        ) ?: return null
+        return StrokeSetup(cueSpeed, preImpact.state, compensated)
+    }
+
+    /** One stroke's nominal simulation, and whether it is [legalAsPlanned]. */
+    internal class NominalStroke(val setup: StrokeSetup, val simulation: PostShotTableSimulation, val legal: Boolean)
+
+    /**
+     * The nominal simulation of one stroke, the first part of what [evaluateShot] does, without the eight perturbed
+     * simulations of its execution-error cloud. `null` when the stroke has no setup ([setUpStroke]), in which case no
+     * simulation was run; otherwise the result says whether the simulation is [legalAsPlanned].
+     */
+    internal fun nominalStroke(
+        layout: TableLayout,
+        cue: Ball,
+        target: Ball,
+        pocket: PocketSpec,
+        aim: AimGeometry,
+        speedUnits: Double,
+        tip: TipOffset,
+        profile: PlayerProfile,
+    ): NominalStroke? {
+        val setup = setUpStroke(layout, cue, target, aim, speedUnits, tip, profile) ?: return null
+        val simulation = TableCollisionSimulator.simulatePostImpact(
+            layout = layout,
+            targetBall = target,
+            aim = setup.compensatedAim.geometricAim,
+            cueSpeedMps = setup.cueSpeedMps,
+            tip = tip,
+        )
+        return NominalStroke(setup, simulation, legalAsPlanned(simulation, pocket, layout.table))
+    }
 
     // ---------------------------------------------------------------------------------------------
     // Rules and layout advance
@@ -1324,6 +1382,28 @@ object MultiShotPlanner {
         }
     }
 
+    /**
+     * Where the cue ball is taken to rest when a shot's landing mean is [landingPosition] and the balls are as in
+     * [baseLayout] (the simulation's resulting layout): the mean held to the cloth, or the simulation's own cue
+     * position when the mean would put the cue ball within [LANDING_CLEARANCE_FACTOR] radii of another ball. The layout
+     * the planner continues from has the cue ball here.
+     */
+    internal fun settledCuePosition(baseLayout: TableLayout, cueRadius: Double, landingPosition: Vec2): Vec2 {
+        val table = baseLayout.table
+        val clampedMean = Vec2(
+            landingPosition.x.coerceIn(cueRadius, (table.lengthMeters - cueRadius).coerceAtLeast(cueRadius)),
+            landingPosition.y.coerceIn(cueRadius, (table.widthMeters - cueRadius).coerceAtLeast(cueRadius)),
+        )
+        val meanOverlapsObject = baseLayout.balls.any {
+            !it.isCueBall && it.position.distanceTo(clampedMean) < LANDING_CLEARANCE_FACTOR * cueRadius
+        }
+        return if (!meanOverlapsObject) {
+            clampedMean
+        } else {
+            baseLayout.cueBall()?.position ?: clampedMean
+        }
+    }
+
     private fun advance(
         layout: TableLayout,
         rules: GameRulesState,
@@ -1336,21 +1416,9 @@ object MultiShotPlanner {
             table = layout.table,
             balls = layout.balls.filter { it.number != target.number },
         )
-        val table = baseLayout.table
-        val clampedMean = Vec2(
-            landingPosition.x.coerceIn(cue.radiusMeters, (table.lengthMeters - cue.radiusMeters).coerceAtLeast(cue.radiusMeters)),
-            landingPosition.y.coerceIn(cue.radiusMeters, (table.widthMeters - cue.radiusMeters).coerceAtLeast(cue.radiusMeters)),
-        )
-        val meanOverlapsObject = baseLayout.balls.any {
-            !it.isCueBall && it.position.distanceTo(clampedMean) < LANDING_CLEARANCE_FACTOR * cue.radiusMeters
-        }
-        val finalCuePos = if (!meanOverlapsObject) {
-            clampedMean
-        } else {
-            baseLayout.cueBall()?.position ?: clampedMean
-        }
+        val finalCuePos = settledCuePosition(baseLayout, cue.radiusMeters, landingPosition)
         val nextBalls = baseLayout.balls.map { if (it.isCueBall) it.copy(position = finalCuePos) else it }
-        val nextLayout = TableLayout(table, nextBalls)
+        val nextLayout = TableLayout(baseLayout.table, nextBalls)
         val targetPotted = simulation?.targetBallPotted != false && simulation?.cueBallStoppedBeforeImpact != true
         val nextRules = if (targetPotted) rulesAfterPotting(rules, target) else rules
         val nextTargets = when {

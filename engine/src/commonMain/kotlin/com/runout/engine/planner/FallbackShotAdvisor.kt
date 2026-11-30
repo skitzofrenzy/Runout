@@ -2,6 +2,7 @@ package com.runout.engine.planner
 
 import com.runout.engine.math.Vec2
 import com.runout.engine.model.Ball
+import com.runout.engine.model.CushionId
 import com.runout.engine.model.EightBallGroup
 import com.runout.engine.model.GameRulesState
 import com.runout.engine.model.GameType
@@ -579,36 +580,29 @@ object FallbackShotAdvisor {
     // Kick
     // ---------------------------------------------------------------------------------------------
 
-    private enum class Cushion(val label: String) {
-        HEAD("head"),
-        FOOT("foot"),
-        LEFT("left long"),
-        RIGHT("right long"),
-    }
-
     /** Point [p] mirrored in the line the cue ball's centre follows along [cushion]. */
-    private fun mirror(p: Vec2, cushion: Cushion, layout: TableLayout, r: Double): Vec2 {
+    private fun mirror(p: Vec2, cushion: CushionId, layout: TableLayout, r: Double): Vec2 {
         val table = layout.table
         return when (cushion) {
-            Cushion.HEAD -> Vec2(2.0 * r - p.x, p.y)
-            Cushion.FOOT -> Vec2(2.0 * (table.lengthMeters - r) - p.x, p.y)
-            Cushion.LEFT -> Vec2(p.x, 2.0 * r - p.y)
-            Cushion.RIGHT -> Vec2(p.x, 2.0 * (table.widthMeters - r) - p.y)
+            CushionId.HEAD -> Vec2(2.0 * r - p.x, p.y)
+            CushionId.FOOT -> Vec2(2.0 * (table.lengthMeters - r) - p.x, p.y)
+            CushionId.LEFT -> Vec2(p.x, 2.0 * r - p.y)
+            CushionId.RIGHT -> Vec2(p.x, 2.0 * (table.widthMeters - r) - p.y)
         }
     }
 
-    private fun onCushion(p: Vec2, cushion: Cushion, layout: TableLayout, r: Double): Boolean {
+    private fun onCushion(p: Vec2, cushion: CushionId, layout: TableLayout, r: Double): Boolean {
         val table = layout.table
         return when (cushion) {
-            Cushion.HEAD -> p.x <= r + CUSHION_TOLERANCE_METERS
-            Cushion.FOOT -> p.x >= table.lengthMeters - r - CUSHION_TOLERANCE_METERS
-            Cushion.LEFT -> p.y <= r + CUSHION_TOLERANCE_METERS
-            Cushion.RIGHT -> p.y >= table.widthMeters - r - CUSHION_TOLERANCE_METERS
+            CushionId.HEAD -> p.x <= r + CUSHION_TOLERANCE_METERS
+            CushionId.FOOT -> p.x >= table.lengthMeters - r - CUSHION_TOLERANCE_METERS
+            CushionId.LEFT -> p.y <= r + CUSHION_TOLERANCE_METERS
+            CushionId.RIGHT -> p.y >= table.widthMeters - r - CUSHION_TOLERANCE_METERS
         }
     }
 
     private fun touchesCushion(p: Vec2, layout: TableLayout, r: Double): Boolean =
-        Cushion.entries.any { onCushion(p, it, layout, r) }
+        CushionId.entries.any { onCushion(p, it, layout, r) }
 
     /** Where a kick along [direction] at [speedMps] meets the cushion and then [target], or `null` if it does not. */
     private class KickTrace(val cushionPoint: Vec2, val contactPoint: Vec2)
@@ -617,7 +611,7 @@ object FallbackShotAdvisor {
         layout: TableLayout,
         cue: Ball,
         target: Ball,
-        cushion: Cushion,
+        cushion: CushionId,
         direction: Vec2,
         speedMps: Double,
     ): KickTrace? {
@@ -672,7 +666,7 @@ object FallbackShotAdvisor {
         val steps = (KICK_SCAN_HALF_WIDTH_RAD / KICK_SCAN_STEP_RAD).roundToInt()
         var best: FallbackAdvice? = null
         for (target in legal) {
-            for (cushion in Cushion.entries) {
+            for (cushion in CushionId.entries) {
                 val mirrored = mirror(target.position, cushion, layout, cue.radiusMeters)
                 val centre = (mirrored - cue.position).normalized()
                 for (speedUnits in suggestedSpeeds(KICK_SPEED_UNITS, profile)) {

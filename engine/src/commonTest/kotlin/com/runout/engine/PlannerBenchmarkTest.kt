@@ -13,6 +13,7 @@ import com.runout.engine.planner.FallbackKind
 import com.runout.engine.planner.FallbackShotAdvisor
 import com.runout.engine.planner.MultiShotPlanner
 import com.runout.engine.planner.RePlanPolicy
+import com.runout.engine.planner.RestTargetSolver
 import com.runout.engine.planner.RollingRunoutPlanner
 import com.runout.engine.planner.RunoutOdds
 import com.runout.engine.planner.RunoutPlan
@@ -323,6 +324,46 @@ class PlannerBenchmarkTest {
                 "median ms h1=${medianLong(h1All)} h3=${medianLong(h3All)} h5=${medianLong(h5All)} " +
                 "deep=${medianLong(deepAll)} whole=${medianLong(wholeAll)} maxAdvance=${medianLong(maxAdvanceAll)} " +
                 "complete=$completeCount/$measured",
+        )
+    }
+
+    /**
+     * The stroke solver for a chosen stopping spot, on the ten-ball racks of [reportsTenBallAndFullRackWallTime]: for each
+     * rack with a direct pot on the 1, the planner's first shot, and a target 0.30 m from where that shot leaves the cue
+     * ball, toward the middle of the table. Prints the table simulations and the median milliseconds of one solve.
+     * Timings are printed, not asserted.
+     */
+    @Test
+    fun reportsRestTargetSolveCost() {
+        val profile = PlayerProfile()
+        val centre = Vec2(table.lengthMeters / 2.0, table.widthMeters / 2.0)
+        val simulations = ArrayList<Int>()
+        val millis = ArrayList<Long>()
+        var skipped = 0
+        for (rackIndex in 1..8) {
+            val layout = tenBallRack(1000 + rackIndex)
+            val step = MultiShotPlanner.planRunout(layout, tenBall, profile, horizonShots = 1).firstOrNull()?.steps?.first()
+            if (step == null) {
+                skipped++
+                continue
+            }
+            val planned = PlannerScenarios.landing(step)
+            val toCentre = centre - planned
+            val target = if (toCentre.length() < 1e-6) planned else planned + toCentre.normalized() * 0.30
+            var result = RestTargetSolver.solve(layout, tenBall, profile, step, target)
+            val ms = medianMillis(5, warmUp = 2) { result = RestTargetSolver.solve(layout, tenBall, profile, step, target) }
+            assertTrue(result.candidates.isNotEmpty() && !result.stopped, "rack $rackIndex has a stroke to the spot")
+            simulations += result.simulations
+            millis += ms
+            println(
+                "benchmark: rest-target solve, ten-ball rack $rackIndex: ${result.simulations} simulations, ${ms}ms, " +
+                    "${result.candidates.size} strokes, best miss ${"%.3f".format(result.candidates.first().missMeters)} m (reachable=${result.reachable})",
+            )
+        }
+        assertTrue(millis.isNotEmpty(), "At least one 10-ball rack had a direct pot on the 1")
+        println(
+            "benchmark: rest-target solve summary (${millis.size}/8 racks, skipped=$skipped): " +
+                "median ${medianLong(simulations.map { it.toLong() })} simulations, median ms per solve=${medianLong(millis)} (max ${millis.max()})",
         )
     }
 
