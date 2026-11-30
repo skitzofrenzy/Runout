@@ -9,9 +9,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -973,14 +973,11 @@ fun CueBallSandboxPanel(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(204.dp),
+                        .heightIn(min = 204.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
-                        modifier = Modifier.fillMaxHeight(),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         CueTipSelectorCanvas(
                             tipOffset = activeTip,
                             defaultTipOffset = if (customTipOffset != null) defaultTip else null,
@@ -989,10 +986,8 @@ fun CueBallSandboxPanel(
                         )
                     }
                     Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Column(
                             modifier = Modifier
@@ -1112,22 +1107,23 @@ internal fun SpeedStepControlBlock(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        // The label gets a line of its own: beside the stepper it is squeezed to nothing in a narrow column.
+        Text(
+            text = "Speed: $formattedSpeed/10 ($speedWord)",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { liveRegion = LiveRegionMode.Polite },
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "Speed: $formattedSpeed/10 ($speedWord)",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-            )
             RunoutStepper(
                 onDecrease = { onUpdateSpeedUnits(PlayerProfile.steppedSpeedUnits(snappedSpeed, -1)) },
                 onIncrease = { onUpdateSpeedUnits(PlayerProfile.steppedSpeedUnits(snappedSpeed, 1)) },

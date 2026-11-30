@@ -225,6 +225,8 @@ fun RunoutSlider(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = SliderRowMinHeight)
+            // A drag that starts near a screen edge belongs to the slider, not to the system Back gesture.
+            .excludeFromSystemGestures()
             .onSizeChanged { widthPx = it.width }
             .pointerInput(Unit) {
                 awaitPointerEventScope {

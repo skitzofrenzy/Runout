@@ -2,6 +2,12 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.3.2] - 2026-11-30
+
+### Fixed
+- **Speed Shown Beside the Buttons:** On phones, the speed in the cue-ball panel was squeezed out by the new − and + buttons. It now has a line of its own above them.
+- **Sliders at the Screen Edge:** Dragging a slider that starts near the edge of the screen, such as the replay timeline at its start, no longer triggers the phone's Back gesture.
+
 ## [0.3.1] - 2026-11-30
 
 ### Improved
