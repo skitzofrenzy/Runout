@@ -2,26 +2,35 @@ package com.runout.app.ui
 
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import com.runout.engine.math.Vec2
 import com.runout.engine.model.PocketId
 import com.runout.engine.model.PocketSpec
 import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.PocketGeometry
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 
 /*
- * Shared table drawing. The playing surface is the rectangle 0..length x 0..width measured at the cushion noses.
- * Cushions are straight strips behind the nose line that stop at each pocket's jaw tips; the end of a strip follows
- * the pocket facing, which leans back toward the hole. The holes sit behind the nose line, in the rail band, and
- * nothing dark is drawn on the cloth except the corner of a corner pocket behind its mouth.
+ * Shared table drawing. The playing surface is the rectangle 0..length x 0..width measured at the cushion noses,
+ * with each pocket's mouth added: the cloth runs on between the jaw tips and the facings to the fall edge, the arc of
+ * the hole's circle that the shelf ends on ([clothOutline]). Cushions are straight strips behind the nose line that
+ * stop at each pocket's jaw tips; the end of a strip follows the pocket facing, which leans back toward the hole, and
+ * is cut where the facing meets the fall edge. The holes sit behind the fall edge, in the rail band. A hole is the
+ * only dark shape: it lies off the cloth, and a thin darker line marks the fall edge where the cloth ends.
  */
 
 /** How far a cushion extends behind its nose line, in metres. */
@@ -131,14 +140,123 @@ internal class TableDrawPalette(
     val woodInner: Color,
     val cloth: Color,
     val cushion: Color,
-    val throat: Color,
+    val hole: Color,
     val holeRim: Color,
-)
+) {
+    /** The thin line along each fall edge, where the cloth ends and the hole begins. */
+    val fallEdge: Color = fallEdgeShadeOf(cloth)
+}
 
 /** A slightly darker shade of [cloth], used for the cushions. */
 internal fun cushionShadeOf(cloth: Color): Color = lerp(cloth, Color.Black, 0.28f)
 
-private fun TableCanvasGeometry.polygonPath(points: List<Vec2>): Path = Path().apply {
+/** A darker shade of [cloth] for the fall-edge line: enough to read as an edge, not as a dark shape on the cloth. */
+internal fun fallEdgeShadeOf(cloth: Color): Color = lerp(cloth, Color.Black, 0.45f)
+
+/** Number of straight segments that approximate a fall-edge arc. */
+internal const val FALL_EDGE_ARC_STEPS: Int = 16
+
+/**
+ * Points along the fall edge of [pocket], on its table side, from the end of facing [from] to the end of facing [to]
+ * (both endpoints included). When a facing never meets the fall edge (only a custom pocket), the two ends alone.
+ */
+internal fun fallEdgeArc(pocket: PocketSpec, from: PocketGeometry.Facing, to: PocketGeometry.Facing): List<Vec2> {
+    if (!from.reachesFallEdge || !to.reachesFallEdge) return listOf(from.end, to.end)
+    val center = pocket.holeCenter
+    val radius = pocket.holeRadiusMeters
+    // Angles are measured from the nearest point of the edge (straight back from the mouth), so the arc that passes
+    // through it is the short way round between the two ends.
+    val nearest = atan2(-pocket.axisIntoPocket.y, -pocket.axisIntoPocket.x)
+    fun relative(p: Vec2): Double {
+        var d = atan2(p.y - center.y, p.x - center.x) - nearest
+        while (d > PI) d -= 2.0 * PI
+        while (d <= -PI) d += 2.0 * PI
+        return d
+    }
+    val a = relative(from.end)
+    val b = relative(to.end)
+    return (0..FALL_EDGE_ARC_STEPS).map { i ->
+        when (i) {
+            0 -> from.end
+            FALL_EDGE_ARC_STEPS -> to.end
+            else -> {
+                val angle = nearest + a + (b - a) * i / FALL_EDGE_ARC_STEPS
+                Vec2(center.x + radius * cos(angle), center.y + radius * sin(angle))
+            }
+        }
+    }
+}
+
+/**
+ * The slate in the mouth of [pocket] as a polygon: from jaw tip A along its facing, the fall edge, and back along the
+ * other facing to jaw tip B. The mouth line closes it.
+ */
+internal fun pocketShelf(pocket: PocketSpec): List<Vec2> {
+    val a = PocketGeometry.facing(pocket, pocket.jawTipA)
+    val b = PocketGeometry.facing(pocket, pocket.jawTipB)
+    return listOf(pocket.jawTipA) + fallEdgeArc(pocket, a, b) + pocket.jawTipB
+}
+
+/** Position of [p], a point on the nose rectangle's edge, along its perimeter from the origin in `x`-then-`y` order. */
+private fun perimeterPosition(table: TableSpec, p: Vec2): Double {
+    val eps = 1e-6
+    val l = table.lengthMeters
+    val w = table.widthMeters
+    return when {
+        abs(p.y) < eps -> p.x
+        abs(p.x - l) < eps -> l + p.y
+        abs(p.y - w) < eps -> l + w + (l - p.x)
+        else -> 2.0 * l + w + (w - p.y)
+    }
+}
+
+/** One pocket's cut into the nose rectangle's outline: the points from tip [start] to tip [end], and where they lie. */
+private class OutlineCut(val start: Double, val end: Double, val points: List<Vec2>) {
+    /** Whether [position] on the perimeter lies strictly inside the stretch this cut replaces. */
+    fun covers(position: Double): Boolean =
+        if (start <= end) position > start && position < end else position > start || position < end
+}
+
+/**
+ * The cloth of [table] as one polygon: the nose rectangle with each pocket's mouth cut into it, so that between the
+ * jaw tips the outline leaves the rectangle, follows a facing to the fall edge, runs along the fall edge and returns
+ * along the other facing. A corner pocket also takes the corner of the rectangle.
+ */
+internal fun clothOutline(table: TableSpec): List<Vec2> {
+    val l = table.lengthMeters
+    val w = table.widthMeters
+    val cuts = table.pockets.map { pocket ->
+        val facingA = PocketGeometry.facing(pocket, pocket.jawTipA)
+        val facingB = PocketGeometry.facing(pocket, pocket.jawTipB)
+        val positionA = perimeterPosition(table, pocket.jawTipA)
+        val positionB = perimeterPosition(table, pocket.jawTipB)
+        // The perimeter starts at a corner, so a pocket at that corner has its tips at opposite ends of it.
+        val wraps = abs(positionA - positionB) > (l + w)
+        if (if (wraps) positionA > positionB else positionA < positionB) {
+            OutlineCut(
+                positionA,
+                positionB,
+                listOf(pocket.jawTipA) + fallEdgeArc(pocket, facingA, facingB) + pocket.jawTipB,
+            )
+        } else {
+            OutlineCut(
+                positionB,
+                positionA,
+                listOf(pocket.jawTipB) + fallEdgeArc(pocket, facingB, facingA) + pocket.jawTipA,
+            )
+        }
+    }
+    val corners = listOf(
+        0.0 to Vec2(0.0, 0.0),
+        l to Vec2(l, 0.0),
+        l + w to Vec2(l, w),
+        2.0 * l + w to Vec2(0.0, w),
+    ).filter { (position, _) -> cuts.none { it.covers(position) } }
+    val ordered = cuts.map { it.start to it.points } + corners.map { (position, corner) -> position to listOf(corner) }
+    return ordered.sortedBy { it.first }.flatMap { it.second }
+}
+
+internal fun TableCanvasGeometry.polygonPath(points: List<Vec2>): Path = Path().apply {
     points.forEachIndexed { i, p ->
         val o = toCanvasOffset(p)
         if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y)
@@ -146,17 +264,18 @@ private fun TableCanvasGeometry.polygonPath(points: List<Vec2>): Path = Path().a
     close()
 }
 
-/** The dark opening of [pocket] between its facings, from the mouth to [CUSHION_DEPTH_METERS] behind it. */
-internal fun pocketThroat(table: TableSpec, pocket: PocketSpec): List<Vec2> = listOf(
-    pocket.jawTipA,
-    pocket.jawTipB,
-    facingBackPoint(table, pocket, pocket.jawTipB),
-    facingBackPoint(table, pocket, pocket.jawTipA),
-)
+/** The holes of [table] as one path in canvas pixels, for cutting them out of what is drawn over the rail. */
+private fun TableCanvasGeometry.holesPath(table: TableSpec): Path = Path().apply {
+    for (pocket in table.pockets) {
+        val (center, radius) = holeCircle(pocket)
+        addOval(Rect(center, radius))
+    }
+}
 
 /**
- * Draws the wooden rail, the cloth and the six pocket openings (throat and hole). Cushions go on top with
- * [drawTableCushions], after anything that is drawn on the cloth.
+ * Draws the wooden rail, the cloth with each mouth running on to its fall edge, and the six holes behind those edges,
+ * each with a thin darker line along its fall edge. Cushions go on top with [drawTableCushions], after anything that
+ * is drawn on the cloth.
  */
 internal fun DrawScope.drawTableBody(table: TableSpec, geom: TableCanvasGeometry, palette: TableDrawPalette) {
     val pad = geom.railPaddingPx
@@ -177,38 +296,53 @@ internal fun DrawScope.drawTableBody(table: TableSpec, geom: TableCanvasGeometry
         size = Size(outerWidth - 2f * inset, outerHeight - 2f * inset),
         cornerRadius = CornerRadius(pad * 0.6f, pad * 0.6f),
     )
-    drawRect(
-        color = palette.cloth,
-        topLeft = Offset(geom.playLeft, geom.playTop),
-        size = Size(geom.playWidth, geom.playHeight),
-    )
+    drawPath(geom.polygonPath(clothOutline(table)), palette.cloth)
     val rimWidth = max(1.2f, geom.pxPerMeter * 0.004f)
+    val edgeWidth = max(1f, geom.pxPerMeter * 0.003f)
     for (pocket in table.pockets) {
-        drawPath(geom.polygonPath(pocketThroat(table, pocket)), palette.throat)
-        val hole = geom.toCanvasOffset(pocket.holeCenter)
-        val radius = (pocket.holeRadiusMeters * geom.pxPerMeter).toFloat()
-        drawCircle(color = palette.throat, radius = radius, center = hole)
+        val (hole, radius) = geom.holeCircle(pocket)
+        drawCircle(color = palette.hole, radius = radius, center = hole)
         drawCircle(
             color = palette.holeRim,
             radius = radius - rimWidth * 0.5f,
             center = hole,
             style = Stroke(width = rimWidth),
         )
+        val edge = fallEdgeArc(
+            pocket,
+            PocketGeometry.facing(pocket, pocket.jawTipA),
+            PocketGeometry.facing(pocket, pocket.jawTipB),
+        )
+        drawPath(
+            path = Path().apply {
+                edge.forEachIndexed { i, p ->
+                    val o = geom.toCanvasOffset(p)
+                    if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y)
+                }
+            },
+            color = palette.fallEdge,
+            style = Stroke(width = edgeWidth, cap = StrokeCap.Round),
+        )
     }
 }
 
-/** Draws the six cushion strips over the rail band, each with a lighter line along its nose. */
+/**
+ * Draws the six cushion strips over the rail band, each with a lighter line along its nose. A strip ends where its
+ * facing meets the fall edge: the holes are cut out of it.
+ */
 internal fun DrawScope.drawTableCushions(table: TableSpec, geom: TableCanvasGeometry, palette: TableDrawPalette) {
     val noseWidth = max(1f, geom.pxPerMeter * 0.004f)
-    for (segment in cushionSegments(table)) {
-        drawPath(geom.polygonPath(segment.polygon), palette.cushion)
-        drawLine(
-            color = Color(0x40000000),
-            start = geom.toCanvasOffset(segment.noseStart),
-            end = geom.toCanvasOffset(segment.noseEnd),
-            strokeWidth = noseWidth,
-            cap = StrokeCap.Butt,
-        )
+    clipPath(geom.holesPath(table), clipOp = ClipOp.Difference) {
+        for (segment in cushionSegments(table)) {
+            drawPath(geom.polygonPath(segment.polygon), palette.cushion)
+            drawLine(
+                color = Color(0x40000000),
+                start = geom.toCanvasOffset(segment.noseStart),
+                end = geom.toCanvasOffset(segment.noseEnd),
+                strokeWidth = noseWidth,
+                cap = StrokeCap.Butt,
+            )
+        }
     }
 }
 

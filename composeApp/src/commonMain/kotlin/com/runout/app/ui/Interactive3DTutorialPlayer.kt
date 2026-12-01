@@ -70,6 +70,7 @@ import com.runout.engine.model.PocketId
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.Camera3DOrbitSpec
+import com.runout.engine.physics.PocketGeometry
 import com.runout.engine.physics.Projected3DPoint
 import com.runout.engine.physics.ShotAnimationPhase
 import com.runout.engine.physics.ShotAnimationTimeline
@@ -1003,7 +1004,7 @@ private fun Stage2DVisualDiagramCanvas(
             woodInner = DiagramRailWoodInner,
             cloth = DiagramFeltBed,
             cushion = DiagramCushionCloth,
-            throat = DiagramPocketHole,
+            hole = DiagramPocketHole,
             holeRim = DiagramPocketRim,
         )
 
@@ -1307,12 +1308,6 @@ private fun DrawScope.draw3DTableStructure(
         proj(l, w, 0.036, 0.0),
         proj(0.0, w, 0.036, 0.0),
     )
-    val clothBed = listOf(
-        proj(0.0, 0.0, 0.0, 0.0),
-        proj(l, 0.0, 0.0, 0.0),
-        proj(l, w, 0.0, 0.0),
-        proj(0.0, w, 0.0, 0.0),
-    )
 
     val pitch = cameraSpec.pitchRadians.coerceIn(0.12, 1.53)
     val yaw = cameraSpec.yawRadians
@@ -1323,7 +1318,8 @@ private fun DrawScope.draw3DTableStructure(
     val outerScreen = outerRail.map(toScreen)
     val skirtScreen = outerSkirt.map(toScreen)
     val cushionTopScreen = innerCushionTop.map(toScreen)
-    val clothScreen = clothBed.map(toScreen)
+    // The cloth runs into each mouth up to its fall edge.
+    val clothScreen = clothOutline(table).map { toScreen(proj(it.x, it.y, 0.0, 0.0)) }
 
     drawFilledQuad(points = skirtScreen, fillColor = Color(0x66000000))
     val skirtVisibility = listOf(
@@ -1386,29 +1382,11 @@ private fun DrawScope.draw3DTableStructure(
         )
     }
 
-    // Pocket openings cut into the rail: the throat between the facings and the hole behind the nose line
-    val railTopZ = 0.037
+    // Pocket openings cut into the rail: the cloth between the facings up to the fall edge, at slate level
     for (pocket in table.pockets) {
-        val isTarget = pocket.id == targetPocketId
         drawFilledQuad(
-            points = pocketThroat(table, pocket).map { toScreen(proj(it.x, it.y, railTopZ, 0.0)) },
-            fillColor = DiagramPocketHole,
-        )
-        val holePoints = (0 until 24).map { i ->
-            val angle = (2.0 * PI * i) / 24
-            toScreen(
-                proj(
-                    pocket.holeCenter.x + pocket.holeRadiusMeters * cos(angle),
-                    pocket.holeCenter.y + pocket.holeRadiusMeters * sin(angle),
-                    railTopZ,
-                    0.0,
-                ),
-            )
-        }
-        drawFilledQuad(
-            points = holePoints,
-            fillColor = DiagramPocketHole,
-            strokeColor = if (isTarget) DiagramPotGold else DiagramPocketRim,
+            points = pocketShelf(pocket).map { toScreen(proj(it.x, it.y, 0.0, 0.0)) },
+            fillColor = DiagramFeltBed,
         )
     }
 
@@ -1441,6 +1419,35 @@ private fun DrawScope.draw3DTableStructure(
             fillColor = DiagramCushionCloth,
             strokeColor = Color(0x44000000),
         )
+    }
+    // The holes behind the fall edges, over the cushion strips' ends, each with a thin darker line along its edge
+    val fallEdgeColor = fallEdgeShadeOf(DiagramFeltBed)
+    for (pocket in table.pockets) {
+        val isTarget = pocket.id == targetPocketId
+        val holePoints = (0 until 24).map { i ->
+            val angle = (2.0 * PI * i) / 24
+            toScreen(
+                proj(
+                    pocket.holeCenter.x + pocket.holeRadiusMeters * cos(angle),
+                    pocket.holeCenter.y + pocket.holeRadiusMeters * sin(angle),
+                    0.0,
+                    0.0,
+                ),
+            )
+        }
+        drawFilledQuad(
+            points = holePoints,
+            fillColor = DiagramPocketHole,
+            strokeColor = if (isTarget) DiagramPotGold else DiagramPocketRim,
+        )
+        val edge = fallEdgeArc(
+            pocket,
+            PocketGeometry.facing(pocket, pocket.jawTipA),
+            PocketGeometry.facing(pocket, pocket.jawTipB),
+        ).map { toScreen(proj(it.x, it.y, 0.0, 0.0)) }
+        for (i in 0 until edge.size - 1) {
+            drawLine(color = fallEdgeColor, start = edge[i], end = edge[i + 1], strokeWidth = 1.2f)
+        }
     }
     for (pocket in table.pockets) {
         if (pocket.id != targetPocketId) continue

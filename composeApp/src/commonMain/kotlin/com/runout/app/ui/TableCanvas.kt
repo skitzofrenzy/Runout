@@ -840,7 +840,7 @@ fun PoolTableCanvas(
                 woodInner = RailWoodInnerColor,
                 cloth = ClothBaizeColor,
                 cushion = CushionClothColor,
-                throat = PocketHoleColor,
+                hole = PocketHoleColor,
                 holeRim = PocketRimColor,
             )
 
@@ -927,7 +927,7 @@ fun PoolTableCanvas(
         drawCircle(color = TableMarkingColor, radius = spotRadiusPx, center = headSpotCenter)
         drawCircle(color = TableMarkingColor, radius = spotRadiusPx, center = footSpotCenter)
 
-        // 5. Pocket highlights: a stroke across the mouth (jaw tip to jaw tip) and the rim of the hole
+        // 5. Pocket highlights: the slate in the mouth, a stroke across it (jaw tip to jaw tip) and the rim of the hole
         val targetPocketId = if (!isDraggingBall) (focusedStep?.pocketId ?: selectedShot?.pocket?.id) else null
         val selectablePocketsSet = if (!isDraggingBall) availablePockets.toSet() else emptySet()
         for (pocket in table.pockets) {
@@ -938,6 +938,10 @@ fun PoolTableCanvas(
             val (holeCenterPx, holeRadiusPx) = geom.holeCircle(pocket)
             val highlight = if (isTargetPocket) PotLineColor else PotLineColor.copy(alpha = 0.6f)
             val strokeWidth = if (isTargetPocket) max(2.4f, pxPerMeter * 0.0065f) else max(1.6f, pxPerMeter * 0.0045f)
+            drawPath(
+                path = geom.polygonPath(pocketShelf(pocket)),
+                color = highlight.copy(alpha = if (isTargetPocket) 0.30f else 0.14f),
+            )
             drawCircle(
                 color = highlight.copy(alpha = if (isTargetPocket) 0.30f else 0.14f),
                 radius = holeRadiusPx,

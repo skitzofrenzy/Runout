@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.8.1] - 2026-12-01
+
+### Improved
+- **Pockets Drawn Like a Real Table:** The cloth now runs into each pocket's mouth up to the edge where the ball drops, with the jaws in the cushion colour and the hole behind a thin edge line, instead of a black gap. The same in the 3D tutorial player.
+
 ## [0.8.0] - 2026-12-01
 
 ### Changed
