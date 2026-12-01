@@ -13,6 +13,7 @@ import com.runout.engine.model.ShaftType
 import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.AimGeometry
 import com.runout.engine.physics.GhostBallAiming
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.PocketGeometry
 import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.TipOffset
@@ -286,11 +287,13 @@ class SpeedAccuracyLawTest {
         // computed from the aim error alone.
         val profile = profileWith(1.0)
         val s = cornerShot(1.2, 1.2 - 2.0 * r, 0.0)
-        val bound = ExecutionErrorModel.makeProbabilityUpperBound(s.first, footLeft, r, r, profile.aimErrorStdRad)
+        // The bound from the ball's own entry windows (the one tight enough for this to show).
+        val windows = PocketEntry.Cache(table)
+        val bound = ExecutionErrorModel.makeProbabilityUpperBound(s.first, footLeft, r, r, profile.aimErrorStdRad, windows)
         val soft = make(s, footLeft, profile, profile.speedForUnits(6.0))
         assertTrue(soft > bound, "soft stroke $soft, bound at the reference spread $bound")
         val honest = ExecutionErrorModel.makeProbabilityUpperBound(
-            s.first, footLeft, r, r, profile.cueLineSpreadAt(profile.speedForUnits(0.5)),
+            s.first, footLeft, r, r, profile.cueLineSpreadAt(profile.speedForUnits(0.5)), windows,
         )
         assertTrue(soft <= honest, "soft stroke $soft, bound at the slowest spread $honest")
     }

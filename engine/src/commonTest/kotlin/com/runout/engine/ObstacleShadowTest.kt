@@ -8,7 +8,9 @@ import com.runout.engine.model.PocketSpec
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.AimGeometry
+import com.runout.engine.physics.EntryWindow
 import com.runout.engine.physics.GhostBallAiming
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.PocketGeometry
 import com.runout.engine.planner.ExecutionErrorModel
 import com.runout.engine.planner.HeatZoneGenerator
@@ -33,23 +35,27 @@ class ObstacleShadowTest {
     private val r = table.ballRadiusMeters
     private val footLeft: PocketSpec = table.pocketById(PocketId.FOOT_LEFT)
     private val profile = PlayerProfile()
-    private val nominalTolerance = PocketGeometry.jawTolerance(footLeft, PocketGeometry.NOMINAL_ARRIVAL_SPEED_MPS)
+    private val windows = PocketEntry.Cache(table)
+
+    /** The window [HeatZoneGenerator.shotQuality] uses for [aim]: a ball arriving at about the nominal speed. */
+    private fun nominalWindow(aim: AimGeometry, pocket: PocketSpec = footLeft, radius: Double = r): EntryWindow =
+        windows.near(aim.objectBallPos, pocket, radius, PocketGeometry.NOMINAL_ARRIVAL_SPEED_MPS)
 
     /**
      * Probability mass, under a normal cue-line error of [sigma], of the cue lines that pot the object ball of [aim] into
-     * [pocket] at [tolerance] without either ball touching one of [obstacles]; integrated on 16,001 points over ±8 sigma.
+     * [pocket] through [window] without either ball touching one of [obstacles] before the object ball reaches the fall
+     * edge (for a line that goes in off a jaw, its closest approach to the centre of the fall edge); integrated on
+     * 16,001 points over ±8 sigma.
      */
     private fun forwardMap(
         aim: AimGeometry,
         pocket: PocketSpec,
-        tolerance: Double,
+        window: EntryWindow,
         sigma: Double,
         obstacles: List<Ball>,
         radius: Double = r,
     ): Double {
-        val window = PocketGeometry.entryWindow(aim.objectBallPos, pocket, radius, tolerance)
         if (!window.isOpen) return 0.0
-        val turn = window.limitA.cross(window.limitB)
         var made = 0.0
         var all = 0.0
         val n = 16_001
@@ -60,8 +66,9 @@ class ObstacleShadowTest {
             val line = aim.aimDirection.rotate(z * sigma)
             val (direction, contact) =
                 ExecutionErrorModel.objectBallDirectionForCueLine(aim.cueBallPos, aim.objectBallPos, line, 2.0 * radius) ?: continue
-            if (window.limitA.cross(direction) * turn < 0.0 || direction.cross(window.limitB) * turn < 0.0) continue
-            val run = PocketGeometry.distanceToCaptureLine(aim.objectBallPos, direction, pocket, radius) ?: continue
+            if (!window.contains(direction)) continue
+            val run = PocketEntry.distanceToFallEdge(aim.objectBallPos, direction, pocket)
+                ?: (pocket.holeCenter - aim.objectBallPos).dot(direction).coerceAtLeast(0.0)
             if (!GhostBallAiming.isSegmentClear(aim.objectBallPos, aim.objectBallPos + direction * run, radius, obstacles, 0.0)) continue
             if (!GhostBallAiming.isSegmentClear(aim.cueBallPos, contact, radius, obstacles, 0.0)) continue
             made += w
@@ -84,7 +91,7 @@ class ObstacleShadowTest {
     private fun quality(cue: Ball, objectBall: Ball, others: List<Ball>): Pair<Double, AimGeometry> {
         val balls = listOf(cue, objectBall) + others
         val aim = GhostBallAiming.computeAimGeometry(cue, objectBall, footLeft, balls, table = table)
-        return HeatZoneGenerator.shotQuality(aim, footLeft, profile.aimErrorStdRad, balls) to aim
+        return HeatZoneGenerator.shotQuality(aim, footLeft, profile.aimErrorStdRad, balls, windows) to aim
     }
 
     @Test
@@ -93,14 +100,14 @@ class ObstacleShadowTest {
         val side = Vec2(-direction.y, direction.x)
         val (clear, clearAim) = quality(cue, objectBall, emptyList())
         assertTrue(abs(clear - 0.86) <= 0.02, "Precondition: the unobstructed pot is about 0.86 ($clear)")
-        assertTrue(abs(clear - forwardMap(clearAim, footLeft, nominalTolerance, profile.aimErrorStdRad, emptyList())) <= 0.01)
+        assertTrue(abs(clear - forwardMap(clearAim, footLeft, nominalWindow(clearAim), profile.aimErrorStdRad, emptyList())) <= 0.01)
         // Reference values of a numerical simulation of the cue-line distribution for this layout.
         val reference = mapOf(0.001 to 0.47, 0.005 to 0.59, 0.015 to 0.81, 0.030 to 0.86)
         for ((gap, expected) in reference) {
             val neighbour = Ball(5, objectBall.position + direction * 0.55 + side * (2.0 * r + gap), r)
             val (value, aim) = quality(cue, objectBall, listOf(neighbour))
             assertTrue(aim.isShotPlayable, "Precondition: the centre line is clear at a gap of ${gap * 1000} mm")
-            val simulated = forwardMap(aim, footLeft, nominalTolerance, profile.aimErrorStdRad, listOf(neighbour))
+            val simulated = forwardMap(aim, footLeft, nominalWindow(aim), profile.aimErrorStdRad, listOf(neighbour))
             println("shadow: gap ${gap * 1000} mm: make probability ${PlannerScenarios.f2(value)}, simulated ${PlannerScenarios.f2(simulated)}")
             assertTrue(abs(value - expected) <= 0.08, "gap ${gap * 1000} mm: $value, reference $expected")
             assertTrue(abs(value - simulated) <= 0.01, "gap ${gap * 1000} mm: $value, simulated $simulated")
@@ -115,7 +122,7 @@ class ObstacleShadowTest {
         for (gap in listOf(0.001, 0.005)) {
             val left = quality(cue, objectBall, listOf(Ball(5, objectBall.position + direction * 0.55 + side * (2 * r + gap), r)))
             val right = quality(cue, objectBall, listOf(Ball(5, objectBall.position + direction * 0.55 - side * (2 * r + gap), r)))
-            val simulatedRight = forwardMap(right.second, footLeft, nominalTolerance, profile.aimErrorStdRad, listOf(Ball(5, objectBall.position + direction * 0.55 - side * (2 * r + gap), r)))
+            val simulatedRight = forwardMap(right.second, footLeft, nominalWindow(right.second), profile.aimErrorStdRad, listOf(Ball(5, objectBall.position + direction * 0.55 - side * (2 * r + gap), r)))
             assertTrue(right.first < clear - 0.1, "right side, gap $gap: ${right.first} vs clear $clear")
             assertTrue(abs(right.first - simulatedRight) <= 0.01, "right side, gap $gap: ${right.first} vs simulated $simulatedRight")
             assertEquals(left.first, right.first, 0.02, "A straight pot on the pocket's axis is symmetric")
@@ -123,12 +130,15 @@ class ObstacleShadowTest {
     }
 
     @Test
-    fun aBallPastTheCaptureLineOrBehindTheObjectBallChangesNothing() {
+    fun aBallPastTheFallEdgeOrBehindTheObjectBallChangesNothingAndOneOnTheShelfBlocks() {
         val (cue, objectBall, direction) = longStraightPot()
         val (clear, _) = quality(cue, objectBall, emptyList())
-        // Deep in the pocket, more than two radii past the mouth line: the object ball has dropped before it could touch it.
-        val inPocket = Ball(5, footLeft.mouthCenter + footLeft.axisIntoPocket * (2.0 * r + 0.002), r)
+        // Past the fall edge a ball has dropped: the object ball goes in before it could touch it.
+        val inPocket = Ball(5, PocketGeometry.fallEdgePoint(footLeft) + footLeft.axisIntoPocket * 0.002, r)
         assertEquals(clear, quality(cue, objectBall, listOf(inPocket)).first, 1e-12)
+        // A ball resting on the shelf, short of the fall edge, is still on the table and blocks the pocket.
+        val hanging = Ball(5, PocketGeometry.fallEdgePoint(footLeft) - footLeft.axisIntoPocket * 0.002, r)
+        assertTrue(quality(cue, objectBall, listOf(hanging)).first < 0.5 * clear, "a ball hanging in the jaws blocks the pot")
         // Just behind the cue ball (it moves away from it), and far up the table.
         val behind = Ball(6, cue.position - direction * (2.0 * r + 0.001), r)
         val far = Ball(7, Vec2(0.3, 1.0), r)
@@ -141,7 +151,7 @@ class ObstacleShadowTest {
         val blocker = Ball(5, objectBall.position + direction * 0.40, r)
         val aim = GhostBallAiming.computeAimGeometry(cue, objectBall, footLeft, table = table)
         val value = ExecutionErrorModel.directionalMakeProbability(
-            aim, footLeft, r, r, nominalTolerance, profile.aimErrorStdRad, listOf(cue, objectBall, blocker),
+            aim, footLeft, r, r, nominalWindow(aim), profile.aimErrorStdRad, listOf(cue, objectBall, blocker),
         )
         assertEquals(0.0, value)
     }
@@ -155,7 +165,7 @@ class ObstacleShadowTest {
         val (clear, _) = quality(cue, objectBall, emptyList())
         val neighbour = Ball(5, cue.position + direction * 0.9 + side * (2.0 * r + 0.0003), r)
         val (value, aim) = quality(cue, objectBall, listOf(neighbour))
-        val simulated = forwardMap(aim, footLeft, nominalTolerance, profile.aimErrorStdRad, listOf(neighbour))
+        val simulated = forwardMap(aim, footLeft, nominalWindow(aim), profile.aimErrorStdRad, listOf(neighbour))
         println("shadow: cue-ball side: clear ${PlannerScenarios.f2(clear)}, with neighbour ${PlannerScenarios.f2(value)}, simulated ${PlannerScenarios.f2(simulated)}")
         assertTrue(value < clear - 0.05, "The neighbour costs cue lines: $value vs $clear")
         assertTrue(abs(value - simulated) <= 0.01, "$value vs simulated $simulated")
@@ -218,12 +228,11 @@ class ObstacleShadowTest {
             val placed = GhostBallAiming.computeAimGeometry(cue, objectBall, pocket, balls, table = table)
             if (!placed.isShotPlayable) continue
             val sigma = random.nextDouble(0.0015, 0.006)
-            val lenient = minOf(pocket.jawToleranceSlow, pocket.jawToleranceFast)
-            val strict = maxOf(pocket.jawToleranceSlow, pocket.jawToleranceFast)
-            val tolerance = random.nextDouble(lenient, strict + 1e-6)
-            val closed = ExecutionErrorModel.directionalMakeProbability(placed, pocket, r, r, tolerance, sigma, balls)
-            val numeric = forwardMap(placed, pocket, tolerance, sigma, others)
-            val free = ExecutionErrorModel.directionalMakeProbability(placed, pocket, r, r, tolerance, sigma)
+            val knot = random.nextInt(PocketEntry.ARRIVAL_SPEED_KNOTS_MPS.size)
+            val window = windows.at(placed.objectBallPos, pocket, r, knot)
+            val closed = ExecutionErrorModel.directionalMakeProbability(placed, pocket, r, r, window, sigma, balls)
+            val numeric = forwardMap(placed, pocket, window, sigma, others)
+            val free = ExecutionErrorModel.directionalMakeProbability(placed, pocket, r, r, window, sigma)
             if (free - closed > 0.01) shadowed++
             worst = maxOf(worst, abs(closed - numeric))
             assertTrue(abs(closed - numeric) <= 0.01, "case $compared, $pocket: closed form $closed, numerical $numeric, without balls $free")
@@ -238,8 +247,8 @@ class ObstacleShadowTest {
         val (cue, objectBall, _) = longStraightPot()
         val layout = TableLayout(table, listOf(cue, objectBall, Ball(9, Vec2(0.4, 0.3), r), Ball(10, Vec2(0.6, 1.1), r)))
         val aim = GhostBallAiming.computeAimGeometry(cue, objectBall, footLeft, layout.balls, table = table)
-        val without = ExecutionErrorModel.directionalMakeProbability(aim, footLeft, r, r, nominalTolerance, profile.aimErrorStdRad)
-        val with = ExecutionErrorModel.directionalMakeProbability(aim, footLeft, r, r, nominalTolerance, profile.aimErrorStdRad, layout.balls)
+        val without = ExecutionErrorModel.directionalMakeProbability(aim, footLeft, r, r, nominalWindow(aim), profile.aimErrorStdRad)
+        val with = ExecutionErrorModel.directionalMakeProbability(aim, footLeft, r, r, nominalWindow(aim), profile.aimErrorStdRad, layout.balls)
         assertEquals(without, with, 0.0)
     }
 }

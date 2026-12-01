@@ -36,10 +36,9 @@ object GhostBallAiming {
      * Computes ghost-ball aiming geometry for potting [objectBall] into [pocket] using [cueBall],
      * checking whether any ball in [otherBalls] obstructs the cue-to-ghost or object-to-pocket path.
      *
-     * The object ball is sent at [PocketGeometry.aimPoint], the middle of its entry window into the pocket at a clean
-     * clearance of one ball radius from each jaw tip (or, if that window is closed, at the pocket's slow-ball
-     * clearance). [AimGeometry.isCutPossible] needs that window to be open at the slow-ball clearance: a ball that
-     * cannot pass between the points even when it arrives slowly is not a pot.
+     * The object ball is sent at [PocketGeometry.aimPoint], the middle of its aim window ([PocketEntry.aimWindow]; on
+     * [table] a ball close to a rail is aimed through the lines that go in off the jaws, and [windows] keeps them).
+     * [AimGeometry.isCutPossible] needs the pocket to be a pot at all ([PocketEntry.canPot]).
      *
      * When [table] is provided, [AimGeometry.isCutPossible] (and therefore [AimGeometry.isShotPlayable])
      * also requires [AimGeometry.ghostBallCenter] to lie within the playable cushion bounds for
@@ -52,11 +51,11 @@ object GhostBallAiming {
         otherBalls: List<Ball> = emptyList(),
         maxCutAngleRad: Double = DEFAULT_MAX_CUT_ANGLE_RAD,
         table: TableSpec? = null,
+        windows: PocketEntry.Cache? = null,
     ): AimGeometry {
-        val pocketAimPos = PocketGeometry.aimPoint(objectBall.position, pocket, objectBall.radiusMeters)
-        val windowOpen = PocketGeometry.entryWindow(
-            objectBall.position, pocket, objectBall.radiusMeters, pocket.jawToleranceSlow,
-        ).isOpen
+        val windowOpen = PocketEntry.canPot(objectBall.position, pocket, objectBall.radiusMeters, table, windows)
+        val window = PocketEntry.aimWindow(objectBall.position, pocket, objectBall.radiusMeters, table, windows)
+        val pocketAimPos = PocketGeometry.aimPointThrough(objectBall.position, pocket, window)
         return computeAimGeometryToPoint(cueBall, objectBall, pocketAimPos, otherBalls, maxCutAngleRad, table, windowOpen)
     }
 

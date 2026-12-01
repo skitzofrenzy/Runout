@@ -91,11 +91,18 @@ class RunoutOddsTest {
     /** The cue ball of the 1 scratches at one point of the landing cloud (weight 0.12), and that point counts 0. */
     @Test
     fun aLandingCloudThatPartlyScratchesLowersTheEstimateBelowTheNominalProduct() {
-        val two = layout(0 to (0.8045 to 0.8692), 1 to (1.7073 to 0.7637), 9 to (0.3569 to 0.4883))
-        val plan = MultiShotPlanner.planRunout(two, nineBall, profile, horizonShots = 2).first()
+        // The cue ball is moved a few centimetres at a time from where the scratch first showed until the planner's first
+        // shot has part of its landing cloud in a pocket: which spot does that depends on the stroke the planner prefers.
+        val offsets = listOf(0.0, 0.02, -0.02, 0.04, -0.04, 0.06, -0.06)
+        val (two, plan) = assertNotNull(
+            offsets.flatMap { dx -> offsets.map { dy -> dx to dy } }.asSequence().map { (dx, dy) ->
+                val table = layout(0 to (0.8045 + dx to 0.8692 + dy), 1 to (1.7073 to 0.7637), 9 to (0.3569 to 0.4883))
+                table to MultiShotPlanner.planRunout(table, nineBall, profile, horizonShots = 2).first()
+            }.firstOrNull { (_, p) -> p.steps.size == 2 && p.steps.first().uncertainty.landingCloudScratched.any { it } },
+            "Precondition: a cue-ball spot near the first one where part of the cloud scratches",
+        )
         assertEquals(2, plan.steps.size)
         val first = plan.steps.first().uncertainty
-        assertTrue(first.landingCloudScratched.any { it }, "Precondition: part of the cloud scratches")
         val estimate = assertNotNull(RunoutOdds.estimate(plan, two, nineBall, profile))
         val product = plan.steps.fold(1.0) { acc, step -> acc * step.uncertainty.makeProbability }
         assertEquals(product, estimate.nominal, 1e-12)

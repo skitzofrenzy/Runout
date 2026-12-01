@@ -18,6 +18,7 @@ import com.runout.engine.model.PocketId
 import com.runout.engine.model.PocketKind
 import com.runout.engine.model.TableLayout
 import com.runout.engine.physics.GhostBallAiming
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.PocketGeometry
 import com.runout.engine.physics.TipOffset
 import com.runout.engine.planner.HeatZoneGenerator
@@ -190,7 +191,7 @@ class PlannerScenarioTest {
             val cue = after.cueBall() ?: return@indexOfFirst free
             val potOnTwo = PlannerScenarios.table.pockets.maxOf { pocket ->
                 val aim = GhostBallAiming.computeAimGeometry(cue, two, pocket, after.balls, table = after.table)
-                if (aim.isShotPlayable) HeatZoneGenerator.shotQuality(aim, pocket, profile.aimErrorStdRad, after.balls) else 0.0
+                if (aim.isShotPlayable) HeatZoneGenerator.shotQuality(aim, pocket, profile.aimErrorStdRad, after.balls, PocketEntry.Cache(after.table)) else 0.0
             }
             free || (clusterMoved && potOnTwo >= 0.8)
         }
@@ -222,7 +223,7 @@ class PlannerScenarioTest {
             val from = layout.withBallPosition(0, spot)
             val best = PlannerScenarios.table.pockets.maxOf { pocket ->
                 val aim = GhostBallAiming.computeAimGeometry(assertNotNull(from.cueBall()), four, pocket, from.balls, table = from.table)
-                if (aim.isShotPlayable) HeatZoneGenerator.shotQuality(aim, pocket, profile.aimErrorStdRad) else 0.0
+                if (aim.isShotPlayable) HeatZoneGenerator.shotQuality(aim, pocket, profile.aimErrorStdRad, windows = PocketEntry.Cache(from.table)) else 0.0
             }
             assertTrue(best < 0.10, "Precondition: ball 4 is no realistic pot from $spot ($best)")
         }
@@ -270,9 +271,9 @@ class PlannerScenarioTest {
 
     /**
      * Step [stepIndex] of [plan] has a shallow side-pocket alternative in [pocket] (checked: under 30° off the rail);
-     * the planner rates it Hard and does not play it.
+     * the planner does not rate it Easy and does not play it.
      */
-    private fun assertShallowSideAlternativeIsRatedHardAndAvoided(plan: RunoutPlan, start: TableLayout, stepIndex: Int, pocket: PocketId) {
+    private fun assertShallowSideAlternativeIsNotEasyAndAvoided(plan: RunoutPlan, start: TableLayout, stepIndex: Int, pocket: PocketId) {
         val from = if (stepIndex == 0) start else assertNotNull(plan.steps[stepIndex - 1].resultingLayout)
         val ball = plan.steps[stepIndex].targetBall.number
         val forced = assertNotNull(
@@ -285,7 +286,9 @@ class PlannerScenarioTest {
         val shot = forced.steps.first()
         val why = "plan: ${describe(plan)}; side: ${describe(forced)}"
         assertTrue(sidePocketApproachDegrees(shot) < 30.0, "Precondition: a shallow side pot: $why")
-        assertEquals(ShotDifficultyTier.HARD, shot.makeDifficulty, "A side pot under 30° off the rail is Hard: $why")
+        // With the facings real and the default spreads fitted to the drill anchors, such a pot comes out at 35-45 %: Medium
+        // at best, never Easy, and not played.
+        assertTrue(shot.makeDifficulty != ShotDifficultyTier.EASY, "A side pot under 30° off the rail is not Easy: $why")
         assertTrue(plan.steps[stepIndex].pocketId != pocket, "The planner does not play it: $why")
     }
 
@@ -293,7 +296,7 @@ class PlannerScenarioTest {
     fun s11PhotoLayoutOne() {
         val plan = assertPhotoPlanIsSound(PlannerScenarios.photoOne)
         // From where shot 1 leaves the cue ball, ball 3 also has a thin side-pocket line.
-        assertShallowSideAlternativeIsRatedHardAndAvoided(plan, PlannerScenarios.photoOne, 1, PocketId.SIDE_RIGHT)
+        assertShallowSideAlternativeIsNotEasyAndAvoided(plan, PlannerScenarios.photoOne, 1, PocketId.SIDE_RIGHT)
     }
 
     @Test
@@ -303,8 +306,10 @@ class PlannerScenarioTest {
         val cue = assertNotNull(layout.cueBall())
         val two = assertNotNull(layout.ballByNumber(2))
         val headLeft = PlannerScenarios.table.pocketById(PocketId.HEAD_LEFT)
-        val aim = GhostBallAiming.computeAimGeometry(cue, two, headLeft, layout.balls, table = layout.table)
-        val easy = HeatZoneGenerator.shotQuality(aim, headLeft, profile.aimErrorStdRad, layout.balls)
+        // Ball 2 lies close to the rail: it goes in off the far facing, which the planners' window cache sees.
+        val windows = PocketEntry.Cache(layout.table)
+        val aim = GhostBallAiming.computeAimGeometry(cue, two, headLeft, layout.balls, table = layout.table, windows = windows)
+        val easy = HeatZoneGenerator.shotQuality(aim, headLeft, profile.aimErrorStdRad, layout.balls, windows)
         assertTrue(aim.isShotPlayable && easy >= 0.9, "Precondition: ball 2 is a near-certain pot in the head-left corner ($easy)")
         val plan = assertPhotoPlanIsSound(layout)
         val first = plan.steps.first()
@@ -316,6 +321,6 @@ class PlannerScenarioTest {
     fun s13PhotoLayoutThree() {
         val plan = assertPhotoPlanIsSound(PlannerScenarios.photoThree)
         // Ball 3 has a thin line into the left side pocket from the start.
-        assertShallowSideAlternativeIsRatedHardAndAvoided(plan, PlannerScenarios.photoThree, 0, PocketId.SIDE_LEFT)
+        assertShallowSideAlternativeIsNotEasyAndAvoided(plan, PlannerScenarios.photoThree, 0, PocketId.SIDE_LEFT)
     }
 }

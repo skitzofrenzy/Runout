@@ -672,10 +672,10 @@ class CushionNoseDetectionTest {
 
     @Test
     fun pocketOpeningsAreRejectedWhileBallsHangingAtTheJawsAreKept() {
-        val sideMouth = Vec2(0.5 * l, 0.010) // past the side pocket's capture line, between the jaw tips
+        val pastCornerEdge = Vec2(0.002, 0.002) // inside the nose corner, past the head-left corner pocket's fall edge
         val cornerMouth = Vec2(-0.003, -0.003) // just outside the nose, in the corner mouth
         val overHole = Vec2(0.5 * l, -0.045) // over the side pocket's hole
-        val rejected = rectify(sideMouth, cornerMouth, overHole)
+        val rejected = rectify(pastCornerEdge, cornerMouth, overHole)
         assertEquals(listOf(1, 2, 3), rejected.rejectedCandidateIds)
         assertTrue(rejected.layout.balls.isEmpty())
 

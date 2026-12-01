@@ -322,7 +322,9 @@ private fun measuredSuffix(measured: Boolean): String = if (measured) " (measure
 private fun pocketDetail(preset: PocketPreset?): String {
     if (preset == null) return "Custom pockets"
     val millimetres = (preset.cornerMouthMeters * 1000.0).roundToInt()
-    return "${pocketCutName(preset)} pockets, corner mouth $millimetres mm"
+    if (preset == PocketPreset.SNOOKER) return "${pocketCutName(preset)} pockets, corner mouth $millimetres mm"
+    val throat = (TableFeedbackEffects.cornerThroatMeters(preset) * 1000.0).roundToInt()
+    return "${pocketCutName(preset)} pockets, corner mouth $millimetres mm, throat $throat mm"
 }
 
 private fun pocketCutName(preset: PocketPreset): String = when (preset) {

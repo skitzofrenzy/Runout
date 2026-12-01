@@ -10,6 +10,7 @@ import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.AimGeometry
 import com.runout.engine.physics.CueBallSpinPreset
 import com.runout.engine.physics.CueBallTrajectory
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.PocketGeometry
 import com.runout.engine.physics.GhostBallAiming
 import com.runout.engine.physics.MotionPhysics
@@ -263,17 +264,20 @@ object SnookerStrategyPlanner {
         }
 
         val safeHorizon = horizonShots.coerceIn(1, 5)
+        val windows = PocketEntry.Cache(layout.table)
         val breakSequence = planBreakSequence(
             initialLayout = layout,
             initialScoreState = scoreState,
             playerProfile = playerProfile,
             horizonShots = safeHorizon,
+            windows = windows,
         )
         val expectedBreakPoints = computeExpectedBreakPoints(breakSequence)
         val bestSafety = findBestSafety(
             layout = layout,
             scoreState = scoreState,
             playerProfile = playerProfile,
+            windows = windows,
         )
 
         val firstMakeProb = breakSequence.firstOrNull()?.makeProbability ?: 0.0
@@ -325,6 +329,7 @@ object SnookerStrategyPlanner {
         initialScoreState: SnookerScoreState,
         playerProfile: PlayerProfile,
         horizonShots: Int,
+        windows: PocketEntry.Cache,
     ): List<SnookerBreakStep> {
         val root = BreakSearchNode(
             layout = initialLayout,
@@ -342,7 +347,7 @@ object SnookerStrategyPlanner {
         for (ply in 1..horizonShots) {
             val candidates = mutableListOf<BreakSearchNode>()
             for (node in beam) {
-                val expanded = expandBreakNode(node, ply, playerProfile)
+                val expanded = expandBreakNode(node, ply, playerProfile, windows)
                 if (expanded.isEmpty()) {
                     if (node.steps.isNotEmpty()) completed += node
                 } else {
@@ -380,6 +385,7 @@ object SnookerStrategyPlanner {
         node: BreakSearchNode,
         ply: Int,
         playerProfile: PlayerProfile,
+        windows: PocketEntry.Cache,
     ): List<BreakSearchNode> {
         val cue = node.layout.cueBall() ?: return emptyList()
         val table = node.layout.table
@@ -396,6 +402,7 @@ object SnookerStrategyPlanner {
                     pocket = pocket,
                     otherBalls = node.layout.balls,
                     table = table,
+                    windows = windows,
                 )
                 if (!aim.isShotPlayable || abs(aim.cutAngleRadians) > MAX_POT_CUT_ANGLE_RAD) continue
 
@@ -422,6 +429,7 @@ object SnookerStrategyPlanner {
                             cueSpeed = cueSpeed,
                             tip = tip,
                             playerProfile = playerProfile,
+                            windows = windows,
                         ) ?: continue
 
                         val current = bestForPair
@@ -453,6 +461,7 @@ object SnookerStrategyPlanner {
         cueSpeed: Double,
         tip: TipOffset,
         playerProfile: PlayerProfile,
+        windows: PocketEntry.Cache,
     ): BreakSearchNode? {
         val table = node.layout.table
         val compensatedAim = SpinPhysics.solveCompensatedAim(
@@ -473,6 +482,7 @@ object SnookerStrategyPlanner {
             cueSpeedMps = cueSpeed,
             tip = tip,
             playerProfile = playerProfile,
+            windows = windows,
         )
         if (uncertainty.scratchProbability >= MAX_SCRATCH_PROBABILITY) return null
 
@@ -499,6 +509,7 @@ object SnookerStrategyPlanner {
                 cueRadius = cue.radiusMeters,
                 nextTargets = nextTargets,
                 playerProfile = playerProfile,
+                windows = windows,
             )
             newMakeCumulative * 0.65 * nextExpectedValue
         }
@@ -599,6 +610,7 @@ object SnookerStrategyPlanner {
         cueRadius: Double,
         nextTargets: List<Ball>,
         playerProfile: PlayerProfile,
+        windows: PocketEntry.Cache,
     ): Double {
         val overlapsAny = layout.balls.any {
             !it.isCueBall && it.position.distanceTo(cuePosition) < it.radiusMeters + cueRadius + 0.001
@@ -617,9 +629,10 @@ object SnookerStrategyPlanner {
                     pocket = pocket,
                     otherBalls = layout.balls,
                     table = table,
+                    windows = windows,
                 )
                 if (!aim.isShotPlayable || abs(aim.cutAngleRadians) > MAX_POT_CUT_ANGLE_RAD) continue
-                val quality = HeatZoneGenerator.shotQuality(aim, pocket, playerProfile.aimErrorStdRad)
+                val quality = HeatZoneGenerator.shotQuality(aim, pocket, playerProfile.aimErrorStdRad, windows = windows)
                 val value = quality * type.pointValue
                 if (value > bestValue) bestValue = value
             }
@@ -735,6 +748,7 @@ object SnookerStrategyPlanner {
         layout: TableLayout,
         scoreState: SnookerScoreState,
         playerProfile: PlayerProfile,
+        windows: PocketEntry.Cache,
     ): SnookerSafetyRecommendation? {
         val cue = layout.cueBall() ?: return null
         val legalTargets = legalTargetsForState(layout, scoreState)
@@ -834,6 +848,7 @@ object SnookerStrategyPlanner {
                             layoutAfterShot = layoutAfterTarget,
                             opponentTargets = opponentTargets,
                             opponentAimErrorRad = playerProfile.aimErrorStdRad,
+                            windows = windows,
                         )
 
                         val score = scoreSafetyCandidate(
@@ -875,7 +890,7 @@ object SnookerStrategyPlanner {
 
         if (bestDirect != null) return bestDirect
         if (bestFallback != null) return bestFallback
-        return findCushionEscapeSafety(layout, legalTargets, opponentAfterSafetyState, playerProfile, baulkX)
+        return findCushionEscapeSafety(layout, legalTargets, opponentAfterSafetyState, playerProfile, baulkX, windows)
     }
 
     private fun findCushionEscapeSafety(
@@ -884,6 +899,7 @@ object SnookerStrategyPlanner {
         opponentAfterSafetyState: SnookerScoreState,
         playerProfile: PlayerProfile,
         baulkX: Double,
+        windows: PocketEntry.Cache,
     ): SnookerSafetyRecommendation? {
         val cue = layout.cueBall() ?: return null
         val table = layout.table
@@ -935,6 +951,7 @@ object SnookerStrategyPlanner {
                     layoutAfterShot = layout,
                     opponentTargets = opponentTargets,
                     opponentAimErrorRad = playerProfile.aimErrorStdRad,
+                    windows = windows,
                 )
                 val score = scoreSafetyCandidate(
                     cueFinal = cueFinal,
@@ -1043,14 +1060,13 @@ object SnookerStrategyPlanner {
 
         val travel = min(maxFreeDist, railDist)
         val segEnd = clampToPlayableBounds(target.position + direction * travel, table, r)
-        // The ball drops if its line enters a pocket between the points (the line runs one radius on past the cushion,
-        // where side-pocket and corner capture lines lie).
-        val pocketed = PocketGeometry.captureOnSegment(
-            start = target.position,
-            end = target.position + direction * (travel + r),
-            pockets = table.pockets,
-            ballRadius = r,
-        )?.potted == true
+        // The ball drops if its straight line takes its centre over a pocket's fall edge without touching a jaw, before
+        // it stops or meets another ball.
+        val pocketed = table.pockets.any { pocket ->
+            val toFallEdge = PocketEntry.distanceToFallEdge(target.position, direction, pocket)
+            toFallEdge != null && toFallEdge <= maxFreeDist &&
+                PocketGeometry.entryWindow(target.position, pocket, r).contains(direction)
+        }
         if (pocketed) {
             return TargetPostContact(finalPosition = segEnd, pocketed = true)
         }
@@ -1099,6 +1115,7 @@ object SnookerStrategyPlanner {
         layoutAfterShot: TableLayout,
         opponentTargets: List<Ball>,
         opponentAimErrorRad: Double,
+        windows: PocketEntry.Cache,
     ): Double {
         if (opponentTargets.isEmpty()) return 0.0
         val table = layoutAfterShot.table
@@ -1115,9 +1132,10 @@ object SnookerStrategyPlanner {
                     pocket = pocket,
                     otherBalls = layoutAfterShot.balls,
                     table = table,
+                    windows = windows,
                 )
                 if (!aim.isShotPlayable || abs(aim.cutAngleRadians) > MAX_POT_CUT_ANGLE_RAD) continue
-                val quality = HeatZoneGenerator.shotQuality(aim, pocket, effectiveError)
+                val quality = HeatZoneGenerator.shotQuality(aim, pocket, effectiveError, windows = windows)
                 if (quality > bestPotProb) bestPotProb = quality
             }
         }

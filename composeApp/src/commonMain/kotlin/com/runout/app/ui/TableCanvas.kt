@@ -100,9 +100,9 @@ import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.CueBallSpinPreset
 import com.runout.engine.physics.DisplacedBallPath
 import com.runout.engine.physics.MotionPhysics
-import com.runout.engine.physics.PocketGeometry
 import com.runout.engine.physics.PathWaypoint
 import com.runout.engine.physics.PathWaypointKind
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.ShotPathWaypoints
 import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.TipOffset
@@ -2748,14 +2748,10 @@ private fun DrawScope.drawSelectedShotOverlay(
         muS = table.cloth.slidingFrictionMuS,
         muR = table.cloth.rollingResistanceMuR,
     )
-    // The object ball drops once its centre reaches the capture line, the same line the engine tests.
+    // The object ball drops once its centre passes the fall edge, the same edge the engine tests.
     val dropDist = (
-        PocketGeometry.distanceToCaptureLine(
-            from = aim.objectBallPos,
-            direction = aim.objectBallDirection,
-            pocket = shot.pocket,
-            ballRadius = ballRadiusMeters,
-        ) ?: aim.objectToPocketDistanceMeters
+        PocketEntry.distanceToFallEdge(aim.objectBallPos, aim.objectBallDirection, shot.pocket)
+            ?: aim.objectToPocketDistanceMeters
         ).coerceAtLeast(0.02)
     val targetStoppedShort = obMaxDist < dropDist
     val targetEndMeters = if (targetStoppedShort) {

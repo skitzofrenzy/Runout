@@ -4,10 +4,9 @@ import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.ShaftType
 import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.GhostBallAiming
-import com.runout.engine.physics.PocketGeometry
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.TipOffset
-import com.runout.engine.planner.CueLineInterval
 import com.runout.engine.planner.ExecutionErrorModel
 import kotlin.math.exp
 import kotlin.math.ln
@@ -179,29 +178,12 @@ object AimErrorEstimator {
         )?.geometricAim ?: return null
         if (!geometric.isShotPlayable) return null
 
-        val dropDistance = ExecutionErrorModel.captureDropDistanceMeters(geometric, pocket, target.radiusMeters)
-        val intervalCache = HashMap<Long, List<CueLineInterval>>()
-        val nodes = Array<List<ExecutionErrorModel.MakeSpeedNode>>(SIGMA_STEPS) { j ->
+        val windows = PocketEntry.Cache(table)
+        val nodes = Array(SIGMA_STEPS) { j ->
             val speedFraction = ExecutionErrorModel.speedErrorFraction(PlayerProfile(aimErrorStdRad = sigmaAt(j)))
-            val list = ArrayList<ExecutionErrorModel.MakeSpeedNode>(ExecutionErrorModel.SPEED_NODE_COUNT)
-            for (i in 0 until ExecutionErrorModel.SPEED_NODE_COUNT) {
-                val nodeSpeed = ExecutionErrorModel.speedNodeSpeedMps(speed, i, speedFraction)
-                val arrival = ExecutionErrorModel.potArrivalSpeedMps(table, geometric, nodeSpeed, tip, dropDistance) ?: continue
-                val jaw = PocketGeometry.jawTolerance(pocket, arrival)
-                val intervals = intervalCache.getOrPut(jaw.toRawBits()) {
-                    ExecutionErrorModel.directionalCueLineIntervals(
-                        geometric, pocket, target.radiusMeters, cue.radiusMeters, jaw, layout.balls,
-                    )
-                }
-                list += ExecutionErrorModel.MakeSpeedNode(
-                    weight = ExecutionErrorModel.speedNodeWeight(i),
-                    speedMps = nodeSpeed,
-                    arrivalSpeedMps = arrival,
-                    jawTolerance = jaw,
-                    intervals = intervals,
-                )
-            }
-            list
+            ExecutionErrorModel.makeSpeedNodes(
+                table, target, cue.radiusMeters, pocket, geometric, speed, tip, speedFraction, layout.balls, windows,
+            )
         }
         val judgement = ExecutionErrorModel.sideSpinJudgementRad(shaftType, geometric, speed, tip, table)
         return PreparedShot(made, speed, judgement, nodes)

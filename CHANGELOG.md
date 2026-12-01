@@ -2,6 +2,16 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.8.0] - 2026-12-01
+
+### Changed
+- **Pockets With a Real Mouth:** The slate now runs on between the jaws to the edge of the pocket, as on a real table. A slow ball can stop in the jaws, a ball can bounce off the pocket's facings and rattle, and a ball drops only once it is over the edge. Every pocket type uses its real mouth, facing angle and shelf from the WPA equipment specifications (snooker pockets are sized from the ball), and the make chances use the same pocket as the shots on the table, including pots that go in off a facing.
+- **Make Chances Re-Tuned:** The skill levels are re-tuned so their make chances still match real players with the stricter pockets.
+- **Table Notes:** Pro-cut pockets now have the tournament mouth with a deeper shelf and steeper facings; the notes show the mouth and the throat.
+
+### Known
+- Planning takes a little longer than before, because more pots are possible; a speed-up follows.
+
 ## [0.7.2] - 2026-11-30
 
 ### Fixed

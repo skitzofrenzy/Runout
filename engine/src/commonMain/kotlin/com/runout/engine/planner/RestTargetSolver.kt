@@ -10,6 +10,7 @@ import com.runout.engine.model.TableLayout
 import com.runout.engine.physics.AimGeometry
 import com.runout.engine.physics.CueBallEventKind
 import com.runout.engine.physics.CueBallSpinPreset
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.TipOffset
 import kotlin.math.roundToInt
@@ -246,6 +247,7 @@ object RestTargetSolver {
         private val shouldStop: () -> Boolean,
     ) {
         private val tried = HashMap<StrokeKey, Probe?>()
+        private val windows = PocketEntry.Cache(layout.table)
         private var simulations = 0
         private var stopped = false
 
@@ -296,6 +298,7 @@ object RestTargetSolver {
                 route = route,
                 make = lazy(LazyThreadSafetyMode.NONE) {
                     ExecutionErrorModel.makeProbability(
+                        windows = windows,
                         table = layout.table,
                         targetBall = targetBall,
                         cueBallRadiusMeters = cue.radiusMeters,
@@ -409,6 +412,7 @@ object RestTargetSolver {
                 speedUnits = probe.speedUnits,
                 tip = probe.tip,
                 profile = profile,
+                windows = windows,
             ) ?: return null
             val uncertainty = evaluation.uncertainty
             val simulation = uncertainty.postShotSimulation ?: return null

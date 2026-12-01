@@ -2,9 +2,11 @@ package com.runout.engine.model
 
 import com.runout.engine.math.Vec2
 import com.runout.engine.physics.MotionPhysics
+import com.runout.engine.physics.PlayingSurface
 import com.runout.engine.physics.PostShotTableSimulation
 import com.runout.engine.physics.SpinPhysics
 import kotlin.math.PI
+import kotlin.math.round
 import kotlin.math.sqrt
 
 /**
@@ -35,13 +37,11 @@ enum class PocketKind { CORNER, SIDE }
  * - [facingAngleRad]: angle at each jaw tip between the cushion nose (pointing away from the pocket) and the facing
  *   (pointing into the pocket), measured through the cushion. `135°` for a corner and `90°` for a side pocket would
  *   make the facings parallel to the pocket axis; larger angles make them close in toward the back of the pocket.
- * - [shelfDepthMeters]: from the middle of the mouth to the edge of the hole, along [axisIntoPocket].
- * - [holeRadiusMeters]: radius of the hole the ball drops into.
- * - [jawToleranceSlow], [jawToleranceFast]: the clearance a ball's centre must keep from each jaw tip to drop, as a
- *   fraction of the ball radius, at or below [PocketPreset.SLOW_ARRIVAL_SPEED_MPS] and at or above
- *   [PocketPreset.FAST_ARRIVAL_SPEED_MPS] (linear in between). Below `1` a slow ball that brushes a facing still
- *   drops; above `1` a fast one that only just clears the point rattles out. See
- *   [com.runout.engine.physics.PocketGeometry.jawTolerance].
+ * - [shelfDepthMeters]: the slate between the mouth and the fall edge, measured from the middle of the mouth along
+ *   [axisIntoPocket] to the nearest point of the fall edge.
+ * - [holeRadiusMeters]: radius of the fall edge. Seen from above the slate ends in an arc of this radius around
+ *   [holeCenter], whose nearest point to the table lies on the pocket's axis at [shelfDepthMeters] behind the mouth.
+ *   A ball drops when its centre passes that arc ([com.runout.engine.physics.PocketGeometry.isPastFallEdge]).
  */
 data class PocketSpec(
     val id: PocketId,
@@ -51,8 +51,6 @@ data class PocketSpec(
     val facingAngleRad: Double,
     val shelfDepthMeters: Double,
     val holeRadiusMeters: Double,
-    val jawToleranceSlow: Double,
-    val jawToleranceFast: Double,
 ) {
     val kind: PocketKind
         get() = if (id == PocketId.SIDE_LEFT || id == PocketId.SIDE_RIGHT) PocketKind.SIDE else PocketKind.CORNER
@@ -63,22 +61,23 @@ data class PocketSpec(
     /** Middle of the mouth: inside the nose rectangle for a corner pocket, on the nose line for a side pocket. */
     val mouthCenter: Vec2 get() = (jawTipA + jawTipB) * 0.5
 
-    /** Centre of the hole, behind the nose line and outside the playing rectangle. */
+    /** Centre of the fall-edge arc, behind the nose line and outside the playing rectangle. */
     val holeCenter: Vec2 get() = mouthCenter + axisIntoPocket * (shelfDepthMeters + holeRadiusMeters)
 }
 
+/** [widths] snooker ball diameters, in metres rounded to a tenth of a millimetre. */
+private fun snookerBallWidths(widths: Double): Double =
+    round(widths * 2.0 * TableSpec.SNOOKER_BALL_RADIUS_METERS * 10_000.0) / 10_000.0
+
 /**
- * Pocket cuts. Dimensions follow the World Pool-Billiard Association tournament equipment specification where it
- * gives them (corner mouth 4.5-4.625 in, side mouth 5-5.125 in, facing angle 142° ± 1° corner and 104° ± 1° side,
- * shelf 1-2.25 in corner and 0-0.375 in side); the hole radius is not specified there and is an approximation.
+ * Pocket cuts: mouth, facing angle, shelf and fall-edge radius of the corner and side pockets. The sources and the
+ * reasoning behind every number are in `docs/research/physics.md` (Pockets: mouth, shelf and fall edge).
  *
- * The jaw tolerances (the last four values of every preset, 0.60 -> 1.05 for corners and 0.85 -> 1.10 for sides, with
- * the 1-4 m/s ramp of [SLOW_ARRIVAL_SPEED_MPS] and [FAST_ARRIVAL_SPEED_MPS]) are estimates: no measurement or published
- * value stands behind the numbers. They were chosen so that at a medium arrival speed the effective size of a pocket
- * is near the tip-to-tip mouth less about two inches, the usual rule of thumb; slow balls that brush a facing still
- * drop; the pocket tightens with speed (close to two-to-one between soft and firm shots at shallow angles, the
- * qualitative finding of Alciatore's effective-pocket-size analyses, not checked against their figures); corner
- * pockets forgive slow balls more than side pockets. Calibrating them against measured pocket sizes is owed.
+ * - Mouths, facing angles and shelves follow the World Pool-Billiard Association equipment specification where it
+ *   gives them (corner mouth 4.5-4.625 in, side mouth 5-5.125 in, facing angle 142° ± 1° corner and 104° ± 1° side,
+ *   shelf 1-2.25 in corner and 0-0.375 in side). Values outside or not given by it are estimates, marked per preset.
+ * - The fall-edge radii, 69.9 mm (2.75 in) for corners and 76.2 mm (3 in) for sides, are the model values of
+ *   Alciatore's pocket proofs (technical proofs 3.6 and 3.5); the specification gives none. Snooker's are estimates.
  */
 enum class PocketPreset(
     val cornerMouthMeters: Double,
@@ -89,34 +88,34 @@ enum class PocketPreset(
     val sideShelfMeters: Double,
     val cornerHoleRadiusMeters: Double,
     val sideHoleRadiusMeters: Double,
-    val cornerJawToleranceSlow: Double,
-    val cornerJawToleranceFast: Double,
-    val sideJawToleranceSlow: Double,
-    val sideJawToleranceFast: Double,
 ) {
-    /** WPA tournament cut: 4.5 in corners, 5 in sides, 142° / 104° facings, 1.75 in / 0.1875 in shelves. */
-    TOURNAMENT(0.1143, 0.1270, 142.0, 104.0, 0.0445, 0.0048, 0.058, 0.062, 0.60, 1.05, 0.85, 1.10),
-
-    /** Tighter "pro-cut" pockets: 4.25 in corners, 4.875 in sides, the deepest allowed shelves. */
-    PRO_CUT(0.1080, 0.1238, 143.0, 105.0, 0.0572, 0.0095, 0.056, 0.060, 0.60, 1.05, 0.85, 1.10),
-
-    /** Looser bar-box cut: 4.875 in corners, 5.375 in sides, shallow shelves. */
-    BAR_BOX(0.1238, 0.1365, 141.0, 103.0, 0.0254, 0.0, 0.060, 0.064, 0.60, 1.05, 0.85, 1.10),
+    /**
+     * WPA tournament cut: 4.5 in corners, 5 in sides, 142° / 104° facings, 1.75 in / 0.1875 in shelves (the corner
+     * shelf is a value inside the allowed range, an estimate).
+     */
+    TOURNAMENT(0.1143, 0.1270, 142.0, 104.0, 0.0445, 0.0048, 0.0699, 0.0762),
 
     /**
-     * Snooker, approximate: about 86 mm corners and 105 mm middles at the nose line, with the same straight-facing
-     * jaw model. Real snooker pockets have rounded cushion falls, which this model does not describe.
+     * "Pro-cut": the WPA minimum mouths, as for [TOURNAMENT], with the deepest allowed shelves (2.25 in corner,
+     * 0.375 in side) and facings 1° steeper (143° / 105°, the top of the allowed tolerance).
      */
-    SNOOKER(0.0860, 0.1050, 140.0, 100.0, 0.0300, 0.0100, 0.050, 0.055, 0.60, 1.05, 0.85, 1.10),
+    PRO_CUT(0.1143, 0.1270, 143.0, 105.0, 0.0572, 0.0095, 0.0699, 0.0762),
+
+    /**
+     * Looser bar-box cut: 4.875 in corners, 5.375 in sides, 141° / 103° facings, a 1 in corner shelf and none at the
+     * side. Mouths and angles are estimates; the corner shelf is the WPA minimum.
+     */
+    BAR_BOX(0.1238, 0.1365, 141.0, 103.0, 0.0254, 0.0, 0.0699, 0.0762),
+
+    /**
+     * Snooker, every value an estimate: corners 1.65 ball widths and middles 2 ball widths across at the nose line
+     * (86.6 mm and 105 mm for 52.5 mm balls), 140° / 100° facings, 30 mm / 10 mm shelves, fall-edge radii 64.2 mm and
+     * 70.0 mm. Real snooker pockets have curved jaws; straight facings approximate them.
+     */
+    SNOOKER(snookerBallWidths(1.65), snookerBallWidths(2.0), 140.0, 100.0, 0.0300, 0.0100, 0.0642, 0.0700),
     ;
 
     companion object {
-        /** At or below this arrival speed a pocket uses its slow jaw tolerance, m/s. */
-        const val SLOW_ARRIVAL_SPEED_MPS: Double = 1.0
-
-        /** At or above this arrival speed a pocket uses its fast jaw tolerance, m/s. */
-        const val FAST_ARRIVAL_SPEED_MPS: Double = 4.0
-
         /** Default cut for a table with balls of [ballRadiusMeters]: snooker for snooker balls, else tournament pool. */
         fun forBallRadius(ballRadiusMeters: Double): PocketPreset =
             if (ballRadiusMeters < 0.0275) SNOOKER else TOURNAMENT
@@ -341,8 +340,14 @@ data class TableSpec(
     }
 
     /**
-     * Returns true if a ball of [radius] centred at [pos] lies strictly on the playing surface
-     * without overlapping the cushion noses.
+     * The slate a ball's centre can reach on this table, the pocket mouths and shelves included: see [PlayingSurface].
+     * Worked out once per table, on first use.
+     */
+    val playingSurface: PlayingSurface by lazy(LazyThreadSafetyMode.PUBLICATION) { PlayingSurface(this) }
+
+    /**
+     * Returns true if a ball of [radius] centred at [pos] lies inside the cushion-nose rectangle without overlapping
+     * the cushion noses. The mouths and shelves of the pockets are not part of it; [playingSurface] includes them.
      */
     fun isWithinPlayableBounds(pos: Vec2, radius: Double = ballRadiusMeters): Boolean {
         return pos.x >= radius &&
@@ -435,8 +440,6 @@ data class TableSpec(
                 facingAngleRad = preset.cornerFacingAngleDeg * PI / 180.0,
                 shelfDepthMeters = preset.cornerShelfMeters,
                 holeRadiusMeters = preset.cornerHoleRadiusMeters,
-                jawToleranceSlow = preset.cornerJawToleranceSlow,
-                jawToleranceFast = preset.cornerJawToleranceFast,
             )
             fun side(id: PocketId, railY: Double, inwardY: Double): PocketSpec = PocketSpec(
                 id = id,
@@ -446,8 +449,6 @@ data class TableSpec(
                 facingAngleRad = preset.sideFacingAngleDeg * PI / 180.0,
                 shelfDepthMeters = preset.sideShelfMeters,
                 holeRadiusMeters = preset.sideHoleRadiusMeters,
-                jawToleranceSlow = preset.sideJawToleranceSlow,
-                jawToleranceFast = preset.sideJawToleranceFast,
             )
             return listOf(
                 corner(PocketId.HEAD_LEFT, Vec2(0.0, 0.0), 1.0, 1.0),

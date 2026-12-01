@@ -177,7 +177,7 @@ data class PlayerProfile(
         /** Default highest speed unit suggested by planners for an intermediate player (`9.5`, ~3.64 m/s). */
         const val DEFAULT_MAX_SUGGESTED_SPEED_UNITS: Double = 9.5
 
-        const val DEFAULT_AIM_ERROR_STD_RAD: Double = 0.0025
+        const val DEFAULT_AIM_ERROR_STD_RAD: Double = 0.0021
 
         /**
          * The stroke speed at which [aimErrorStdRad] is the cue-line spread, in m/s: the cue speed the make-probability
@@ -296,9 +296,9 @@ data class PlayerProfile(
             val clampedSpin = spinRating.coerceIn(1, 5)
 
             val (maxUnitsBase, aimBase, drawOffset) = when (experience) {
-                ExperienceLevel.BEGINNER -> Triple(8.0, 0.0059, -0.10)
+                ExperienceLevel.BEGINNER -> Triple(8.0, 0.0050, -0.10)
                 ExperienceLevel.INTERMEDIATE -> Triple(DEFAULT_MAX_SUGGESTED_SPEED_UNITS, DEFAULT_AIM_ERROR_STD_RAD, 0.0)
-                ExperienceLevel.ADVANCED -> Triple(MAX_SPEED_UNITS, 0.00155, 0.15)
+                ExperienceLevel.ADVANCED -> Triple(MAX_SPEED_UNITS, 0.00133, 0.15)
             }
 
             val maxSuggested = snapSpeedUnits(

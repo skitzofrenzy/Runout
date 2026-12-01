@@ -25,7 +25,5 @@ internal fun targetPocket(
         facingAngleRad = PI * 0.75,
         shelfDepthMeters = 0.0,
         holeRadiusMeters = 0.06,
-        jawToleranceSlow = 1.0,
-        jawToleranceFast = 1.0,
     )
 }

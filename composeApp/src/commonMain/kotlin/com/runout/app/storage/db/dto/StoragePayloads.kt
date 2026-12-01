@@ -41,8 +41,9 @@ data class PocketSpecDto(
     val facingAngleRad: Double,
     val shelfDepthMeters: Double,
     val holeRadiusMeters: Double,
-    val jawToleranceSlow: Double,
-    val jawToleranceFast: Double,
+    // Read from payloads saved before the pockets had real facings, and ignored: the jaws now decide what drops.
+    val jawToleranceSlow: Double = 0.0,
+    val jawToleranceFast: Double = 0.0,
 ) {
     fun toDomain(): PocketSpec = PocketSpec(
         id = PocketId.valueOf(id),
@@ -52,8 +53,6 @@ data class PocketSpecDto(
         facingAngleRad = facingAngleRad,
         shelfDepthMeters = shelfDepthMeters,
         holeRadiusMeters = holeRadiusMeters,
-        jawToleranceSlow = jawToleranceSlow,
-        jawToleranceFast = jawToleranceFast,
     )
 
     companion object {
@@ -65,8 +64,6 @@ data class PocketSpecDto(
             facingAngleRad = p.facingAngleRad,
             shelfDepthMeters = p.shelfDepthMeters,
             holeRadiusMeters = p.holeRadiusMeters,
-            jawToleranceSlow = p.jawToleranceSlow,
-            jawToleranceFast = p.jawToleranceFast,
         )
     }
 }

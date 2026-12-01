@@ -1129,8 +1129,9 @@ object SpinPhysics {
             muS = table.cloth.slidingFrictionMuS,
             muR = table.cloth.rollingResistanceMuR,
         )
+        // The ball has to reach the fall edge with speed to spare; a ball that dies on the shelf stays in the jaws.
         val dropDist = (
-            PocketGeometry.distanceToCaptureLine(aim.objectBallPos, aim.objectBallDirection, pocket, table.ballRadiusMeters)
+            PocketEntry.distanceToFallEdge(aim.objectBallPos, aim.objectBallDirection, pocket)
                 ?: aim.objectToPocketDistanceMeters
             ).coerceAtLeast(0.02)
         if (obMaxDist < dropDist) {
@@ -1313,16 +1314,15 @@ object SpinPhysics {
             table = table,
         )
         if (preImpact.state == ImpactSpinState.STOPPED_SHORT) {
-            val cueStop = clampCenterToBounds(
-                pos = aim.cueBallPos + aim.aimDirection * preImpact.travelledDistanceMeters,
-                table = table,
-                radius = ballRadiusMeters,
-            )
+            // As in the full simulation: the cue ball stops on the playing surface, in a pocket if its centre is past a
+            // fall edge there.
+            val surface = table.playingSurface
+            val cueStop = surface.constrain(aim.cueBallPos + aim.aimDirection * preImpact.travelledDistanceMeters, ballRadiusMeters)
             return CueBallTrajectory(
                 spin = preset,
                 points = listOf(aim.cueBallPos, cueStop),
                 initialDeflectionAngleRad = 0.0,
-                hitsScratchPocket = detectScratchOnSegment(aim.cueBallPos, cueStop, table.pockets, ballRadiusMeters)?.id,
+                hitsScratchPocket = surface.pocketAt(cueStop)?.id,
             )
         }
         return tracePathFromContact(
@@ -1360,25 +1360,6 @@ object SpinPhysics {
             rollingDeflectionAngleRad = post.rollingDeflectionAngleRad,
             obstacleBalls = obstacleBalls,
             maxCushions = maxBounces,
-        )
-    }
-
-    /** Pocket a ball rolling straight from [start] to [end] drops into, if any ([PocketGeometry.captureOnSegment]). */
-    private fun detectScratchOnSegment(
-        start: Vec2,
-        end: Vec2,
-        pockets: List<PocketSpec>,
-        ballRadiusMeters: Double,
-    ): PocketSpec? = PocketGeometry.captureOnSegment(start, end, pockets, ballRadiusMeters)?.takeIf { it.potted }?.pocket
-
-    private fun clampCenterToBounds(pos: Vec2, table: TableSpec, radius: Double): Vec2 {
-        val minX = radius.coerceAtMost(table.lengthMeters * 0.5)
-        val maxX = (table.lengthMeters - radius).coerceAtLeast(minX)
-        val minY = radius.coerceAtMost(table.widthMeters * 0.5)
-        val maxY = (table.widthMeters - radius).coerceAtLeast(minY)
-        return Vec2(
-            x = pos.x.coerceIn(minX, maxX),
-            y = pos.y.coerceIn(minY, maxY),
         )
     }
 }

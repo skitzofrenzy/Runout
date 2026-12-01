@@ -82,24 +82,23 @@ class PlannerInvariantsTest {
      */
     @Test
     fun aWideLandingCloudAcrossABlockerLowersTheReportedProbability() {
-        // Ball 1 is cut into the foot-left corner and the cue ball comes off two cushions toward the head end, where
-        // part of its landing cloud leaves a much worse shot on ball 2. The cue ball stands 1 cm toward the foot end of
-        // where the seed puts it: from the seed's own spot the best plan now opens with a three-cushion route whose
-        // landing holds position (the strike's spin and swerve with an elevated cue choose a different stroke there).
-        val seeded = randomLayout(572, (0..5).toList())
-        val table = TableLayout(
-            seeded.table,
-            seeded.balls.map { if (it.isCueBall) it.copy(position = it.position + Vec2(0.01, 0.0)) else it },
-        )
-        val plan = assertNotNull(MultiShotPlanner.planRunout(table, nineBall, profile, horizonShots = 2).firstOrNull())
-        val why = describe(plan)
-        assertPlanInvariants(plan, table, nineBall, why)
-        assertEquals(2, plan.steps.size, why)
-        val first = plan.steps.first()
-        val product = plan.steps.fold(1.0) { acc, s -> acc * s.uncertainty.makeProbability * (1.0 - s.uncertainty.scratchProbability) }
-        println("hold: ${PlannerScenarios.f2(first.positionHoldProbability)}, product ${PlannerScenarios.f2(product)}, reported ${PlannerScenarios.f2(plan.cumulativeRunoutProbability)}: $why")
-        assertTrue(first.positionHoldProbability < 0.8, "Precondition: the landing cloud loses position on ball 2: $why")
-        assertTrue(plan.cumulativeRunoutProbability < 0.8 * product, "Reported below the product of makes: $why")
+        // A first shot whose landing cloud loses position on the next ball (part of it leaves a much worse shot): the
+        // reported chance must fall below the product of the makes. Which random table gives such a plan depends on the
+        // strokes the planner prefers, so the first of a run of seeded tables that does is taken.
+        var checked = false
+        for (seed in 560 until 640) {
+            val table = randomLayout(seed, (0..5).toList())
+            val plan = MultiShotPlanner.planRunout(table, nineBall, profile, horizonShots = 2).firstOrNull() ?: continue
+            if (plan.steps.size != 2 || plan.steps.first().positionHoldProbability >= 0.8) continue
+            val why = "seed $seed: ${describe(plan)}"
+            assertPlanInvariants(plan, table, nineBall, why)
+            val product = plan.steps.fold(1.0) { acc, s -> acc * s.uncertainty.makeProbability * (1.0 - s.uncertainty.scratchProbability) }
+            println("hold: ${PlannerScenarios.f2(plan.steps.first().positionHoldProbability)}, product ${PlannerScenarios.f2(product)}, reported ${PlannerScenarios.f2(plan.cumulativeRunoutProbability)}: $why")
+            assertTrue(plan.cumulativeRunoutProbability < 0.8 * product, "Reported below the product of makes: $why")
+            checked = true
+            break
+        }
+        assertTrue(checked, "A seeded table has a first shot whose landing cloud loses position")
     }
 
     @Test

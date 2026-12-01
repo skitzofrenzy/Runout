@@ -2,6 +2,7 @@ package com.runout.engine.profile
 
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.ShaftType
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.planner.CueLineInterval
 import com.runout.engine.planner.ExecutionErrorModel
 import kotlin.math.abs
@@ -53,11 +54,12 @@ class MakeProbabilityNodesTest {
         for ((i, shot) in SyntheticShots.random(100, seed = 5).withIndex()) {
             val r = shot.layout.table.ballRadiusMeters
             val sigma = 0.002 + 0.0005 * (i % 7)
+            val window = PocketEntry.window(shot.layout.table, shot.geometricAim.objectBallPos, shot.pocket, r, 0.8)
             val direct = ExecutionErrorModel.directionalMakeProbability(
-                shot.geometricAim, shot.pocket, r, r, 0.8, sigma, shot.layout.balls,
+                shot.geometricAim, shot.pocket, r, r, window, sigma, shot.layout.balls,
             )
             val intervals = ExecutionErrorModel.directionalCueLineIntervals(
-                shot.geometricAim, shot.pocket, r, r, 0.8, shot.layout.balls,
+                shot.geometricAim, shot.pocket, r, r, window, shot.layout.balls,
             )
             assertEquals(direct, ExecutionErrorModel.cueLineIntervalMass(intervals, sigma), 1e-15, "shot $i")
         }

@@ -13,6 +13,7 @@ import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.AimGeometry
 import com.runout.engine.physics.DisplacedBallPath
 import com.runout.engine.physics.GhostBallAiming
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.PostShotTableSimulation
 import com.runout.engine.physics.SpinCompensatedAim
 import com.runout.engine.physics.SpinPhysics
@@ -328,6 +329,7 @@ object MultiShotPlanner {
 
         val initialProblemBalls = ProblemBallAnalyzer.analyzeProblemBalls(layout, rulesState)
         val context = SearchContext(
+            windows = PocketEntry.Cache(layout.table),
             profile = playerProfile,
             customTip = customFirstShotTip,
             customSpeedUnits = resolvedCustomSpeedUnits,
@@ -520,6 +522,8 @@ object MultiShotPlanner {
     private class LeafResult(val value: Double, val note: String?)
 
     private class SearchContext(
+        /** Entry windows of the table being planned, shared by every shot of the search. */
+        val windows: PocketEntry.Cache,
         val profile: PlayerProfile,
         val customTip: TipOffset?,
         val customSpeedUnits: Double?,
@@ -594,13 +598,20 @@ object MultiShotPlanner {
 
         private fun bestPotProbability(layout: TableLayout, targets: List<Ball>, at: Vec2, cueRadius: Double): Double {
             val cue = Ball(number = 0, position = at, radiusMeters = cueRadius)
-            var best = 0.0
+            // Only the best pot counts: shots whose bound cannot beat the best so far are not worked out.
+            val candidates = ArrayList<Triple<AimGeometry, PocketSpec, Double>>()
             for (target in targets) {
                 for (pocket in layout.table.pockets) {
-                    val aim = playableAim(layout, cue, target, pocket) ?: continue
-                    val p = HeatZoneGenerator.shotQuality(aim, pocket, profile.aimErrorStdRad, layout.balls)
-                    if (p > best) best = p
+                    val aim = playableAim(layout, cue, target, pocket, windows) ?: continue
+                    candidates += Triple(aim, pocket, HeatZoneGenerator.shotQualityUpperBound(aim, pocket, profile.aimErrorStdRad))
                 }
+            }
+            candidates.sortByDescending { it.third }
+            var best = 0.0
+            for ((aim, pocket, bound) in candidates) {
+                if (bound <= best) break
+                val p = HeatZoneGenerator.shotQuality(aim, pocket, profile.aimErrorStdRad, layout.balls, windows)
+                if (p > best) best = p
             }
             return best
         }
@@ -650,13 +661,27 @@ object MultiShotPlanner {
         val cue = Ball(number = 0, position = at, radiusMeters = cueRadius)
         class NextPot(val target: Ball, val pocket: PocketSpec, val aim: AimGeometry, val probability: Double)
 
-        val pots = ArrayList<NextPot>()
+        // Only the best LEAF_SHOTS_EXPANDED pots are expanded: a shot whose bound is below the one that many found so far
+        // cannot be among them, and is not worked out.
+        val candidates = ArrayList<NextPot>()
         for (target in rules.legalTargetBalls(layout)) {
             for (pocket in table.pockets) {
-                val aim = playableAim(layout, cue, target, pocket) ?: continue
-                val p = HeatZoneGenerator.shotQuality(aim, pocket, profile.aimErrorStdRad, layout.balls)
-                if (p > 0.0) pots += NextPot(target, pocket, aim, p)
+                val aim = playableAim(layout, cue, target, pocket, context.windows) ?: continue
+                candidates += NextPot(target, pocket, aim, HeatZoneGenerator.shotQualityUpperBound(aim, pocket, profile.aimErrorStdRad))
             }
+        }
+        candidates.sortByDescending { it.probability }
+        val pots = ArrayList<NextPot>()
+        for (candidate in candidates) {
+            if (pots.size >= LEAF_SHOTS_EXPANDED &&
+                candidate.probability < pots.sortedByDescending { it.probability }[LEAF_SHOTS_EXPANDED - 1].probability
+            ) {
+                break
+            }
+            val p = HeatZoneGenerator.shotQuality(
+                candidate.aim, candidate.pocket, profile.aimErrorStdRad, layout.balls, context.windows,
+            )
+            if (p > 0.0) pots += NextPot(candidate.target, candidate.pocket, candidate.aim, p)
         }
         if (pots.isEmpty()) return LeafResult(0.0, null)
         pots.sortWith(
@@ -789,7 +814,7 @@ object MultiShotPlanner {
         val pairs = ArrayList<PairCandidate>()
         for (target in targets) {
             for (pocket in pockets) {
-                val aim = playableAim(node.layout, cue, target, pocket) ?: continue
+                val aim = playableAim(node.layout, cue, target, pocket, context.windows) ?: continue
                 val makeBound = ExecutionErrorModel.makeProbabilityUpperBound(
                     aim, pocket, target.radiusMeters, cue.radiusMeters, slowestSpread,
                 )
@@ -811,6 +836,17 @@ object MultiShotPlanner {
             val pocket = pair.pocket
             val aim = pair.aim
             if (bound.excludes(prefix * pair.makeBound)) {
+                pruned = true
+                continue
+            }
+            // Once the ply has a bar to clear, the bound from the pair's own entry windows (dearer, and tighter than the
+            // mouth span's) may still rule the pair out before any stroke of it is tried.
+            if (bound.threshold > 0.0 && bound.excludes(
+                    prefix * ExecutionErrorModel.makeProbabilityUpperBound(
+                        aim, pocket, target.radiusMeters, cue.radiusMeters, slowestSpread, context.windows,
+                    ),
+                )
+            ) {
                 pruned = true
                 continue
             }
@@ -999,6 +1035,7 @@ object MultiShotPlanner {
             profile = context.profile,
             allowHighScratch = ply == 1 && context.allowHighScratchFirstShot,
             excludesMake = { make -> bound.excludes(prefix * make) },
+            windows = context.windows,
         )
         if (evaluation == null) return StrokeOutcome.Rejected
         if (evaluation.pruned) return StrokeOutcome.Pruned
@@ -1207,13 +1244,20 @@ object MultiShotPlanner {
         return breakout.takeIf { moved }
     }
 
-    internal fun playableAim(layout: TableLayout, cue: Ball, target: Ball, pocket: PocketSpec): AimGeometry? {
+    internal fun playableAim(
+        layout: TableLayout,
+        cue: Ball,
+        target: Ball,
+        pocket: PocketSpec,
+        windows: PocketEntry.Cache? = null,
+    ): AimGeometry? {
         val aim = GhostBallAiming.computeAimGeometry(
             cueBall = cue,
             objectBall = target,
             pocket = pocket,
             otherBalls = layout.balls,
             table = layout.table,
+            windows = windows,
         )
         if (!aim.isShotPlayable) return null
         if (abs(aim.cutAngleRadians) > MAX_CUT_ANGLE_RAD) return null
@@ -1227,7 +1271,8 @@ object MultiShotPlanner {
      * hard-shot limit ([legalAsPlanned]), and the scratch probability stays
      * below [MAX_SCRATCH_PROBABILITY]; the simulations stop as soon as one of these fails. When [excludesMake] says the
      * stroke's make probability (computed before any simulation) cannot reach the search's bound, the stroke is
-     * returned [ShotEvaluation.pruned] without being simulated.
+     * returned [ShotEvaluation.pruned] without being simulated. [windows] keeps the entry windows of the make
+     * probability for the next stroke on the same table.
      */
     internal fun evaluateShot(
         layout: TableLayout,
@@ -1240,6 +1285,7 @@ object MultiShotPlanner {
         profile: PlayerProfile,
         allowHighScratch: Boolean = false,
         excludesMake: (Double) -> Boolean = { false },
+        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
     ): ShotEvaluation? {
         val setup = setUpStroke(layout, cue, target, aim, speedUnits, tip, profile, allowHighScratch) ?: return null
         val cueSpeed = setup.cueSpeedMps
@@ -1254,6 +1300,7 @@ object MultiShotPlanner {
             tip = tip,
             playerProfile = profile,
             otherBalls = layout.balls,
+            windows = windows,
         )
         if (excludesMake(make)) return ShotEvaluation(compensated, null, cueSpeed, legal = false, pruned = true)
         val uncertainty = ExecutionErrorModel.evaluateShotUncertaintyIf(
@@ -1266,6 +1313,7 @@ object MultiShotPlanner {
             playerProfile = profile,
             keepNominal = { simulation -> allowHighScratch || legalAsPlanned(simulation, pocket, layout.table) },
             maxScratchProbability = if (allowHighScratch) Double.POSITIVE_INFINITY else MAX_SCRATCH_PROBABILITY,
+            windows = windows,
         ) ?: return null
         val legal = uncertainty.postShotSimulation?.let { legalAsPlanned(it, pocket, layout.table) } ?: false
         if (!allowHighScratch && !legal) return null
@@ -1632,6 +1680,7 @@ object MultiShotPlanner {
         var rules = initialRules
         var probability = 1.0
         val centerTip = TipOffset(sideRatio = 0.0, verticalRatio = 0.0)
+        val windows = PocketEntry.Cache(initialLayout.table)
         for (shot in 1..SELF_PLAY_MAX_SHOTS) {
             val targets = rules.legalTargetBalls(layout)
             if (targets.isEmpty()) break
@@ -1642,9 +1691,9 @@ object MultiShotPlanner {
             var bestEvaluation: ShotEvaluation? = null
             for (target in targets) {
                 for (pocket in layout.table.pockets) {
-                    val aim = playableAim(layout, cue, target, pocket) ?: continue
+                    val aim = playableAim(layout, cue, target, pocket, windows) ?: continue
                     val evaluation = evaluateShot(
-                        layout, cue, target, pocket, aim, greedySpeedUnits, centerTip, profile,
+                        layout, cue, target, pocket, aim, greedySpeedUnits, centerTip, profile, windows = windows,
                     ) ?: continue
                     val currentBest = bestEvaluation
                     if (currentBest == null || evaluation.stepProbability > currentBest.stepProbability) {

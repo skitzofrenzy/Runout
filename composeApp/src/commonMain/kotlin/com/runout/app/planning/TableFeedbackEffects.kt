@@ -10,9 +10,11 @@ import com.runout.engine.calibration.SavedTableProfile
 import com.runout.engine.calibration.TableSlopeMap
 import com.runout.engine.model.ClothParams
 import com.runout.engine.model.PlayerProfile
+import com.runout.engine.model.PocketKind
 import com.runout.engine.model.PocketPreset
 import com.runout.engine.model.TableKind
 import com.runout.engine.model.TableSpec
+import com.runout.engine.physics.PocketGeometry
 import com.runout.engine.profile.TableSpeedFeel as EngineTableSpeedFeel
 
 /**
@@ -96,9 +98,17 @@ internal object TableFeedbackEffects {
     /** The most characters a table name can hold. */
     const val NAME_MAX_LENGTH: Int = 40
 
-    /** The pool cuts from the tightest to the loosest pockets, by the width of their corner mouth. Snooker has one cut. */
+    /**
+     * The pool cuts from the tightest to the loosest pockets, by the width of their corner throat (the gap between the
+     * facings at the back of the cushion): pro-cut shares the tournament mouth but its steeper facings close it in more.
+     * Snooker has one cut.
+     */
     val poolPocketsTightToLoose: List<PocketPreset> =
-        PocketPreset.entries.filter { it != PocketPreset.SNOOKER }.sortedBy { it.cornerMouthMeters }
+        PocketPreset.entries.filter { it != PocketPreset.SNOOKER }.sortedBy { cornerThroatMeters(it) }
+
+    /** Width of the corner throat of a pool table cut as [preset] ([PocketGeometry.throatWidth]). */
+    fun cornerThroatMeters(preset: PocketPreset): Double =
+        PocketGeometry.throatWidth(TableSpec.defaultPockets(2.54, 1.27, preset = preset).first { it.kind == PocketKind.CORNER })
 
     /** The factor [speed] applies to the rolling resistance. */
     fun rollFactor(speed: TableSpeedFeel?): Double = when (speed) {

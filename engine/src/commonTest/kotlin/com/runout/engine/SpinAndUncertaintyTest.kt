@@ -569,18 +569,18 @@ class SpinAndUncertaintyTest {
         val closeBallPos = Vec2(2.10, 0.83)
         val farBallPos = Vec2(1.10, 0.55)
 
-        val slowClose = ExecutionErrorModel.pocketAcceptanceHalfAngleRadians(closeBallPos, footRight, r, arrivalSpeedMps = 1.0)
-        val fastClose = ExecutionErrorModel.pocketAcceptanceHalfAngleRadians(closeBallPos, footRight, r, arrivalSpeedMps = 4.0)
-        val slowFar = ExecutionErrorModel.pocketAcceptanceHalfAngleRadians(farBallPos, footRight, r, arrivalSpeedMps = 1.0)
+        val slowClose = ExecutionErrorModel.pocketAcceptanceHalfAngleRadians(table, closeBallPos, footRight, r, arrivalSpeedMps = 1.0)
+        val fastClose = ExecutionErrorModel.pocketAcceptanceHalfAngleRadians(table, closeBallPos, footRight, r, arrivalSpeedMps = 4.0)
+        val slowFar = ExecutionErrorModel.pocketAcceptanceHalfAngleRadians(table, farBallPos, footRight, r, arrivalSpeedMps = 1.0)
 
-        assertTrue(slowClose > fastClose, "Fast shots rattle jaws more and must have narrower acceptance half-angle")
+        assertTrue(slowClose > fastClose, "A fast ball comes back off a facing a slow one carries over the edge from")
         assertTrue(slowClose > slowFar, "Longer distance must narrow acceptance half-angle")
 
         val sideRight = table.pocketById(PocketId.SIDE_RIGHT)
         val straightSidePos = Vec2(1.27, 0.70)
         val shallowSidePos = Vec2(0.75, 1.04) // nearly same distance (~0.57m), shallow approach angle
-        val straightAngle = ExecutionErrorModel.pocketAcceptanceHalfAngleRadians(straightSidePos, sideRight, r, arrivalSpeedMps = 1.5)
-        val shallowAngle = ExecutionErrorModel.pocketAcceptanceHalfAngleRadians(shallowSidePos, sideRight, r, arrivalSpeedMps = 1.5)
+        val straightAngle = ExecutionErrorModel.pocketAcceptanceHalfAngleRadians(table, straightSidePos, sideRight, r, arrivalSpeedMps = 1.5)
+        val shallowAngle = ExecutionErrorModel.pocketAcceptanceHalfAngleRadians(table, shallowSidePos, sideRight, r, arrivalSpeedMps = 1.5)
         assertTrue(straightAngle > shallowAngle, "Shallow side-pocket approach must narrow acceptance half-angle")
     }
 

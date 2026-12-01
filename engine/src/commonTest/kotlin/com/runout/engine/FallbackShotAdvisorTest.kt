@@ -195,8 +195,9 @@ class FallbackShotAdvisorTest {
     /** More tables, with larger cuts at one or both contacts, so that the throw is not small. */
     private val throwHeavyLayouts: List<TableLayout> = listOf(
         comboLayout,
-        // The 3 is cut 52 degrees and runs about 0.71 m to the pocket: a firm stroke, but one that reaches.
-        layout(0 to (0.919 to 0.981), 2 to (1.719 to 0.591), 3 to (2.089 to 0.651)),
+        // The 3 is cut about 52 degrees and runs about 0.61 m to the pocket: a firm stroke, but one that carries it over
+        // the corner's shelf (from 0.1 m farther back it dies in the jaws).
+        layout(0 to (0.919 to 0.981), 2 to (1.719 to 0.591), 3 to (2.147 to 0.733)),
         layout(0 to (1.53 to 0.85), 2 to (1.82 to 1.07), 3 to (2.25 to 1.05)),
         layout(0 to (1.32 to 0.41), 2 to (1.47 to 0.35), 3 to (2.04 to 0.52)),
     )
@@ -389,7 +390,16 @@ class FallbackShotAdvisorTest {
             val blockers = tableLayout.objectBalls().filter { it.number != 1 }
             assertTrue(GhostBallAiming.isSegmentClear(cue.position, one.position, r, blockers), "table $index: precondition, a straight line to the 1")
             val advice = assertNotNull(FallbackShotAdvisor.advise(tableLayout, nineBall, profile), "table $index")
-            assertEquals(FallbackKind.KICK, advice.kind, describe(advice))
+            println("kick-or-safety table $index: ${describe(advice)}")
+            if (advice.kind == FallbackKind.SAFETY) {
+                // With real jaws one of these tables has a safety after all: check, by the planner's own simulated
+                // strokes, that the leave really gives the opponent no direct pot worth playing.
+                val leave = assertNotNull(advice.resultingLayout, "table $index: a safety comes with its leave")
+                val opponentMake = bestDirectMake(leave)
+                assertTrue(opponentMake == null || opponentMake < FallbackShotAdvisor.DIRECT_POT_FLOOR, "table $index: opponent make $opponentMake")
+            } else {
+                assertEquals(FallbackKind.KICK, advice.kind, describe(advice))
+            }
         }
     }
 

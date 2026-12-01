@@ -284,14 +284,15 @@ class CushionContactTest {
         val aim = GhostBallAiming.computeAimGeometry(cueBall, objectBall, table.pocketById(PocketId.SIDE_RIGHT), table = table)
         for (tip in listOf(TipOffset(0.3, 0.3), TipOffset(-0.3, 0.3), TipOffset(0.3, -0.3), TipOffset(0.0, 0.0))) {
             val path = SpinPhysics.traceCueBallPathWithSpin(aim, 5.0, tip, table, maxBounces = 3)
-            // A pocketed ball's path ends in the hole, behind the cushion line.
+            // A pocketed ball's path ends in the hole, behind the fall edge; every other point is on the slate, which
+            // takes in the pocket mouths.
             val onTable = if (path.hitsScratchPocket != null) path.sampledPoints.dropLast(1) else path.sampledPoints
             for (p in onTable) {
                 assertTrue(p.x.isFinite() && p.y.isFinite())
-                assertTrue(p.x in -1e-9..table.lengthMeters + 1e-9 && p.y in -1e-9..table.widthMeters + 1e-9)
+                assertTrue(table.playingSurface.fits(p, table.ballRadiusMeters), "path point $p is off the slate")
             }
             assertTrue(path.cushionContacts <= 3)
-            if (path.hitsScratchPocket == null) assertTrue(table.isWithinPlayableBounds(path.points.last()))
+            if (path.hitsScratchPocket == null) assertTrue(table.playingSurface.contains(path.points.last()))
         }
     }
 

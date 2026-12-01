@@ -403,10 +403,28 @@ class TableUpdateSessionTest {
         assertNull(update.moveBall(0, Vec2(cue.x + 0.1, cue.y)).foulEvidence())
     }
 
+    /**
+     * The cue ball and the 1-ball 30 cm apart in the middle of the table, the 9 out of the way: a soft stroke that only
+     * just reaches the 1 leaves every ball far closer to where it started than to any cushion.
+     */
+    private fun openMiddleTable(): TableLayout {
+        val table = SampleLayouts.nineBallThreeBallRunoutStart().layout.table
+        val radius = table.ballRadiusMeters
+        val middle = Vec2(table.lengthMeters / 2.0, table.widthMeters / 2.0)
+        return TableLayout(
+            table = table,
+            balls = listOf(
+                Ball(0, Vec2(middle.x - 0.30, middle.y), radius),
+                Ball(1, middle, radius),
+                Ball(9, Vec2(middle.x + 0.60, middle.y + 0.25), radius),
+            ),
+        )
+    }
+
     @Test
     fun aSoftMissWhereNoBallMovedFarEnoughToReachACushionIsSuggestedAsNoCushion() {
-        val state = planned()
-        val soft = assertNotNull(softStep(state), "the sample table has a speed that strikes the ball and reaches no cushion")
+        val state = planned(openMiddleTable())
+        val soft = assertNotNull(softStep(state), "the open table has a speed that strikes the ball and reaches no cushion")
 
         val evidence = softMiss(state, soft).foulEvidence()
 
@@ -415,7 +433,7 @@ class TableUpdateSessionTest {
 
     @Test
     fun noCushionIsNeverSuggestedAfterAMadeShot() {
-        val state = planned()
+        val state = planned(openMiddleTable())
         val soft = assertNotNull(softStep(state))
 
         assertNull(softMiss(state, soft).copy(made = true).foulEvidence())
@@ -423,13 +441,12 @@ class TableUpdateSessionTest {
 
     @Test
     fun noCushionIsNotSuggestedWhenABallMovedFurtherThanItsNearestCushion() {
-        val state = planned()
+        val state = planned(openMiddleTable())
         val soft = assertNotNull(softStep(state))
         val update = softMiss(state, soft)
-        // Put the cue ball on the far side of the table: it cannot have got there without meeting a cushion.
-        val cue = assertNotNull(state.focusLayout.cueBall())
-        val table = state.focusLayout.table
-        val far = Vec2(table.lengthMeters - cue.position.x, table.widthMeters - cue.position.y)
+        // Put the cue ball by the head-left corner: from the middle of the table it cannot have got there without
+        // travelling further than its distance to a cushion.
+        val far = Vec2(0.10, 0.10)
 
         assertNull(update.copy(layout = update.layout.withBallPosition(0, far)).foulEvidence())
     }

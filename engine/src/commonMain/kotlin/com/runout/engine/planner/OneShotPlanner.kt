@@ -11,6 +11,7 @@ import com.runout.engine.physics.AimGeometry
 import com.runout.engine.physics.CueBallPath
 import com.runout.engine.physics.CueBallSpinPreset
 import com.runout.engine.physics.GhostBallAiming
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.TableCollisionSimulator
 import com.runout.engine.physics.TrajectoryPath
@@ -77,6 +78,7 @@ object OneShotPlanner {
 
         val table = layout.table
         val tableCenter = Vec2(table.lengthMeters * 0.5, table.widthMeters * 0.5)
+        val windows = PocketEntry.Cache(table)
         val halfDiagonal = hypot(table.lengthMeters * 0.5, table.widthMeters * 0.5).coerceAtLeast(1e-6)
         val candidateScalesAndSpeeds = resolveCandidateSpeeds(
             defaultCueSpeedMps = defaultCueSpeedMps,
@@ -109,6 +111,7 @@ object OneShotPlanner {
                 val isSettingUpFinalBall = nextTargets.size == 1 &&
                     nextTargets.first().number == rulesState.gameType.requiredEndBallNumber
                 val bestCandidate = selectBestSpinAndSpeed(
+                    windows = windows,
                     cueBall = cueBall,
                     targetBall = targetBall,
                     pocket = pocket,
@@ -193,6 +196,7 @@ object OneShotPlanner {
         remainingLayout: TableLayout,
         nextTargets: List<Ball>,
         aimErrorStdRad: Double,
+        windows: PocketEntry.Cache,
     ): NextShotEvaluation? {
         if (nextTargets.isEmpty()) return null
         val table = remainingLayout.table
@@ -210,10 +214,11 @@ object OneShotPlanner {
                     pocket = nextPocket,
                     otherBalls = remainingLayout.balls,
                     table = table,
+                    windows = windows,
                 )
                 if (!nextAim.isShotPlayable) continue
 
-                val nextScore = HeatZoneGenerator.shotQuality(nextAim, nextPocket, aimErrorStdRad, remainingLayout.balls)
+                val nextScore = HeatZoneGenerator.shotQuality(nextAim, nextPocket, aimErrorStdRad, remainingLayout.balls, windows)
                 if (best == null || nextScore > best.score) {
                     best = NextShotEvaluation(
                         nextBallNumber = nextBall.number,
@@ -240,6 +245,7 @@ object OneShotPlanner {
         isSettingUpFinalBall: Boolean,
         playerProfile: PlayerProfile,
         candidateScalesAndSpeeds: List<Pair<Double, Double>>,
+        windows: PocketEntry.Cache,
     ): CandidateEvaluation? {
         var best: CandidateEvaluation? = null
         val positionWeight = if (isSettingUpFinalBall) FINAL_BALL_POSITION_BONUS_WEIGHT else POSITION_BONUS_WEIGHT
@@ -291,6 +297,7 @@ object OneShotPlanner {
                         remainingLayout = remainingLayout,
                         nextTargets = nextTargets,
                         aimErrorStdRad = playerProfile.aimErrorStdRad,
+                        windows = windows,
                     )
                 } else {
                     null
@@ -306,6 +313,7 @@ object OneShotPlanner {
                     tip = tip,
                     playerProfile = playerProfile,
                     otherBalls = layout.balls,
+                    windows = windows,
                 ).coerceAtLeast(MIN_MAKE_PROBABILITY)
                 val centreFactor = 0.90 + 0.10 * centerCloseness
                 val positionValue = if (bestNext != null) {

@@ -343,7 +343,9 @@ class ShotPathWaypointsTest {
 
     @Test
     fun scratchEndsWithScratchWaypointAndNoRestWaypoint() {
-        val shot = shoot(Vec2(1.20, 0.85), Vec2(2.20, 1.15), PocketId.FOOT_RIGHT, 3.5, tipFor(0.35))
+        // At 2.5 m/s the cue ball follows the object ball over the fall edge (at 3.5 m/s it meets a jaw facing and comes
+        // back out).
+        val shot = shoot(Vec2(1.20, 0.85), Vec2(2.20, 1.15), PocketId.FOOT_RIGHT, 2.5, tipFor(0.35))
         assertNotNull(shot.simulation.cueBallTrajectory.hitsScratchPocket, "scenario should scratch")
         assertEquals(PathWaypointKind.SCRATCH, shot.waypoints.last().kind)
         assertTrue(shot.waypoints.none { it.kind == PathWaypointKind.CUE_REST })

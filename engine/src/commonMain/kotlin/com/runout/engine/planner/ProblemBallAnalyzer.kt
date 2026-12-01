@@ -9,6 +9,7 @@ import com.runout.engine.model.PocketId
 import com.runout.engine.model.TableLayout
 import com.runout.engine.physics.CueBallTrajectory
 import com.runout.engine.physics.GhostBallAiming
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.PocketGeometry
 
 /** Why an object ball is hard to run out. */
@@ -67,15 +68,16 @@ object ProblemBallAnalyzer {
             val neighbours: List<Int>,
         )
 
+        val windows = PocketEntry.Cache(table)
         val assessments = inspected.map { ball ->
             val obstacles = objectBalls.filter { it.number != ball.number }
-            // A pocket counts when the ball can pass between its points (at the slow-ball clearance) and its line to the
-            // pocket's aim point is free of other balls.
+            // A pocket counts when the ball has a clean line over its fall edge and that line, to the pocket's aim
+            // point, is free of other balls.
             val pocketCount = table.pockets.count { pocket ->
-                PocketGeometry.entryWindow(ball.position, pocket, ball.radiusMeters, pocket.jawToleranceSlow).isOpen &&
+                PocketEntry.canPot(ball.position, pocket, ball.radiusMeters, windows = windows) &&
                     GhostBallAiming.isSegmentClear(
                         start = ball.position,
-                        end = PocketGeometry.aimPoint(ball.position, pocket, ball.radiusMeters),
+                        end = PocketGeometry.aimPoint(ball.position, pocket, ball.radiusMeters, windows = windows),
                         movingRadius = ball.radiusMeters,
                         obstacles = obstacles,
                     )

@@ -272,7 +272,7 @@ class TableFeedbackComposeUiTest {
         // Normal everywhere: the values of the table as it is.
         composeRule.onNodeWithText("μr 0.01").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("ec 0.75").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Tournament pockets, corner mouth 114 mm").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Tournament pockets, corner mouth 114 mm, throat 94 mm").performScrollTo().assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("Jump limit unchanged", substring = true).fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithText("No jump limit set").performScrollTo().assertIsDisplayed()
 
@@ -281,7 +281,7 @@ class TableFeedbackComposeUiTest {
         composeRule.onNodeWithText("Lively").performScrollTo().performClick()
         composeRule.onNodeWithText("ec 0.8").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Tight").performScrollTo().performClick()
-        composeRule.onNodeWithText("Pro-cut pockets, corner mouth 108 mm").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Pro-cut pockets, corner mouth 114 mm, throat 91 mm").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Sometimes jump").performScrollTo().performClick()
         composeRule.onNodeWithText("Jump limit speed 8", substring = true).performScrollTo().assertIsDisplayed()
     }

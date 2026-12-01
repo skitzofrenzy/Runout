@@ -672,16 +672,17 @@ class BallMotionAndContactTest {
             val second = TableCollisionSimulator.simulatePostImpact(layout, layout.balls[1], aim, 3.5, tip)
             assertEquals(first, second)
             for (ball in first.resultingLayout.balls) {
-                assertTrue(table.isWithinPlayableBounds(ball.position, r), "ball ${ball.number} left the table: ${ball.position}")
+                assertTrue(table.playingSurface.contains(ball.position, r), "ball ${ball.number} left the table: ${ball.position}")
             }
-            // Every point of every path is on the table, except the last point of a pocketed ball: the hole.
+            // Every point of every path is on the slate (the nose rectangle or a pocket's mouth up to its fall edge),
+            // except the last point of a pocketed ball: the hole.
             val cuePath = first.cueBallTrajectory.sampledPoints.let { if (first.cueBallTrajectory.hitsScratchPocket != null) it.dropLast(1) else it }
             val everyPath = listOf(cuePath) +
                 (listOfNotNull(first.targetBallTrajectory) + first.disturbedBalls)
                     .map { if (it.pocketedIn != null) it.sampledPoints.dropLast(1) else it.sampledPoints }
             for (path in everyPath) {
                 for (p in path) {
-                    assertTrue(p.x in -1e-9..table.lengthMeters + 1e-9 && p.y in -1e-9..table.widthMeters + 1e-9)
+                    assertTrue(table.playingSurface.fits(p, r), "path point $p is off the slate")
                 }
             }
         }
