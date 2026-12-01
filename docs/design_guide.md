@@ -819,3 +819,171 @@ The core shell, edge-to-edge layout, real photo entry, `Simple` / `Pro` planner 
 11. `Reset Rack` or discarding unsaved work requires confirmation (and/or Undo) and never fires accidentally.
 12. All `commonMain` Compose primitives compile for both Android and iOS targets cleanly.
 13. Every `−` / `+` stepper and every slider uses the shared `RunoutStepper` / `RunoutSlider` (§8): buttons without a step value, and a value magnifier above the thumb while dragging.
+
+---
+
+## 11. Loading and Progress ("Is It Working?")
+
+> **Rule:** whatever the player starts and then has to wait for says so, in a few plain words, next to the thing that is changing. A wait is never silent, never blocks the screen, and never shows a message that is only true when the work is done.
+
+One shared loader component is used by every screen, so a wait looks, reads and sounds the same everywhere. The planner, the photo scan, the run-out simulation, the stats and the share-in all use it; each screen only chooses a variant and a phrase from the tables below.
+
+### Principles
+
+1. **Say what is happening.** Every wait that lasts longer than the show delay (below) carries a phrase from *Phrases*. A spinner with no words is not enough, and words with no spinner (plain text in a hint line) are not enough either.
+2. **Never block.** A loader takes no input except its own `Cancel` or `Stop`. The rest of the screen stays usable and `Back` works; work that is no longer wanted is dropped, not waited for (moving a ball while the plan is being worked out replaces that plan).
+3. **Never say something untrue while waiting.** An empty-state message (*"No open legal pots found…"*, *"Rack complete"*, a missing-data card) is shown only when the work has finished and found nothing. While the work runs, the loader is shown in its place.
+4. **One phrase per wait.** A wait has one phrase. When it has stages that the player can tell apart (reading a photo, then finding the table in it) the visible phrase may change, but TalkBack announces only the first.
+5. **A wait is not a warning.** The loader uses `PrimaryCyan` (spinner) and `TextSecondary` (phrase). `WarningAmber` stays for warnings (§8); it is not used for "planning…".
+6. **End every wait in a visible state:** the result, the screen's existing one-line failure message, or *stopped* after a `Cancel`. A loader never just disappears.
+
+### Variants
+
+| Variant | Use it when | Look | Where it sits |
+|---|---|---|---|
+| **Inline** | Part of a screen is being updated and the rest is still valid: a figure, a line, a row | `16 dp` `CircularProgressIndicator`, `2 dp` stroke, `PrimaryCyan`; `4 dp` (`SpaceMicro`) gap; phrase in `labelMedium` (`bodySmall` in a step-bar line), `TextSecondary`, `maxLines = 1`, ellipsis. Height of the row it joins; it never changes that row's height | Beside the label of the figure it updates (*Run-out chance ⟳*), or in the hint row under the table |
+| **Card** | A card, a strip or a block has no content yet, or all of it is being replaced | `24 dp` spinner, `2.5 dp` stroke, `12 dp` (`SpaceCard`) gap, phrase in `bodyMedium`, `TextPrimary`, up to 2 lines. Determinate: a `LinearProgressIndicator` (`4 dp` high, full width, `PrimaryCyan` on `SurfaceHigh`) under a line *"X of N"*. The loader fills the content area at the height of the content it replaces (or `96 dp`, whichever is larger), inside the card's `16 dp` padding, so nothing jumps when the result lands | The card's content area; or, when the wait belongs to no card (a photo being read), a full-width `SurfaceMid` strip under the top bar (`12 dp` radius, `16 dp` padding, at least `56 dp` high) |
+| **Screen** | A route has nothing to show until the work ends. Rare: used only where there is no content to keep (the first load of `My Stats & Training`) | `40 dp` spinner, `3 dp` stroke, phrase in `titleSmall` (14 sp, SemiBold) `TextPrimary`, `12 dp` below it; centred in the content area, under the top bar | The top bar and `← Back` stay; no scrim, no full-screen dialog, bottom bar rules unchanged (§5) |
+
+```
+INLINE (step bar, plan on a changed table)      INLINE (stale figure kept, same table)
+ Make 82% Easy • Position 74% Med                Make 82% Easy • Position 74% Med
+ Run-out chance  ⟳ Planning…                      Run-out chance 42 %      (dimmed to 60 %, ⟳ Re-planning…)
+
+CARD (shot card, no plan yet)                    CARD (determinate, Pro)
++------------------------------------------+     +------------------------------------------+
+| Recommended Shot                         |     | Simulate Run-Out Rate                    |
+|                                          |     | Playing racks: 38 of 100                 |
+|  ⟳  Planning…                            |     | [=============------------------------]  |
+|                                          |     | ( Cancel )                          48 dp |
++------------------------------------------+     +------------------------------------------+
+```
+
+**Choosing the variant.** Ask what is changing: one figure or line → inline; a whole card → card; a whole route → screen. When in doubt, the smaller one. A loader never grows to cover content that is still valid.
+
+### Timing
+
+| Rule | Value | Why |
+|---|---|---|
+| **Show delay** (a wait the player did not start with a button, or a short one) | `300 ms` from the action (the planner's own `150 ms` drag debounce is inside it) | A one-shot plan takes about `50 ms` on a phone and a three-shot plan about `650 ms`; the first never shows a loader, the second shows one for about a third of a second. A loader that flashes for `80 ms` is worse than none. |
+| **Show at once** | `0 ms` | Work the player started with a button and knows is long: `Simulate 100 racks`, `Find table`, `Freeze`, a chosen photo. The button press needs an answer now; the button shows its busy state and the loader appears on the same frame. |
+| **Minimum show time** once a loader is visible | `400 ms` | So the phrase can be read. It applies to the spinner and its phrase only: a **card** or **screen** loader stays up for the rest of the `400 ms` and then crossfades (`150 ms`) to the result; an **inline** loader leaves at once (`150 ms` fade) and the figure beside it updates immediately, so a result is never held back for the loader. |
+| **Fade** | in `150 ms`, out `150 ms` | With system animations off, both are instant (*Reduced motion*). |
+| **Long wait** | at `8 s` the phrase becomes *"Still …"* (*Still planning…*, *Still finding the table…*, *Still reading the photo…*) | A planning search on a crowded rack can take several seconds on a phone and the photo read from another app can take up to `15 s`. The change is announced once. Determinate loaders do not change their phrase; their count moves. |
+| **Reserved slot** | the loader sits where the result will be | The row, card or strip keeps its size, so the layout never shifts when the loader comes and goes. |
+
+**What the old figure does while it waits.** The rule is: keep what is still true, say what is not.
+
+| Situation | The figure on screen | The loader |
+|---|---|---|
+| The **table changed** (a ball moved, a new layout, game, table, photo or profile): the old plan belongs to another table | **Replaced.** Lines, shot card figures, the run-out chance and the miss line are hidden, as the plan already is (§9.B) | Card loader in the shot card (*Planning…*, never *"No open legal pots found…"*); inline loader at the run-out chance (label kept, figure replaced) and in the hint row |
+| An **edit of the focused shot** (spin, speed, pocket, route) or a plan length change: the plan on the table is still valid | **Kept and dimmed to 60 %** (`Make`, `Position`, the run-out chance, the shot card's numbers). `TextPrimary` at 60 % keeps `6.2:1` on `SurfaceMid`, so it stays readable | Inline *Re-planning…* in the hint row and at the run-out chance. `Prev`, `Next` and `Played ›` stay disabled as today; the loader is their reason |
+| **Full rack** adding shots to a valid window | **Kept**, the strip grows | Inline line under the strip (below) |
+| **My Stats** table filter changes | **Kept and dimmed**; the new numbers replace them | Inline at the top of the first card |
+| **Aim fit** (*Use my stats*, Pro aim error) | The row or card keeps its text | Inline *Working out your accuracy…* inside the row (§9.F) or card |
+| **Simulation** | There is no earlier result: any change of its inputs already clears it (§9.B) | Card, determinate |
+
+### Phrases
+
+Plain words, present tense, one **…** (U+2026, never three dots), sentence case. Inline phrases fit in about 28 characters; card phrases in about 6 words. Words that say nothing are not used (*Analyzing*, *Processing*, *Calculating*, *Computing*, *Optimizing*); the verb says what the player would say (*Planning*, *Finding*, *Reading*, *Saving*). *Run-out* keeps its hyphen.
+
+| # | Operation | Phrase (exact copy) | Variant | Count shown | Cancel | Place |
+|---|---|---|---|---|---|---|
+| 1 | The first plan, or a new plan after the table changed (new layout, moved ball, game, table, photo, saved table, **Continue**, a drill loaded) | **Planning…** | Card (shot card), inline (hint row, run-out chance) | none | none: any new action replaces it | Shot card; hint row under the table; step bar |
+| 2 | A plan on screen being redone after an edit of the focused shot, a pocket change or a plan length change | **Re-planning…** | Inline | none | none | Hint row; run-out chance; step bar |
+| 3 | **Next** / **Prev** | **Planning…** | Inline | none | none | Hint row; the buttons stay disabled |
+| 4 | Full rack adding the rest of the rack | **Planning the rest of the rack…** | Inline, determinate text in Pro | Pro: *"Planning the rest of the rack… 6 of 9"* (shots planned of balls to play) | **Stop** (below) | Under the step strip; Simple and Pro, Plan and fullscreen |
+| 5 | Choosing where the cue ball stops | **Working it out…** | Inline | none | A new drag | Step-bar line and the *Your stop* block (§9.B) |
+| 6 | `Simulate 100 racks` (Pro) | **Playing racks: 38 of 100** | Card, determinate | `X of 100` and a progress bar | **Cancel** | The `Simulate Run-Out Rate` card; the collapsed summary reads the same text |
+| 7 | Reading a photo that was picked, taken or shared (decode) | **Reading the photo…** | Card (strip under the top bar) | none | **Back** (shared: **Cancel**, below) | Photo scan Step 1, drill guide Step 1; for a shared photo, the strip over whatever screen is open |
+| 8 | Finding the table and balls in the photo | **Finding the table and balls…** | Card | none | **Back** | Photo scan Step 1, drill guide Step 1, same strip as 7; 7 and 8 are one wait: the phrase changes, the strip stays |
+| 9 | Re-finding the balls after a corner was moved | **Updating balls…** | Inline | none | A new corner move | Step 2, in the line under the photo that carries the corner checks |
+| 10 | Tap on the photo to look for a missed ball | **Looking for a ball…** | Inline | none | none (further taps wait) | The existing line at the top of the photo card (replaces *"Scanning tapped area for missed balls..."*) |
+| 11 | Live camera starting | **Starting the camera…** | Card, over the preview | none | **Back** | Centred over the black preview |
+| 12 | Live view: `Find table` / `Freeze` | **Finding the table…** / **Freezing the view…** | Inline | none | none | Under the buttons (replaces *"Reading the camera picture…"*) |
+| 13 | My Stats, first load | **Working out your numbers…** | Screen | none | **Back** | Content area of `My Stats & Training` |
+| 14 | My Stats, table filter changed | **Working out your numbers…** | Inline | none | A new filter | Above the first card; numbers dimmed |
+| 15 | Aim error and *Use my stats* fit | **Working out your accuracy…** | Inline | none | none | The `Use my stats in plans` row; the Pro aim-error card |
+| 16 | Saved tables on Home and in Calibration, first read | **Loading tables…** | Inline | none | none | Header of the saved tables card |
+| 17 | The sample calibration of a chosen preset | **Working out the table…** | Card | none | **Back** | Calibration card |
+
+**Reserved copy** for work that is under the show delay today, to use if a measurement on a phone says otherwise: **Saving…** (table notes, a recorded shot, a saved table), **Deleting…** (shot history), **Loading…** (the feedback sheet), **Loading table…** (a stored table, if restoring it ever leaves the preferences store), **Building the replay…** (the 3D player), **Working out advice…** (snooker coach). The loader is added only when the work measures above `300 ms`; until then a spinner would be the flash this section forbids.
+
+**Simple and Pro.** The phrase is identical in both modes. Pro adds a number only where the work has a count it can state truthfully: *"6 of 9"* for Full rack, *"X of 100"* for the simulation. Simple never shows a count, so it keeps its three-metric limit (§7). The phrase never carries units, seconds or percentages, and there is no remaining-time estimate: the planner and the simulation speeds differ too much between phones to promise one.
+
+### Cancel and Stop
+
+Long work the player can walk away from gets a button; short work does not. The word says what happens: **Cancel** throws the work away, **Stop** keeps what is done.
+
+| Work | Button | What it does | Notes |
+|---|---|---|---|
+| `Simulate 100 racks` | **Cancel** (existing) | Stops all four parts at their next check and drops the result; the card returns to its start state | `48 dp`, outlined, full width under the bar; also fired by any change of table, rules, player or mode |
+| Photo shared to Runout, while it is read | **Cancel** | Gives the read up and leaves the player where they were; no snackbar | A `48 dp` text button at the right of the strip; shown from the start because the read can take up to `15 s` |
+| Full rack, while it adds shots | **Stop** | Keeps the shots planned so far and ends the growing of this plan; the line becomes *"Planned 6 shots"* | A `48 dp` text button at the right of the line, shown when the wait passes `3 s`. Pressing `Next` or moving a ball already ends it, so **Stop** is for the player who wants the plan to stay still |
+| Planning (1-3), stop choice, photo steps, stats, fits | none | A new action replaces the work; **Back** leaves the screen and drops it | The loader is never a modal: nothing here needs a button because nothing here blocks |
+
+`Back` always works. Leaving a screen ends the work that belongs to it. After **Cancel** or **Stop** the live region says *"Stopped"* once.
+
+### Accessibility (TalkBack and VoiceOver)
+
+- The phrase is a **polite live region** (`LiveRegionMode.Polite`) on one merged node with the spinner; the spinner itself is hidden from the accessibility tree. The node's text is the phrase, so TalkBack reads *"Planning"*, not *"Progress indicator"*.
+- **Announced once per wait**, and only when the loader actually appears (after the show delay), so waits that never showed a loader never speak. Changes of count inside one wait (*"7 of 100"*) are not in the live region. A re-plan that follows another within `5 s` is not announced again, so moving several balls does not chatter.
+- A determinate loader exposes `ProgressBarRangeInfo` (`0..N`), so exploring it reads *"Playing racks, 38 of 100"*; it announces at the start, at half way and at the end.
+- **The result is announced by the result's own line** (the run-out line, the stop result, *"Simulated: 38 % ± 5 …"*, the photo's ball list), which are already live regions (§9.B). The loader does not repeat it. When the work fails, the existing one-line message is the announcement; when it is cancelled, *"Stopped"*.
+- A control that is disabled because of the wait is read as disabled (§8) and the loader beside it is the reason. Dimmed figures keep their text; their state description adds *"updating"* while they are stale.
+- Focus never moves to a loader and is never trapped in one.
+
+### Reduced motion
+
+With the system's animations turned off (Android `animator_duration_scale = 0`, iOS Reduce Motion), nothing rotates or fades.
+
+| Piece | Normal | Reduced |
+|---|---|---|
+| Indeterminate spinner | Rotating `CircularProgressIndicator` | A **static ring** (a `270°` arc, same size, stroke and colour, no rotation) beside the phrase; the phrase, ending in **…**, carries the meaning |
+| Determinate bar | Animated fill | The bar still moves to each new value in steps (a value change is information, not decoration) with no easing |
+| Fade in / out and the card-to-result crossfade | `150 ms` | Instant swap; the `400 ms` minimum show time still applies |
+| Dimming of stale figures | `150 ms` fade to `60 %` | Instant `60 %` |
+
+### Narrow screens and large text
+
+- At `360 dp` an inline phrase is one line with an ellipsis, and the spinner and the label it belongs to stay on one line: the label is cut before the spinner is. A card phrase wraps to two lines and the spinner stays aligned with the first.
+- At `200 %` font scale a card loader grows in height, an inline loader moves below its label (spinner left, phrase beside it, wrapping), and `Cancel` / `Stop` keep their `48 dp` height and wrap under the phrase at full width.
+- The strip under the top bar is inside `WindowInsets.safeDrawing` and never overlaps the bar, the drawer button or the bottom bar. In landscape on a phone it is one line high.
+- Loaders add no horizontal scrolling and no new chip row (§7).
+
+### Where each wait sits (Plan screen)
+
+```
++---------------------------------------+
+| [=] Plan     [Simple|Pro]  [Cam] [:]  |
+| [8-Ball • Solids v]  [Edit Balls (7)] |
+| +-----------------------------------+ |
+| |        HERO POOL TABLE            | |
+| +-----------------------------------+ |
+|  ⟳ Re-planning…        [Reset Defaults]|  <- hint row (36 dp): the phrase replaces the hint
+| [<Prev]  Shot 1 · balls 1–3  [Next>]  |
+|   Make 82% Easy • Position 74% Med    |
+|   Run-out chance  ⟳ Re-planning…      |  <- label kept, figure replaced or dimmed
+|   Planning the rest of the rack…  6 of 9 · Stop  <- Full rack only
+| +-----------------------------------+ |
+| |  ⟳  Planning…                     | |  <- only when no plan is on screen
+| +-----------------------------------+ |
++---------------------------------------+
+```
+
+In fullscreen the same inline loader replaces the amber `• Planning…` mark in the top HUD pill and `• Updating…` in the bar; the pill keeps its height. On the Photo Scan Step 1 the strip *Reading the photo…* → *Finding the table and balls…* sits where the *"Analyzing table photo…"* card sits now, and the source buttons stay disabled under it.
+
+### Acceptance checks (loading)
+
+1. No wait that lasts longer than `300 ms` is silent: each shows a variant and a phrase from the table.
+2. A table change never shows *"No open legal pots found…"* (or any empty-state line) while the plan is being worked out; it shows **Planning…**.
+3. The phrase is one **…** (U+2026), uses no word from the avoid list and is identical in Simple and Pro.
+4. A result that arrives in under `300 ms` shows no loader at all; one that arrives later keeps its loader for at least `400 ms` (card and screen) or leaves it at once (inline).
+5. Every loader is a polite live region announced once; a determinate one exposes its range; **Cancel** / **Stop** are at least `48 × 48 dp`.
+6. With animations off, no spinner rotates and no fade runs.
+7. At `360 dp` and `200 %` font scale nothing clips, scrolls sideways or overlaps the top bar.
+8. `WarningAmber` is not used for a wait; the loader is `PrimaryCyan` and `TextSecondary` / `TextPrimary`.
+
+### Out of scope
+
+The silent auto-save of the table in use (§5), work under the show delay (*Reserved copy* above), and anything the system draws (the photo picker, the camera app, the permission dialogs). A wait that has no loader today and is listed in *Phrases* is added to the screen it belongs to with this component, not with a new one.

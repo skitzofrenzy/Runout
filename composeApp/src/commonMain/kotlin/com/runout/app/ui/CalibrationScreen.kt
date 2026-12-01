@@ -98,6 +98,7 @@ fun CalibrationScreen(
     sampleProfileIds: Set<String> = emptySet(),
     onSaveProfile: ((SavedTableProfile) -> Unit)? = null,
     onTableFeedback: ((SavedTableProfile) -> Unit)? = null,
+    tablesLoading: Boolean = false,
 ) {
     val sessions = remember { SampleCalibrationSessions.allSessions() }
     val tiltController = remember { PlatformTiltSensorController() }
@@ -124,6 +125,7 @@ fun CalibrationScreen(
             sampleProfileIds = sampleProfileIds,
             onApplyProfile = onSelectOrSaveProfile,
             onTableFeedback = onTableFeedback,
+            tablesLoading = tablesLoading,
         )
 
         if (selectedPreset != null) {
@@ -223,6 +225,7 @@ private fun SavedTableProfilesCard(
     sampleProfileIds: Set<String>,
     onApplyProfile: (SavedTableProfile) -> Unit,
     onTableFeedback: ((SavedTableProfile) -> Unit)?,
+    tablesLoading: Boolean,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -247,11 +250,17 @@ private fun SavedTableProfilesCard(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Text(
-                    text = "Multi-table memory",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                // The saved tables are read after the first frame; until they are in, the count above is not final.
+                val loading = rememberLoaderState(waiting = tablesLoading)
+                if (loading.shown) {
+                    InlineLoader(state = loading, phrase = LoadingPhrases.LOADING_TABLES, announceKey = "tables")
+                } else {
+                    Text(
+                        text = "Multi-table memory",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             savedProfiles.forEach { profile ->

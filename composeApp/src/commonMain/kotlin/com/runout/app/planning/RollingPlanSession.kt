@@ -283,6 +283,8 @@ internal class RollingPlanSession(
 
     private var stopsOutstanding by mutableIntStateOf(0)
 
+    private var steppingOutstanding by mutableIntStateOf(0)
+
     /** The last planned state, or `null` before the first plan and while planning is not possible. */
     var state: RollingPlanState? by mutableStateOf(null)
         private set
@@ -320,6 +322,10 @@ internal class RollingPlanSession(
     /** True from a [PlanCommand.ChooseStop] or [PlanCommand.PickStop] until the planner has caught up with it. */
     val isChoosingStop: Boolean
         get() = stopsOutstanding > 0
+
+    /** True from a Next or Prev ([PlanCommand.Advance], [PlanCommand.Back]) until the planner has caught up with it. */
+    val isStepping: Boolean
+        get() = steppingOutstanding > 0
 
     /** Direct pots from the focused table, for the single-shot views. */
     var rankedShots: List<ShotRecommendation> by mutableStateOf(emptyList())
@@ -409,7 +415,7 @@ internal class RollingPlanSession(
                 stopsOutstanding += 1
             }
             is PlanCommand.PickStop -> stopsOutstanding += 1
-            PlanCommand.Advance, PlanCommand.Back -> Unit
+            PlanCommand.Advance, PlanCommand.Back -> steppingOutstanding += 1
         }
         outstanding += 1
         queue.trySend(Queued(generation, command))
@@ -465,6 +471,7 @@ internal class RollingPlanSession(
         }
         outstanding = 0
         stopsOutstanding = 0
+        steppingOutstanding = 0
         chosenStops = emptyMap()
         state = null
         dropEstimate()
@@ -629,6 +636,9 @@ internal class RollingPlanSession(
                 if (batchGeneration == generation) {
                     outstanding = (outstanding - live.size).coerceAtLeast(0)
                     stopsOutstanding = (stopsOutstanding - live.count { it is PlanCommand.Stop }).coerceAtLeast(0)
+                    steppingOutstanding = (
+                        steppingOutstanding - live.count { it == PlanCommand.Advance || it == PlanCommand.Back }
+                        ).coerceAtLeast(0)
                     if (outstanding == 0) pendingEdit = null
                     // No restart came in while this batch ran, so the last one has been planned (or has failed, which
                     // leaves the plan before it on screen).

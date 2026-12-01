@@ -2,6 +2,14 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.10.3] - 2026-12-01
+
+### Improved
+- **Loaders Everywhere:** Whenever something takes time, Runout now shows a small loader with a word or two saying what it is doing, such as *Planning…*, *Re-planning…*, *Reading the photo…* or *Starting the camera…*. Quick results show no loader at all; a long wait says *Still …*; figures that are being worked out again are dimmed until the new ones arrive. Screen readers hear each wait once.
+
+### Fixed
+- **No More False "No Pot" Message:** After you moved a ball, the shot card could say there was no legal pot while the plan was still being worked out. It now shows *Planning…* until the plan is ready.
+
 ## [0.10.2] - 2026-12-01
 
 ### Improved

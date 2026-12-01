@@ -20,6 +20,14 @@ data class ImportedPhotoFrame(
 interface PlatformPhotoPickerState {
     val supportsCameraCapture: Boolean
     val supportsGalleryImport: Boolean
+
+    /**
+     * True while a photo that was picked or captured is being read into memory, between the system picker or camera app
+     * closing and the photo arriving (or failing). Nothing else shows that work, so the screen that owns the picker does.
+     */
+    val isDecoding: Boolean
+        get() = false
+
     fun launchCamera()
     fun launchGallery()
 }

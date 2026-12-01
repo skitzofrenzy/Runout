@@ -528,6 +528,10 @@ class ChooseStopHandleComposeUiTest {
             }
         }
         composeRule.waitForIdle()
+        // The loader appears once the work has lasted past the show delay.
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.onAllNodesWithText("Working it out…").fetchSemanticsNodes().size == 2
+        }
         composeRule.onAllNodesWithText("Working it out…").assertCountEquals(2)
 
         ui = ChosenStopUi(

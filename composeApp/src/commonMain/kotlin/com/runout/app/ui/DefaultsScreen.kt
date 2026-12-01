@@ -217,6 +217,7 @@ internal fun DefaultsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    workingPhrase: String? = null,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -239,11 +240,23 @@ internal fun DefaultsSwitchRow(
             Spacer(modifier = Modifier.width(RunoutSpacing.Element))
             Switch(checked = checked, onCheckedChange = null, enabled = enabled)
         }
-        Text(
-            text = description,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        // Work that is going on for this row is said under its title, before the line that explains it.
+        if (workingPhrase != null) {
+            InlineLoader(
+                waiting = true,
+                phrase = workingPhrase,
+                announceKey = "accuracy",
+                style = MaterialTheme.typography.bodySmall,
+                reservedHeight = 20.dp,
+            )
+        }
+        if (description.isNotEmpty()) {
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -286,8 +299,8 @@ internal fun useMyStatsDescription(checked: Boolean, fitShots: Int?, working: Bo
     fitShots != null && checked -> "Using your aim from $fitShots shots"
     fitShots != null -> "Plan with how accurately you really play, worked out from $fitShots recorded shots, " +
         "instead of the answers you gave at setup."
-    working && checked -> "$WORKING_OUT_ACCURACY_TEXT Until then plans use your answers."
-    working -> WORKING_OUT_ACCURACY_TEXT
+    working && checked -> "Until then plans use your answers."
+    working -> ""
     checked -> "$NEEDS_SHOTS_FOR_STATS_TEXT. Until then plans use your answers."
     else -> NEEDS_SHOTS_FOR_STATS_TEXT
 }
@@ -296,7 +309,7 @@ internal fun useMyStatsDescription(checked: Boolean, fitShots: Int?, working: Bo
 internal const val NEEDS_SHOTS_FOR_STATS_TEXT: String = "Record ${AimErrorEstimator.MIN_RECORDS} shots to use this"
 
 /** What the "Use my stats in plans" row says while the fit is being worked out from enough recorded shots. */
-internal const val WORKING_OUT_ACCURACY_TEXT: String = "Working out your accuracy…"
+internal const val WORKING_OUT_ACCURACY_TEXT: String = LoadingPhrases.WORKING_OUT_ACCURACY
 
 /**
  * Use my stats in plans: plan with the aim error and speed accuracy fitted to the shots the player recorded. It cannot
@@ -317,6 +330,7 @@ internal fun UseMyStatsRow(
         onCheckedChange = onCheckedChange,
         modifier = modifier,
         enabled = checked || fitShots != null,
+        workingPhrase = if (working && fitShots == null) WORKING_OUT_ACCURACY_TEXT else null,
     )
 }
 

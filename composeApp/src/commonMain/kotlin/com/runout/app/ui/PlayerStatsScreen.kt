@@ -65,6 +65,9 @@ internal const val PLAYER_STATS_EMPTY_TABLE_TEXT = "No shots recorded on this ta
 /** Test tag of the line that says whether plans use the player's own stats. */
 internal const val PLANS_STATS_LINE_TAG = "player-stats-plans-line"
 
+private const val STATS_ANNOUNCE_KEY = "stats"
+private const val AIM_ANNOUNCE_KEY = "accuracy"
+
 /** The line when plans use the player's own aim. */
 internal const val PLANS_USE_STATS_TEXT = "Your plans use your own aim and speed from these shots."
 
@@ -98,6 +101,19 @@ internal fun PlayerStatsScreen(
     plansUseStats: Boolean = false,
 ) {
     val isPro = displayMode == AppDisplayMode.PRO
+    // The first read: nothing to show until it ends, so the whole route is the loader (the top bar and Back stay).
+    val firstLoad = rememberLoaderState(waiting = !state.loaded)
+    if (!state.loaded || firstLoad.shown) {
+        ScreenLoader(
+            state = firstLoad,
+            phrase = LoadingPhrases.WORKING_OUT_NUMBERS,
+            modifier = modifier,
+            announceKey = STATS_ANNOUNCE_KEY,
+        )
+        return
+    }
+    // A table filter was chosen: the numbers on screen stay, dimmed, until the new ones replace them.
+    val refreshing = rememberLoaderState(waiting = state.working)
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -109,36 +125,45 @@ internal fun PlayerStatsScreen(
             TableFilterRow(state = state, onSelectTable = onSelectTable)
         }
 
-        if (state.loaded) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 text = if (plansUseStats) PLANS_USE_STATS_TEXT else PLANS_USE_ANSWERS_TEXT,
-                modifier = Modifier.testTag(PLANS_STATS_LINE_TAG),
+                modifier = Modifier.weight(1f, fill = false).testTag(PLANS_STATS_LINE_TAG),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            InlineLoader(
+                state = refreshing,
+                phrase = LoadingPhrases.WORKING_OUT_NUMBERS,
+                announceKey = STATS_ANNOUNCE_KEY,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
 
-        if (!state.loaded) {
-            Text(
-                text = "Working out your numbers…",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else if (state.isEmpty) {
-            EmptyStats(forTable = state.tableFilter != null && state.recordCount > 0)
-        } else {
-            val stats = checkNotNull(state.stats) { "A selection with counted shots has statistics." }
-            NumbersCard(state = state, isPro = isPro)
-            state.lastMiss?.let { miss ->
-                LastMissCard(record = miss, onPractise = { onPractiseShot(practiseSourceFor(miss)) })
-            }
-            TrainingPlanCard(state = state, onStartDrill = onStartDrill)
-            AdviceCard(lines = state.advice.adviceLines, isPro = isPro)
-            if (isPro) {
-                ShotTypesCard(stats.groups)
-                SpeedBandsCard(bands = stats.bySpeed, upTo = stats.mostAccurateUpToSpeedUnits)
-                AimErrorCard(state.aim)
-                SpeedByTableCard(state)
+        Column(
+            modifier = Modifier.fillMaxWidth().dimmedWhileUpdating(refreshing.showing),
+            verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Section),
+        ) {
+            if (state.isEmpty) {
+                EmptyStats(forTable = state.tableFilter != null && state.recordCount > 0)
+            } else {
+                val stats = checkNotNull(state.stats) { "A selection with counted shots has statistics." }
+                NumbersCard(state = state, isPro = isPro)
+                state.lastMiss?.let { miss ->
+                    LastMissCard(record = miss, onPractise = { onPractiseShot(practiseSourceFor(miss)) })
+                }
+                TrainingPlanCard(state = state, onStartDrill = onStartDrill)
+                AdviceCard(lines = state.advice.adviceLines, isPro = isPro)
+                if (isPro) {
+                    ShotTypesCard(stats.groups)
+                    SpeedBandsCard(bands = stats.bySpeed, upTo = stats.mostAccurateUpToSpeedUnits)
+                    AimErrorCard(state.aim)
+                    SpeedByTableCard(state)
+                }
             }
         }
 
@@ -519,10 +544,12 @@ private fun AimErrorCard(aim: AimFitState) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            AimFitState.Computing, AimFitState.NotRequested -> Text(
-                text = "Working it out…",
+            AimFitState.Computing, AimFitState.NotRequested -> InlineLoader(
+                waiting = true,
+                phrase = LoadingPhrases.WORKING_OUT_ACCURACY,
+                announceKey = AIM_ANNOUNCE_KEY,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                reservedHeight = 24.dp,
             )
         }
     }

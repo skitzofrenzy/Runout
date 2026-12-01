@@ -29,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
@@ -68,11 +69,13 @@ actual fun LiveCameraPreview(
     modifier: Modifier,
     onFrameGrabber: (FrameGrabber) -> Unit,
     onUnavailable: (reason: String) -> Unit,
+    onStreaming: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnFrameGrabber by rememberUpdatedState(onFrameGrabber)
     val latestOnUnavailable by rememberUpdatedState(onUnavailable)
+    val latestOnStreaming by rememberUpdatedState(onStreaming)
 
     // COMPATIBLE is a TextureView, which is what lets PreviewView.getBitmap return what is on screen.
     val previewView = remember(context) {
@@ -84,6 +87,15 @@ actual fun LiveCameraPreview(
 
     LaunchedEffect(previewView) {
         latestOnFrameGrabber(PreviewViewFrameGrabber(previewView))
+    }
+
+    // The view is black until the camera delivers its first picture.
+    DisposableEffect(lifecycleOwner, previewView) {
+        val observer = Observer<PreviewView.StreamState> { streamState ->
+            if (streamState == PreviewView.StreamState.STREAMING) latestOnStreaming()
+        }
+        previewView.previewStreamState.observe(lifecycleOwner, observer)
+        onDispose { previewView.previewStreamState.removeObserver(observer) }
     }
 
     // Opens the camera for the lifetime of this composable and releases it when the composable leaves or the

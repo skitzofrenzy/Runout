@@ -22,9 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -896,7 +893,9 @@ private fun DrillGuidePhotoStep(
     )
     val takePhoto = rememberTakePhotoFlow(launchCamera = photoPicker::launchCamera)
     TakePhotoRationaleDialog(takePhoto)
-    val isAnalyzing = pendingImport != null || pendingSample != null
+    // The photo is being read (decoded) or the table and balls are being found in it: one wait, one strip.
+    val isFinding = pendingImport != null || pendingSample != null
+    val isAnalyzing = isFinding || photoPicker.isDecoding
     val cameraPermission = rememberCameraPermission(onResult = state::onCameraPermissionResult)
 
     if (state.showCameraRationale) {
@@ -1079,28 +1078,7 @@ private fun DrillGuidePhotoStep(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        if (isAnalyzing) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = RunoutColors.SurfaceMid),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(RunoutSpacing.Margin),
-                    horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Card),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                    Text(
-                        text = "Analyzing table photo…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-        }
+        PhotoReadStrip(reading = photoPicker.isDecoding && !isFinding, finding = isFinding)
 
         TakePhotoDeniedCard(
             flow = takePhoto,
@@ -1595,19 +1573,24 @@ private fun DrillGuideLiveStep(
     val scope = rememberCoroutineScope()
     var grabber by remember { mutableStateOf<FrameGrabber?>(null) }
     var isWorking by remember { mutableStateOf(false) }
+    // What the live view is doing for the player, in the words of its loader.
+    var workingPhrase by remember { mutableStateOf(LoadingPhrases.FINDING_TABLE) }
+    // False until the camera has delivered its first picture: the view is black until then.
+    var cameraStreaming by remember { mutableStateOf(false) }
     var layers by remember(displayMode) { mutableStateOf(defaultGuideLayers(displayMode)) }
     val isGuide = state.step == DrillGuideStep.GUIDE
     val aim = target.aim
     val locked = state.isLocked
 
     /** Takes one frame off the live view and hands its analysis to [onAnalysis]; nothing is kept of the frame after. */
-    fun withLiveFrame(onAnalysis: suspend (LiveFrameAnalysis) -> Unit) {
+    fun withLiveFrame(phrase: String, onAnalysis: suspend (LiveFrameAnalysis) -> Unit) {
         val source = grabber
         if (isWorking) return
         if (source == null) {
             state.showLiveMessage(LIVE_NO_FRAME_MESSAGE)
             return
         }
+        workingPhrase = phrase
         isWorking = true
         state.showLiveMessage(null)
         scope.launch {
@@ -1624,7 +1607,7 @@ private fun DrillGuideLiveStep(
         }
     }
 
-    fun findTableInView() = withLiveFrame { analysis ->
+    fun findTableInView() = withLiveFrame(LoadingPhrases.FINDING_TABLE) { analysis ->
         val found = analysis.photo
         val view = state.photo
         if (found == null || view == null) {
@@ -1634,7 +1617,7 @@ private fun DrillGuideLiveStep(
         }
     }
 
-    fun freezeView() = withLiveFrame { analysis ->
+    fun freezeView() = withLiveFrame(LoadingPhrases.FREEZING_VIEW) { analysis ->
         val still = analysis.photo ?: liveViewPhoto(analysis.frame.width, analysis.frame.height, table)
         val image = withContext(Dispatchers.Default) { analysis.frame.toComposeImageBitmap() }
         state.freeze(still, image, table)
@@ -1652,7 +1635,18 @@ private fun DrillGuideLiveStep(
                 modifier = Modifier.fillMaxSize(),
                 onFrameGrabber = { grabber = it },
                 onUnavailable = state::liveUnavailable,
+                onStreaming = { cameraStreaming = true },
             )
+            // Over the black preview until the first picture arrives.
+            val cameraStarting = rememberLoaderState(waiting = !cameraStreaming)
+            if (cameraStarting.shown) {
+                CardLoader(
+                    state = cameraStarting,
+                    phrase = LoadingPhrases.STARTING_CAMERA,
+                    modifier = Modifier.align(Alignment.Center).padding(horizontal = RunoutSpacing.Margin),
+                    announceKey = "camera",
+                )
+            }
             LiveGuideLayer(
                 state = state,
                 target = target,
@@ -1790,17 +1784,15 @@ private fun DrillGuideLiveStep(
             }
 
             if (isWorking) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Text(
-                        text = "Reading the camera picture…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                // The player pressed the button, so the loader is there at once.
+                InlineLoader(
+                    waiting = true,
+                    phrase = workingPhrase,
+                    announceKey = "live-view",
+                    style = MaterialTheme.typography.bodySmall,
+                    startsAtOnce = true,
+                    reservedHeight = 20.dp,
+                )
             }
             if (locked) {
                 Text(

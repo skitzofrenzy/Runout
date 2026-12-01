@@ -43,7 +43,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -194,7 +193,16 @@ import com.runout.app.ui.LockLandscapeEffect
 import com.runout.app.ui.OnboardingFlowScreen
 import com.runout.app.ui.PhotoCaptureAndConfirmScreen
 import com.runout.app.ui.PhotoScanMode
+import com.runout.app.ui.PhotoReadStrip
 import com.runout.app.ui.PlanChances
+import com.runout.app.ui.PlanLoading
+import com.runout.app.ui.PlanWait
+import com.runout.app.ui.rememberPlanLoading
+import com.runout.app.ui.DeterminateLoader
+import com.runout.app.ui.InlineLoader
+import com.runout.app.ui.LoaderOrContent
+import com.runout.app.ui.LoadingPhrases
+import com.runout.app.ui.dimmedWhileUpdating
 import com.runout.app.ui.RUNOUT_CHANCE_INFO
 import com.runout.app.ui.fallbackChanceLine
 import com.runout.app.ui.simulatedRunoutText
@@ -275,6 +283,7 @@ import kotlin.math.roundToInt
 import com.runout.engine.calibration.SavedTableProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -389,6 +398,7 @@ internal fun AppContent(
     setupStore: SetupPreferencesStore,
     runoutStorage: RunoutStorage,
     incomingPhotos: IncomingPhotoInbox? = null,
+    planSessionFactory: () -> RollingPlanSession = ::RollingPlanSession,
 ) {
     val scenarios = remember { SampleLayouts.all }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -447,7 +457,10 @@ internal fun AppContent(
         mutableStateOf(initialSavedSetup?.toBallSetProfile() ?: BallSetProfile.standardPool())
     }
     val sampleTableProfiles = remember { SampleCalibrationSessions.defaultSavedProfiles() }
-    val persistedTableProfiles by runoutStorage.tableProfiles.observeAll().collectAsState(initial = emptyList())
+    // `null` until the saved tables have been read: the lists that show them say so instead of looking empty.
+    val persistedTableProfilesRead by runoutStorage.tableProfiles.observeAll().collectAsState(initial = null)
+    val tablesLoading = persistedTableProfilesRead == null
+    val persistedTableProfiles = persistedTableProfilesRead.orEmpty()
     val sampleTableProfileIds = remember(sampleTableProfiles, persistedTableProfiles) {
         val persistedIds = persistedTableProfiles.map { it.id }.toSet()
         sampleTableProfiles.map { it.id }.filter { it !in persistedIds }.toSet()
@@ -581,7 +594,7 @@ internal fun AppContent(
 
     // The rolling plan: accepted shots, the window from the focus and the edit on the focused shot. Changing the
     // token plans again from the current table even when nothing else changed (a preset or photo loaded twice).
-    val planSession = remember { RollingPlanSession() }
+    val planSession = remember { planSessionFactory() }
     var planRestartToken by remember { mutableIntStateOf(0) }
     // The simulated run-out rate (Pro, on demand): it belongs to the table it was started on.
     val runoutSimulation = remember { RunoutSimulationSession() }
@@ -611,6 +624,16 @@ internal fun AppContent(
     // The shared photo that waits for the answer to "Start a new table from this photo?" while a table update is going.
     var sharedPhotoChoice by remember { mutableStateOf<IncomingPhoto.Image?>(null) }
     val latestIncomingPhotos by rememberUpdatedState(incomingPhotos)
+    // A shared photo is read in the background, up to 15 seconds; the strip under the app bar says so and offers Cancel.
+    var sharedPhotoRead by remember { mutableStateOf<Job?>(null) }
+    var sharedPhotoReads by remember { mutableIntStateOf(0) }
+    var sharedPhotoStopped by remember { mutableStateOf(false) }
+    LaunchedEffect(sharedPhotoStopped) {
+        if (sharedPhotoStopped) {
+            delay(SHARED_PHOTO_STOPPED_SHOWN_MS)
+            sharedPhotoStopped = false
+        }
+    }
 
     val planningReadiness = remember(currentLayout, rulesState, ballSetProfile) {
         PlanningReadinessValidator.evaluate(
@@ -766,6 +789,13 @@ internal fun AppContent(
     var showStopDetails by remember { mutableStateOf(false) }
     val chosenStop = if (activeRolling != null) planSession.chosenStop else null
     val choosingStop = planSession.isChoosingStop
+    // What the planner is doing, in the loaders' words. Working out a chosen stop has its own line, so it is no wait here.
+    val planWait = if (isPlanning && !(choosingStop && activeRolling != null)) {
+        PlanWait.of(busy = true, planOnScreen = activeRolling != null, stepping = planSession.isStepping)
+    } else {
+        null
+    }
+    val planLoading = rememberPlanLoading(planWait)
     val stopUi = ChosenStopUi(
         result = chosenStop,
         isWorking = choosingStop,
@@ -1224,6 +1254,13 @@ internal fun AppContent(
      */
     fun isRecordingAShot(): Boolean = tableUpdate != null || playedSheet != null
 
+    /** Gives up reading the shared photo: the player stays where they were and is told "Stopped", not given a message. */
+    fun cancelSharedPhotoRead() {
+        sharedPhotoRead?.cancel()
+        sharedPhotoRead = null
+        sharedPhotoStopped = true
+    }
+
     /**
      * Reads the shared [photo] and opens the photo scan on it as a new table, at the check step, as a gallery import
      * does. The table in use changes only when the player confirms the scan. A photo that cannot be read, or not in
@@ -1232,8 +1269,16 @@ internal fun AppContent(
      */
     fun openSharedPhoto(photo: IncomingPhoto.Image, cancelUpdate: Boolean) {
         val reader = latestIncomingPhotos?.reader ?: return
-        scope.launch {
-            val frame = readIncomingPhoto(reader, photo.handle).getOrNull()
+        // The newest photo replaces one that is still being read.
+        sharedPhotoRead?.cancel()
+        sharedPhotoStopped = false
+        sharedPhotoReads += 1
+        sharedPhotoRead = scope.launch {
+            val frame = try {
+                readIncomingPhoto(reader, photo.handle).getOrNull()
+            } finally {
+                sharedPhotoReads = (sharedPhotoReads - 1).coerceAtLeast(0)
+            }
             if (frame == null) {
                 snackbarHostState.showSnackbar(GALLERY_PHOTO_UNREADABLE_MESSAGE, duration = SnackbarDuration.Long)
                 return@launch
@@ -1467,6 +1512,7 @@ internal fun AppContent(
                     selectedShot = selectedShot,
                     showAllStepsOverlay = showAllStepsOverlay,
                     isPlanning = isPlanning,
+                    planLoading = planLoading,
                     isDraggingBall = isDraggingBall,
                     visibleSpins = visibleSpins,
                     showHeatZone = showHeatZone,
@@ -1746,218 +1792,228 @@ internal fun AppContent(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 topBar = {
-                    val topTitle = when (val r = activeRoute) {
-                        is ActiveRoute.MainTab -> when (r.tab) {
-                            PrimaryTab.HOME -> "Runout"
-                            PrimaryTab.PLAN -> "Plan"
-                            PrimaryTab.LEARN -> "Learn"
-                            PrimaryTab.RULES -> "Rules & FAQ"
-                        }
-                        ActiveRoute.PhotoScan -> if (photoUpdateActive) "Update the Table" else "Scan Table Photo"
-                        is ActiveRoute.LearnWalkthroughPlayer -> "8-Ball Walkthrough"
-                        is ActiveRoute.LearnTutorialPlayer -> "Interactive Lesson"
-                        ActiveRoute.Calibration -> "Table Calibration"
-                        ActiveRoute.SnookerCoach -> "Snooker Coach"
-                        ActiveRoute.BreakSpeedMeter -> "Break-Speed Meter"
-                        ActiveRoute.ScorekeeperAndClock -> "Scorekeeper & Clock"
-                        ActiveRoute.PlayerProfileAndBallSet -> "Profile & Ball Set"
-                        ActiveRoute.AboutLegal -> "About & Legal"
-                        ActiveRoute.Defaults -> "Defaults"
-                        ActiveRoute.PlayerStats -> "My Stats & Training"
-                        is ActiveRoute.LegalDocumentView -> r.document.title
-                        is ActiveRoute.WhatsNew -> "What's New"
-                        is ActiveRoute.DrillGuide -> "Drill Guide"
-                    }
-                    TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = RunoutColors.SurfaceLow,
-                            titleContentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                        navigationIcon = {
-                            IconButton(
-                                onClick = {
-                                    if (isTopLevel) {
-                                        scope.launch { drawerState.open() }
-                                    } else {
-                                        // The same destination as the system Back button.
-                                        val action = backActionFor(
-                                            BackContext(activeRoute, lastPrimaryTab, drillGuideStep = drillGuideState.step),
-                                        )
-                                        if (action is BackAction.Navigate) goToRoute(action.route)
-                                        if (action == BackAction.DrillGuideStepBack) drillGuideState.stepBack()
-                                    }
-                                },
-                                modifier = Modifier.defaultMinSize(
-                                    minWidth = RunoutSpacing.MinTouchTarget,
-                                    minHeight = RunoutSpacing.MinTouchTarget,
-                                ),
-                            ) {
-                                RunoutVectorIcon(
-                                    icon = if (isTopLevel) RunoutIcon.MENU else RunoutIcon.BACK,
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    contentDescription = if (isTopLevel) "Open menu" else "Back",
-                                )
+                    Column {
+                        val topTitle = when (val r = activeRoute) {
+                            is ActiveRoute.MainTab -> when (r.tab) {
+                                PrimaryTab.HOME -> "Runout"
+                                PrimaryTab.PLAN -> "Plan"
+                                PrimaryTab.LEARN -> "Learn"
+                                PrimaryTab.RULES -> "Rules & FAQ"
                             }
-                        },
-                        title = {
-                            Text(
-                                text = topTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        actions = {
-                            when (activeRoute) {
-                                ActiveRoute.MainTab(PrimaryTab.HOME) -> {
-                                    Surface(
-                                        onClick = { navigateToSubRoute(ActiveRoute.PlayerProfileAndBallSet) },
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = RunoutColors.SurfaceMid,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
-                                        modifier = Modifier
-                                            .padding(end = RunoutSpacing.Element)
-                                            .defaultMinSize(minHeight = 40.dp),
-                                    ) {
-                                        val badgeLabel = when (playerProfile.experienceLevel) {
-                                            ExperienceLevel.BEGINNER -> "Beginner"
-                                            ExperienceLevel.INTERMEDIATE -> "Casual"
-                                            ExperienceLevel.ADVANCED -> "Pro"
-                                        }
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            RunoutVectorIcon(
-                                                icon = RunoutIcon.PROFILE,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(16.dp),
+                            ActiveRoute.PhotoScan -> if (photoUpdateActive) "Update the Table" else "Scan Table Photo"
+                            is ActiveRoute.LearnWalkthroughPlayer -> "8-Ball Walkthrough"
+                            is ActiveRoute.LearnTutorialPlayer -> "Interactive Lesson"
+                            ActiveRoute.Calibration -> "Table Calibration"
+                            ActiveRoute.SnookerCoach -> "Snooker Coach"
+                            ActiveRoute.BreakSpeedMeter -> "Break-Speed Meter"
+                            ActiveRoute.ScorekeeperAndClock -> "Scorekeeper & Clock"
+                            ActiveRoute.PlayerProfileAndBallSet -> "Profile & Ball Set"
+                            ActiveRoute.AboutLegal -> "About & Legal"
+                            ActiveRoute.Defaults -> "Defaults"
+                            ActiveRoute.PlayerStats -> "My Stats & Training"
+                            is ActiveRoute.LegalDocumentView -> r.document.title
+                            is ActiveRoute.WhatsNew -> "What's New"
+                            is ActiveRoute.DrillGuide -> "Drill Guide"
+                        }
+                        TopAppBar(
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = RunoutColors.SurfaceLow,
+                                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = {
+                                        if (isTopLevel) {
+                                            scope.launch { drawerState.open() }
+                                        } else {
+                                            // The same destination as the system Back button.
+                                            val action = backActionFor(
+                                                BackContext(activeRoute, lastPrimaryTab, drillGuideStep = drillGuideState.step),
                                             )
-                                            Text(
-                                                text = badgeLabel,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
+                                            if (action is BackAction.Navigate) goToRoute(action.route)
+                                            if (action == BackAction.DrillGuideStepBack) drillGuideState.stepBack()
                                         }
-                                    }
-                                }
-
-                                ActiveRoute.MainTab(PrimaryTab.PLAN) -> {
-                                    SimpleProTogglePill(
-                                        mode = displayMode,
-                                        onModeChange = { nextMode ->
-                                            displayMode = nextMode
-                                            persistSetupPreferences(mode = nextMode)
-                                        },
+                                    },
+                                    modifier = Modifier.defaultMinSize(
+                                        minWidth = RunoutSpacing.MinTouchTarget,
+                                        minHeight = RunoutSpacing.MinTouchTarget,
+                                    ),
+                                ) {
+                                    RunoutVectorIcon(
+                                        icon = if (isTopLevel) RunoutIcon.MENU else RunoutIcon.BACK,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        contentDescription = if (isTopLevel) "Open menu" else "Back",
                                     )
-                                    IconButton(
-                                        onClick = {
-                                            dismissAutoLandscape = false
-                                            isFullscreenTable = true
-                                        },
-                                        modifier = Modifier.defaultMinSize(
-                                            minWidth = RunoutSpacing.MinTouchTarget,
-                                            minHeight = RunoutSpacing.MinTouchTarget,
-                                        ),
-                                    ) {
-                                        RunoutVectorIcon(
-                                            icon = RunoutIcon.FULLSCREEN,
-                                            tint = MaterialTheme.colorScheme.onSurface,
-                                            contentDescription = "Enter fullscreen table",
-                                        )
+                                }
+                            },
+                            title = {
+                                Text(
+                                    text = topTitle,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            actions = {
+                                when (activeRoute) {
+                                    ActiveRoute.MainTab(PrimaryTab.HOME) -> {
+                                        Surface(
+                                            onClick = { navigateToSubRoute(ActiveRoute.PlayerProfileAndBallSet) },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = RunoutColors.SurfaceMid,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
+                                            modifier = Modifier
+                                                .padding(end = RunoutSpacing.Element)
+                                                .defaultMinSize(minHeight = 40.dp),
+                                        ) {
+                                            val badgeLabel = when (playerProfile.experienceLevel) {
+                                                ExperienceLevel.BEGINNER -> "Beginner"
+                                                ExperienceLevel.INTERMEDIATE -> "Casual"
+                                                ExperienceLevel.ADVANCED -> "Pro"
+                                            }
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                RunoutVectorIcon(
+                                                    icon = RunoutIcon.PROFILE,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Text(
+                                                    text = badgeLabel,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                            }
+                                        }
                                     }
-                                    IconButton(
-                                        onClick = { navigateToSubRoute(ActiveRoute.PhotoScan) },
-                                        modifier = Modifier.defaultMinSize(
-                                            minWidth = RunoutSpacing.MinTouchTarget,
-                                            minHeight = RunoutSpacing.MinTouchTarget,
-                                        ),
-                                    ) {
-                                        RunoutVectorIcon(
-                                            icon = RunoutIcon.CAMERA,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            contentDescription = "Scan or import a table photo",
+
+                                    ActiveRoute.MainTab(PrimaryTab.PLAN) -> {
+                                        SimpleProTogglePill(
+                                            mode = displayMode,
+                                            onModeChange = { nextMode ->
+                                                displayMode = nextMode
+                                                persistSetupPreferences(mode = nextMode)
+                                            },
                                         )
-                                    }
-                                    Box {
                                         IconButton(
-                                            onClick = { showPlanOverflowMenu = true },
+                                            onClick = {
+                                                dismissAutoLandscape = false
+                                                isFullscreenTable = true
+                                            },
                                             modifier = Modifier.defaultMinSize(
                                                 minWidth = RunoutSpacing.MinTouchTarget,
                                                 minHeight = RunoutSpacing.MinTouchTarget,
                                             ),
                                         ) {
                                             RunoutVectorIcon(
-                                                icon = RunoutIcon.MORE,
+                                                icon = RunoutIcon.FULLSCREEN,
                                                 tint = MaterialTheme.colorScheme.onSurface,
-                                                contentDescription = "More options",
+                                                contentDescription = "Enter fullscreen table",
                                             )
                                         }
-                                        DropdownMenu(
-                                            expanded = showPlanOverflowMenu,
-                                            onDismissRequest = { showPlanOverflowMenu = false },
+                                        IconButton(
+                                            onClick = { navigateToSubRoute(ActiveRoute.PhotoScan) },
+                                            modifier = Modifier.defaultMinSize(
+                                                minWidth = RunoutSpacing.MinTouchTarget,
+                                                minHeight = RunoutSpacing.MinTouchTarget,
+                                            ),
                                         ) {
-                                            DropdownMenuItem(
-                                                text = { Text("Fullscreen Landscape Table") },
-                                                onClick = {
-                                                    showPlanOverflowMenu = false
-                                                    dismissAutoLandscape = false
-                                                    isFullscreenTable = true
-                                                },
+                                            RunoutVectorIcon(
+                                                icon = RunoutIcon.CAMERA,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                contentDescription = "Scan or import a table photo",
                                             )
-                                            DropdownMenuItem(
-                                                text = { Text("Scan or Import Photo") },
-                                                onClick = {
-                                                    showPlanOverflowMenu = false
-                                                    navigateToSubRoute(ActiveRoute.PhotoScan)
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Set up on my table") },
-                                                onClick = {
-                                                    showPlanOverflowMenu = false
-                                                    openDrillGuide(DrillGuideSource.CurrentPlan)
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(TABLE_FEEDBACK_TITLE) },
-                                                onClick = {
-                                                    showPlanOverflowMenu = false
-                                                    openTableFeedback()
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Game, Table & Presets") },
-                                                onClick = {
-                                                    showPlanOverflowMenu = false
-                                                    showGameSetupSheet = true
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Saved Table Profiles") },
-                                                onClick = {
-                                                    showPlanOverflowMenu = false
-                                                    navigateToSubRoute(ActiveRoute.Calibration)
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Reset Table", color = RunoutColors.DangerCoral) },
-                                                onClick = {
-                                                    showPlanOverflowMenu = false
-                                                    showResetConfirmDialog = true
-                                                },
-                                            )
+                                        }
+                                        Box {
+                                            IconButton(
+                                                onClick = { showPlanOverflowMenu = true },
+                                                modifier = Modifier.defaultMinSize(
+                                                    minWidth = RunoutSpacing.MinTouchTarget,
+                                                    minHeight = RunoutSpacing.MinTouchTarget,
+                                                ),
+                                            ) {
+                                                RunoutVectorIcon(
+                                                    icon = RunoutIcon.MORE,
+                                                    tint = MaterialTheme.colorScheme.onSurface,
+                                                    contentDescription = "More options",
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = showPlanOverflowMenu,
+                                                onDismissRequest = { showPlanOverflowMenu = false },
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Fullscreen Landscape Table") },
+                                                    onClick = {
+                                                        showPlanOverflowMenu = false
+                                                        dismissAutoLandscape = false
+                                                        isFullscreenTable = true
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Scan or Import Photo") },
+                                                    onClick = {
+                                                        showPlanOverflowMenu = false
+                                                        navigateToSubRoute(ActiveRoute.PhotoScan)
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Set up on my table") },
+                                                    onClick = {
+                                                        showPlanOverflowMenu = false
+                                                        openDrillGuide(DrillGuideSource.CurrentPlan)
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(TABLE_FEEDBACK_TITLE) },
+                                                    onClick = {
+                                                        showPlanOverflowMenu = false
+                                                        openTableFeedback()
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Game, Table & Presets") },
+                                                    onClick = {
+                                                        showPlanOverflowMenu = false
+                                                        showGameSetupSheet = true
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Saved Table Profiles") },
+                                                    onClick = {
+                                                        showPlanOverflowMenu = false
+                                                        navigateToSubRoute(ActiveRoute.Calibration)
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Reset Table", color = RunoutColors.DangerCoral) },
+                                                    onClick = {
+                                                        showPlanOverflowMenu = false
+                                                        showResetConfirmDialog = true
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
-                                }
 
-                                else -> Unit
-                            }
-                        },
-                    )
+                                    else -> Unit
+                                }
+                            },
+                        )
+                        // A photo shared to Runout is being read: the wait shows over whatever screen is open, under the bar.
+                        PhotoReadStrip(
+                            reading = sharedPhotoReads > 0,
+                            finding = false,
+                            modifier = Modifier.padding(horizontal = RunoutSpacing.Margin, vertical = RunoutSpacing.Element),
+                            onCancel = { cancelSharedPhotoRead() },
+                            stopped = sharedPhotoStopped,
+                        )
+                    }
                 },
                 bottomBar = {
                     // The route is read again here: the bar is composed when the layout runs, and a route that
@@ -2060,6 +2116,7 @@ internal fun AppContent(
                                 isDraggingBall = isDraggingBall,
                                 onDragStateChanged = { isDraggingBall = it },
                                 isPlanning = isPlanning,
+                                planLoading = planLoading,
                                 planningReadiness = planningReadiness,
                                 rankedShots = rankedShots,
                                 selectedShotIndex = safeShotIndex,
@@ -2196,6 +2253,7 @@ internal fun AppContent(
 
                         ActiveRoute.Calibration -> CalibrationScreen(
                             savedProfiles = savedTableProfiles,
+                            tablesLoading = tablesLoading,
                             activeProfileId = activeTableProfileId,
                             sampleProfileIds = sampleTableProfileIds,
                             onTableFeedback = { profile -> openTableFeedback(profile) },
@@ -2693,6 +2751,7 @@ internal fun RunoutPracticeScreen(
     onSimulateRunout: () -> Unit = {},
     onCancelSimulation: () -> Unit = {},
     speedAdvice: SpeedAdvice? = null,
+    planLoading: PlanLoading = PlanLoading.Idle,
     modifier: Modifier = Modifier,
 ) {
     val activePlan = rollingPlan?.window
@@ -2837,6 +2896,7 @@ internal fun RunoutPracticeScreen(
                             chances = chances,
                             stopLine = chooseStop?.ui?.barLine(),
                             controlsLocked = chooseStop?.isDragging == true,
+                            planLoading = planLoading,
                         )
 
                         if (rollingPlan != null && (playablePockets.size > 1 || customPocketOverride != null)) {
@@ -2901,26 +2961,37 @@ internal fun RunoutPracticeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = when {
-                                tableUpdateUi != null -> tableUpdateUi.hint
-                                isUpdatingTable -> "Place the cue ball to keep practising"
-                                isDraggingBall -> "Release ball to re-plan"
-                                isPlanning -> "Updating runout plan…"
-                                playablePockets.size > 1 && rollingPlan != null ->
-                                    "Drag balls • Tap white ball for spin & speed • Tap pocket to switch"
-                                else -> "Drag balls • Tap white ball for spin & speed"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isPlanning || isDraggingBall) {
-                                RunoutColors.WarningAmber
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                        // The wait takes the hint's place once it has lasted past the show delay; until then the hint stays.
+                        val waitShown = planLoading.wait != null && planLoading.inline.showing &&
+                            tableUpdateUi == null && !isUpdatingTable && !isDraggingBall
+                        if (waitShown) {
+                            InlineLoader(
+                                state = planLoading.inline,
+                                phrase = planLoading.phrase,
+                                modifier = Modifier.weight(1f),
+                                announceKey = LoadingPhrases.PLAN_ANNOUNCE_KEY,
+                            )
+                        } else {
+                            Text(
+                                text = when {
+                                    tableUpdateUi != null -> tableUpdateUi.hint
+                                    isUpdatingTable -> "Place the cue ball to keep practising"
+                                    isDraggingBall -> "Release ball to re-plan"
+                                    playablePockets.size > 1 && rollingPlan != null ->
+                                        "Drag balls • Tap white ball for spin & speed • Tap pocket to switch"
+                                    else -> "Drag balls • Tap white ball for spin & speed"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isDraggingBall) {
+                                    RunoutColors.WarningAmber
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                         if (hasSandboxOverrides && !isUpdatingTable) {
                             FilterChip(
                                 selected = true,
@@ -3000,6 +3071,7 @@ internal fun RunoutPracticeScreen(
                 chances = chances,
                 speedAdvice = speedAdvice,
                 chosenStop = chooseStop?.ui,
+                planLoading = planLoading,
             )
         } else {
             ProModeStrategySection(
@@ -3026,15 +3098,20 @@ internal fun RunoutPracticeScreen(
                 onCancelSimulation = onCancelSimulation,
                 speedAdvice = speedAdvice,
                 chosenStop = chooseStop?.ui,
+                planLoading = planLoading,
             )
         }
     }
 }
 
+/** How long "Stopped" stays on screen after the read of a shared photo was cancelled. */
+private const val SHARED_PHOTO_STOPPED_SHOWN_MS: Long = 1_200L
+
 /** Test tag of the shot card's line that advises a harder or softer stroke. */
 internal const val SPEED_ADVICE_LINE_TAG = "speed-advice-line"
 
 internal const val SIMULATE_RACKS_LABEL: String = "Simulate 100 racks"
+private const val SIMULATION_ANNOUNCE_KEY: String = "simulation"
 internal const val SIMULATION_CANCEL_LABEL: String = "Cancel"
 
 /**
@@ -3053,7 +3130,7 @@ internal fun RunoutSimulationCard(
         title = "Simulate Run-Out Rate",
         summary = when (state) {
             RunoutSimulationState.Idle -> "Play the rest of this rack 100 times"
-            is RunoutSimulationState.Running -> "Playing racks… ${state.done} of ${state.total}"
+            is RunoutSimulationState.Running -> "${LoadingPhrases.PLAYING_RACKS}: ${state.done} of ${state.total}"
             is RunoutSimulationState.Finished -> simulatedRunoutText(state.result)
         },
         modifier = modifier,
@@ -3075,15 +3152,12 @@ internal fun RunoutSimulationCard(
                 }
             }
             is RunoutSimulationState.Running -> {
-                Text(
-                    text = "Playing racks: ${state.done} of ${state.total}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                LinearProgressIndicator(
-                    progress = { state.fraction },
-                    modifier = Modifier.fillMaxWidth(),
+                // The player pressed the button and knows it is long, so the count shows at once.
+                DeterminateLoader(
+                    title = LoadingPhrases.PLAYING_RACKS,
+                    done = state.done,
+                    total = state.total,
+                    announceKey = SIMULATION_ANNOUNCE_KEY,
                 )
                 OutlinedButton(
                     onClick = onCancel,
@@ -3312,6 +3386,7 @@ internal fun SimpleModeShotSection(
     chances: PlanChances = PlanChances(),
     speedAdvice: SpeedAdvice? = null,
     chosenStop: ChosenStopUi? = null,
+    planLoading: PlanLoading = PlanLoading.Idle,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
         val activePlan = rollingPlan?.window
@@ -3332,285 +3407,295 @@ internal fun SimpleModeShotSection(
             )
         }
 
-        if (activePlan != null && activeStep != null) {
-            val speedReadout = formatSpeedReadout(activeStep.recommendedSpeedUnits, tableSpec, AppDisplayMode.SIMPLE)
-            // Part of the Speed data point: it words the same speed against the table in use, so the card keeps its numbers.
-            val speedAdviceLine = speedAdvice?.simpleLine(activeStep.recommendedSpeedUnits)
-            val tipWord = plainTipLabel(activeStep.recommendedTip)
-            val tightness = computeShotTightness(activeStep, nextStep)
+        // The shot card is a loader while the plan for a changed table is worked out; it never says there is nothing to
+        // play before the planner has finished.
+        LoaderOrContent(
+            state = planLoading.card,
+            phrase = planLoading.phrase,
+            announceKey = LoadingPhrases.PLAN_ANNOUNCE_KEY,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
+                if (activePlan != null && activeStep != null) {
+                    val speedReadout = formatSpeedReadout(activeStep.recommendedSpeedUnits, tableSpec, AppDisplayMode.SIMPLE)
+                    // Part of the Speed data point: it words the same speed against the table in use, so the card keeps its numbers.
+                    val speedAdviceLine = speedAdvice?.simpleLine(activeStep.recommendedSpeedUnits)
+                    val tipWord = plainTipLabel(activeStep.recommendedTip)
+                    val tightness = computeShotTightness(activeStep, nextStep)
 
-            // What a miss costs: the line under the pair, and the one-time announcement when an edit flips it.
-            val edited = rollingPlan?.showsFocusEdit == true
-            val missLine = if (activeStep.legalAsPlanned) {
-                MissLineWording.line(activeStep.uncertainty, edited = edited, simple = true)
-            } else {
-                null
-            }
-            val missAnnouncement = rememberMissLineAnnouncement(
-                key = activeStep.stepNumber to activeStep.targetBall.number,
-                isFoul = if (activeStep.legalAsPlanned) MissLineWording.isFoul(activeStep.uncertainty) else null,
-                lineText = missLine?.text,
-                edited = edited,
-            )
-
-            if (!activeStep.legalAsPlanned) {
-                NotPlayableAsSetCard(rollingPlan?.let { RollingRunoutPlanner.advanceRefusalReason(it) })
-            } else Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(RunoutSpacing.Margin),
-                    verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Card),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        BallNumberBadge(
-                            ballNumber = activeStep.targetBall.number,
-                            ballSet = ballSet,
-                            sizeDp = 24.dp,
-                        )
-                        Text(
-                            text = "Ball #${activeStep.targetBall.number} -> ${activeStep.pocketId.displayName}",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
+                    // What a miss costs: the line under the pair, and the one-time announcement when an edit flips it.
+                    val edited = rollingPlan?.showsFocusEdit == true
+                    val missLine = if (activeStep.legalAsPlanned) {
+                        MissLineWording.line(activeStep.uncertainty, edited = edited, simple = true)
+                    } else {
+                        null
                     }
+                    val missAnnouncement = rememberMissLineAnnouncement(
+                        key = activeStep.stepNumber to activeStep.targetBall.number,
+                        isFoul = if (activeStep.legalAsPlanned) MissLineWording.isFoul(activeStep.uncertainty) else null,
+                        lineText = missLine?.text,
+                        edited = edited,
+                    )
 
-                    Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Micro)) {
-                        ShotDifficultyPairRow(
-                            makeProbability = activeStep.uncertainty.makeProbability,
-                            positionProbability = activeStep.positionSuccessProbability,
-                        )
-                        if (missLine != null) MissLineRow(line = missLine, announcement = missAnnouncement)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Card),
-                        verticalAlignment = Alignment.CenterVertically,
+                    if (!activeStep.legalAsPlanned) {
+                        NotPlayableAsSetCard(rollingPlan?.let { RollingRunoutPlanner.advanceRefusalReason(it) })
+                    } else Card(
+                        modifier = Modifier.fillMaxWidth().dimmedWhileUpdating(planLoading.dimsFigures),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
                     ) {
-                        CueBallHitGuide(
-                            tipOffset = activeStep.recommendedTip,
-                            tightness = tightness,
-                            showAxisLabels = true,
-                            onClick = onToggleCueSandbox,
-                            modifier = Modifier.size(68.dp),
-                        )
                         Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(RunoutSpacing.Margin),
+                            verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Card),
                         ) {
-                            Text(
-                                text = speedReadout,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.tertiary,
-                            )
-                            if (speedAdviceLine != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                BallNumberBadge(
+                                    ballNumber = activeStep.targetBall.number,
+                                    ballSet = ballSet,
+                                    sizeDp = 24.dp,
+                                )
                                 Text(
-                                    text = speedAdviceLine,
-                                    modifier = Modifier.testTag(SPEED_ADVICE_LINE_TAG),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.tertiary,
+                                    text = "Ball #${activeStep.targetBall.number} -> ${activeStep.pocketId.displayName}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
-                            Text(
-                                text = "Spin: $tipWord",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                text = "Zone: ${shotTightnessLabel(tightness)} sweet spot (pinch table to zoom • tap white ball for spin)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+
+                            Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Micro)) {
+                                ShotDifficultyPairRow(
+                                    makeProbability = activeStep.uncertainty.makeProbability,
+                                    positionProbability = activeStep.positionSuccessProbability,
+                                )
+                                if (missLine != null) MissLineRow(line = missLine, announcement = missAnnouncement)
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Card),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CueBallHitGuide(
+                                    tipOffset = activeStep.recommendedTip,
+                                    tightness = tightness,
+                                    showAxisLabels = true,
+                                    onClick = onToggleCueSandbox,
+                                    modifier = Modifier.size(68.dp),
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = speedReadout,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.tertiary,
+                                    )
+                                    if (speedAdviceLine != null) {
+                                        Text(
+                                            text = speedAdviceLine,
+                                            modifier = Modifier.testTag(SPEED_ADVICE_LINE_TAG),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.tertiary,
+                                        )
+                                    }
+                                    Text(
+                                        text = "Spin: $tipWord",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = "Zone: ${shotTightnessLabel(tightness)} sweet spot (pinch table to zoom • tap white ball for spin)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            // The cue ball stop the player chose: a sub-row of this card, below the speed line.
+                            if (chosenStop != null) YourStopBlock(ui = chosenStop)
+
+                            if (activeStep.uncertainty.scratchProbability >= 0.25) {
+                                val scratchPct = formatPercentInt(activeStep.uncertainty.scratchProbability)
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = RunoutColors.DangerCoral.copy(alpha = 0.14f),
+                                ) {
+                                    Text(
+                                        text = "Scratch risk ($scratchPct%) — adjust spin or speed",
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = RunoutColors.DangerCoral,
+                                    )
+                                }
+                            }
+
+                            if (activePlan.problemBalls.isNotEmpty()) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = RunoutColors.WarningAmber.copy(alpha = 0.12f),
+                                ) {
+                                    Text(
+                                        text = "Tip: Ball #${activePlan.problemBalls.first().ballNumber} is tied up — look for an open breakout.",
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = RunoutColors.WarningAmber,
+                                    )
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = onToggleCueSandbox,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                            ) {
+                                Text("Sandbox: Spin & Speed ($tipWord)")
+                            }
                         }
                     }
 
-                    // The cue ball stop the player chose: a sub-row of this card, below the speed line.
-                    if (chosenStop != null) YourStopBlock(ui = chosenStop)
-
-                    if (activeStep.uncertainty.scratchProbability >= 0.25) {
-                        val scratchPct = formatPercentInt(activeStep.uncertainty.scratchProbability)
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(8.dp),
-                            color = RunoutColors.DangerCoral.copy(alpha = 0.14f),
-                        ) {
-                            Text(
-                                text = "Scratch risk ($scratchPct%) — adjust spin or speed",
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = RunoutColors.DangerCoral,
-                            )
-                        }
-                    }
-
-                    if (activePlan.problemBalls.isNotEmpty()) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(8.dp),
-                            color = RunoutColors.WarningAmber.copy(alpha = 0.12f),
-                        ) {
-                            Text(
-                                text = "Tip: Ball #${activePlan.problemBalls.first().ballNumber} is tied up — look for an open breakout.",
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = RunoutColors.WarningAmber,
-                            )
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = onToggleCueSandbox,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                    ) {
-                        Text("Sandbox: Spin & Speed ($tipWord)")
-                    }
-                }
-            }
-
-            if (saferOption != null) {
-                FallbackAdviceCard(
-                    advice = saferOption,
-                    displayMode = AppDisplayMode.SIMPLE,
-                    ballSet = ballSet,
-                    tableSpec = tableSpec,
-                    title = SAFER_OPTION_TITLE,
-                    chances = chances,
-                )
-            }
-
-            if (activeStep.legalAsPlanned) {
-                CollapsibleSectionCard(
-                    title = "Why this shot?",
-                    summary = if (activePlan.steps.size >= 2) {
-                        "Sets up ${activePlan.steps.drop(1).joinToString(" -> ") { "#${it.targetBall.number}" }}"
-                    } else {
-                        "Highest make chance on the table"
-                    },
-                    initiallyExpanded = false,
-                ) {
-                    if (activePlan.steps.size >= 2) {
-                        Text(
-                            text = "Next balls in order: ${activePlan.steps.joinToString(" -> ") { "#${it.targetBall.number} (${it.pocketId.displayName})" }}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    activePlan.explanationReasons.forEach { reason ->
-                        Text(
-                            text = "• $reason",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            if (allPlans.size > 1) {
-                CollapsibleSectionCard(
-                    title = "Alternative Shot Routes (${allPlans.size - 1})",
-                    summary = "Tap to compare other run-out sequences",
-                    initiallyExpanded = false,
-                ) {
-                    allPlans.forEachIndexed { index, plan ->
-                        RunoutPlanCard(
-                            rank = index + 1,
-                            plan = plan,
+                    if (saferOption != null) {
+                        FallbackAdviceCard(
+                            advice = saferOption,
+                            displayMode = AppDisplayMode.SIMPLE,
                             ballSet = ballSet,
                             tableSpec = tableSpec,
-                            displayMode = AppDisplayMode.SIMPLE,
-                            isSelected = index == 0,
-                            onClick = { onSelectRoute(index) },
+                            title = SAFER_OPTION_TITLE,
+                            chances = chances,
                         )
                     }
-                }
-            }
-        } else if (fallbackShot != null) {
-            // The tip that gives the recommended spin state at the object ball for this distance and speed.
-            val solvedTip = fallbackShot.solvedTip(tableSpec)
-            val fallbackTip = solvedTip ?: TipOffset()
-            val fallbackTightness = computeShotTightness(fallbackShot)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(RunoutSpacing.Margin),
-                    horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Card),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CueBallHitGuide(
-                        tipOffset = fallbackTip,
-                        tightness = fallbackTightness,
-                        showAxisLabels = true,
-                        onClick = onToggleCueSandbox,
-                        modifier = Modifier.size(68.dp),
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+
+                    if (activeStep.legalAsPlanned) {
+                        CollapsibleSectionCard(
+                            title = "Why this shot?",
+                            summary = if (activePlan.steps.size >= 2) {
+                                "Sets up ${activePlan.steps.drop(1).joinToString(" -> ") { "#${it.targetBall.number}" }}"
+                            } else {
+                                "Highest make chance on the table"
+                            },
+                            initiallyExpanded = false,
+                        ) {
+                            if (activePlan.steps.size >= 2) {
+                                Text(
+                                    text = "Next balls in order: ${activePlan.steps.joinToString(" -> ") { "#${it.targetBall.number} (${it.pocketId.displayName})" }}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            activePlan.explanationReasons.forEach { reason ->
+                                Text(
+                                    text = "• $reason",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    if (allPlans.size > 1) {
+                        CollapsibleSectionCard(
+                            title = "Alternative Shot Routes (${allPlans.size - 1})",
+                            summary = "Tap to compare other run-out sequences",
+                            initiallyExpanded = false,
+                        ) {
+                            allPlans.forEachIndexed { index, plan ->
+                                RunoutPlanCard(
+                                    rank = index + 1,
+                                    plan = plan,
+                                    ballSet = ballSet,
+                                    tableSpec = tableSpec,
+                                    displayMode = AppDisplayMode.SIMPLE,
+                                    isSelected = index == 0,
+                                    onClick = { onSelectRoute(index) },
+                                )
+                            }
+                        }
+                    }
+                } else if (fallbackShot != null) {
+                    // The tip that gives the recommended spin state at the object ball for this distance and speed.
+                    val solvedTip = fallbackShot.solvedTip(tableSpec)
+                    val fallbackTip = solvedTip ?: TipOffset()
+                    val fallbackTightness = computeShotTightness(fallbackShot)
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(RunoutSpacing.Margin),
+                            horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Card),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CueBallHitGuide(
+                                tipOffset = fallbackTip,
+                                tightness = fallbackTightness,
+                                showAxisLabels = true,
+                                onClick = onToggleCueSandbox,
+                                modifier = Modifier.size(68.dp),
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "Best Direct Pot: Ball #${fallbackShot.targetBall.number} -> ${fallbackShot.pocket.id.displayName}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "${formatSpeedReadout(fallbackShot.recommendedSpeedUnits, tableSpec, AppDisplayMode.SIMPLE)} • Spin: " +
+                                        if (solvedTip != null) {
+                                            plainTipLabel(solvedTip)
+                                        } else {
+                                            "${impactStateWord(fallbackShot.recommendedSpin)} is out of reach at this speed"
+                                        },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = "Make ${formatPercentInt(fallbackShot.makeProbability)}% • " +
+                                        "${shotTightnessLabel(fallbackTightness)} sweet spot",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     ) {
                         Text(
-                            text = "Best Direct Pot: Ball #${fallbackShot.targetBall.number} -> ${fallbackShot.pocket.id.displayName}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "${formatSpeedReadout(fallbackShot.recommendedSpeedUnits, tableSpec, AppDisplayMode.SIMPLE)} • Spin: " +
-                                if (solvedTip != null) {
-                                    plainTipLabel(solvedTip)
-                                } else {
-                                    "${impactStateWord(fallbackShot.recommendedSpin)} is out of reach at this speed"
-                                },
-                            style = MaterialTheme.typography.bodySmall,
+                            text = if (rollingPlan?.isRackComplete == true) {
+                                "Rack complete. Every ball in the plan has been accepted. Press Prev to revisit a shot."
+                            } else {
+                                "No open legal pots found from this cue ball position. Try dragging balls or playing a safety."
+                            },
+                            modifier = Modifier.padding(RunoutSpacing.Margin),
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = "Make ${formatPercentInt(fallbackShot.makeProbability)}% • " +
-                                "${shotTightnessLabel(fallbackTightness)} sweet spot",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
-            }
-        } else {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            ) {
-                Text(
-                    text = if (rollingPlan?.isRackComplete == true) {
-                        "Rack complete. Every ball in the plan has been accepted. Press Prev to revisit a shot."
-                    } else {
-                        "No open legal pots found from this cue ball position. Try dragging balls or playing a safety."
-                    },
-                    modifier = Modifier.padding(RunoutSpacing.Margin),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }
@@ -3641,6 +3726,7 @@ internal fun ProModeStrategySection(
     onCancelSimulation: () -> Unit = {},
     speedAdvice: SpeedAdvice? = null,
     chosenStop: ChosenStopUi? = null,
+    planLoading: PlanLoading = PlanLoading.Idle,
 ) {
     val activePlan = rollingPlan?.window
     val clothParams = tableSpec.cloth
@@ -3688,30 +3774,43 @@ internal fun ProModeStrategySection(
                         .padding(RunoutSpacing.Margin),
                     verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Card),
                 ) {
-                    if (activePlan != null && activePlan.steps.isNotEmpty()) {
-                        ActivePlanReadoutBar(
-                            plan = activePlan,
-                            tableSpec = tableSpec,
-                            onTapCueHitGuide = onToggleCueSandbox,
-                            runoutLine = chances.copy(displayMode = AppDisplayMode.PRO).runoutLine(),
-                            speedAdvice = speedAdvice,
-                            missLine = proMissLine,
-                            missAnnouncement = proMissAnnouncement,
-                        )
-                        // The cue ball stop the player chose, under the focused step.
-                        if (chosenStop != null) YourStopBlock(ui = chosenStop)
-                    } else if (selectedShot != null) {
-                        SelectedShotReadoutBar(
-                            shot = selectedShot,
-                            tableSpec = tableSpec,
-                            onTapCueHitGuide = onToggleCueSandbox,
-                        )
-                    } else {
-                        Text(
-                            text = "No direct legal pots or multi-shot plan available for this layout.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    // While the plan for a changed table is worked out the card says so; the figures of a plan that is only
+                    // being redone stay, dimmed.
+                    LoaderOrContent(
+                        state = planLoading.card,
+                        phrase = planLoading.phrase,
+                        announceKey = LoadingPhrases.PLAN_ANNOUNCE_KEY,
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().dimmedWhileUpdating(planLoading.dimsFigures),
+                            verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Card),
+                        ) {
+                            if (activePlan != null && activePlan.steps.isNotEmpty()) {
+                                ActivePlanReadoutBar(
+                                    plan = activePlan,
+                                    tableSpec = tableSpec,
+                                    onTapCueHitGuide = onToggleCueSandbox,
+                                    runoutLine = chances.copy(displayMode = AppDisplayMode.PRO).runoutLine(),
+                                    speedAdvice = speedAdvice,
+                                    missLine = proMissLine,
+                                    missAnnouncement = proMissAnnouncement,
+                                )
+                                // The cue ball stop the player chose, under the focused step.
+                                if (chosenStop != null) YourStopBlock(ui = chosenStop)
+                            } else if (selectedShot != null) {
+                                SelectedShotReadoutBar(
+                                    shot = selectedShot,
+                                    tableSpec = tableSpec,
+                                    onTapCueHitGuide = onToggleCueSandbox,
+                                )
+                            } else {
+                                Text(
+                                    text = "No direct legal pots or multi-shot plan available for this layout.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

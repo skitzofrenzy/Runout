@@ -37,6 +37,8 @@ import com.runout.engine.math.Vec2
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.planner.RollingPlanState
 
+private const val STOP_ANNOUNCE_KEY: String = "stop"
+
 /** Test tag of the "Your stop" block in the shot card and in the sheet. */
 internal const val YOUR_STOP_BLOCK_TAG: String = "yourStopBlock"
 
@@ -104,6 +106,18 @@ internal fun StopBarLineRow(line: StopBarLine, modifier: Modifier = Modifier) {
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (line.isWorking) {
+            // The line keeps its height while the show delay runs.
+            InlineLoader(
+                waiting = true,
+                phrase = line.text,
+                modifier = Modifier.weight(1f).padding(horizontal = 4.dp).testTag(STOP_BAR_LINE_TAG),
+                announceKey = STOP_ANNOUNCE_KEY,
+                style = MaterialTheme.typography.bodySmall,
+                reservedHeight = 20.dp,
+            )
+            return@Row
+        }
         Text(
             text = line.text,
             modifier = Modifier
@@ -161,7 +175,13 @@ internal fun YourStopBlock(ui: ChosenStopUi, modifier: Modifier = Modifier, with
             )
             val result = ui.result
             if (ui.isWorking || result == null) {
-                BlockLine(ChosenStopWording.WORKING)
+                InlineLoader(
+                    waiting = true,
+                    phrase = ChosenStopWording.WORKING,
+                    announceKey = STOP_ANNOUNCE_KEY,
+                    style = MaterialTheme.typography.bodySmall,
+                    reservedHeight = 20.dp,
+                )
             } else {
                 when (result.outcome) {
                     ChosenStopOutcome.FAILED -> BlockLine(ChosenStopWording.FAILED)
