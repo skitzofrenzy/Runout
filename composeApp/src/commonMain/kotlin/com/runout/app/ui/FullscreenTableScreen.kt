@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -334,6 +335,7 @@ internal fun FullscreenTableScreen(
                         chances = chances,
                         stopLine = chooseStop?.ui?.barLine(),
                         controlsLocked = chooseStop?.isDragging == true,
+                        showMissLine = true,
                     )
                 }
             }
@@ -554,6 +556,9 @@ private fun FullscreenRailButton(
  * shots: 61 %" while the window stops short of the end of the rack) and words a safety's chance as "Safety works X %";
  * either is left out when its default is off.
  *
+ * With [showMissLine] set (the fullscreen table, which has no shot card) the bar also carries the miss line "If it
+ * misses: ..." under the run-out line, in Simple or Pro words by [chances]; see [MissLineWording] for when it shows.
+ *
  * After a recorded foul ([foulRunOver]) the player's run is over: the bar reads "Foul · run over" in place of the shot, and
  * Prev, Next and Played stay disabled.
  */
@@ -578,6 +583,7 @@ fun StepPlaybackControlBar(
     stopLine: StopBarLine? = null,
     controlsLocked: Boolean = false,
     foulRunOver: Boolean = false,
+    showMissLine: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val steps = rollingPlan?.window?.steps.orEmpty()
@@ -597,6 +603,17 @@ fun StepPlaybackControlBar(
     // The same word as the "Reset Defaults" chip beside the table: the planner's own answer.
     val isEdited = rollingPlan?.showsFocusEdit == true
     val resetInMainRow = isEdited && compactLandscape
+    // What a miss costs, for a shot that plays as set. Left out while the planner is busy, so no stale shot is compared.
+    val missStep = currentStep?.takeIf {
+        showMissLine && it.legalAsPlanned && !isRackComplete && !isPlanning && !foulRunOver
+    }
+    val missLine = missStep?.let { MissLineWording.line(it.uncertainty, edited = isEdited, simple = chances.isSimple) }
+    val missAnnouncement = rememberMissLineAnnouncement(
+        key = currentStep?.let { it.stepNumber to it.targetBall.number } ?: 0,
+        isFoul = missStep?.let { MissLineWording.isFoul(it.uncertainty) },
+        lineText = missLine?.text,
+        edited = isEdited,
+    )
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -854,6 +871,9 @@ fun StepPlaybackControlBar(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (missLine != null) {
+                MissLineRow(line = missLine, announcement = missAnnouncement, modifier = Modifier.padding(start = 4.dp))
+            }
             if (stopLine != null && currentStep != null && !isRackComplete) {
                 StopBarLineRow(line = stopLine)
             }
@@ -884,11 +904,12 @@ fun StepPlaybackControlBar(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
                             color = RunoutColors.WarningAmber,
-                            maxLines = 2,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(horizontal = 6.dp),
+                                .padding(horizontal = 6.dp)
+                                .testTag(STEP_BAR_REFUSAL_TAG),
                         )
                     } else {
                         Spacer(modifier = Modifier.weight(1f))
@@ -912,6 +933,9 @@ fun StepPlaybackControlBar(
         }
     }
 }
+
+/** Test tag of the refusal line under the step bar. */
+internal const val STEP_BAR_REFUSAL_TAG: String = "step_bar_refusal"
 
 /** What the step bar reads after a recorded foul, in place of the shot. */
 internal const val FOUL_RUN_OVER_TEXT: String = "Foul · run over"

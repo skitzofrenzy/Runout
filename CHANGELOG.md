@@ -2,6 +2,14 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.10.0] - 2026-12-01
+
+### Added
+- **If It Misses:** The shot card now says what a miss would cost. A miss is either legal (a ball still reaches a cushion, and the turn simply passes) or a foul that hands your opponent ball in hand. Simple shows it when a miss is likely to be a foul, and on every shot you edit; Pro always shows the share of misses that are fouls and names the likeliest one (no cushion, scratch, ball off the table or wrong ball first). The fullscreen table shows the same line in its step bar.
+
+### Changed
+- **Edits That Foul:** When an edit makes the shot a foul as played, such as a speed so soft that nothing reaches a cushion, the card and the message under the step bar now name the foul. A miss that is still legal is called a legal miss.
+
 ## [0.9.0] - 2026-12-01
 
 ### Changed

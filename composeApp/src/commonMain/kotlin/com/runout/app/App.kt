@@ -80,6 +80,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -179,6 +182,9 @@ import com.runout.app.ui.ExtrasAndToolsScreen
 import com.runout.app.ui.FullscreenTableScreen
 import com.runout.app.ui.GameAndTableSetupSheet
 import com.runout.app.ui.GlossaryInfoButton
+import com.runout.app.ui.MissLine
+import com.runout.app.ui.MissLineRow
+import com.runout.app.ui.MissLineWording
 import com.runout.app.ui.HomeLandingScreen
 import com.runout.app.ui.LearnHubScreen
 import com.runout.app.ui.LearnSubTab
@@ -221,6 +227,8 @@ import com.runout.app.ui.cueStopHandleSpot
 import com.runout.app.ui.WalkthroughDetailPlayerScreen
 import com.runout.app.ui.ballBaseColor
 import com.runout.app.ui.computeShotTightness
+import com.runout.app.ui.notPlayableAsSetWording
+import com.runout.app.ui.rememberMissLineAnnouncement
 import com.runout.app.ui.formatSpeedReadout
 import com.runout.app.ui.shotTightnessLabel
 import com.runout.app.ui.solvedTip
@@ -247,6 +255,7 @@ import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.CueBallSpinPreset
 import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.TipOffset
+import com.runout.engine.planner.AdvanceRefusal
 import com.runout.engine.planner.FallbackAdvice
 import com.runout.engine.planner.FallbackKind
 import com.runout.engine.planner.MultiShotPlanner
@@ -256,6 +265,7 @@ import com.runout.engine.planner.PlanningReadinessResult
 import com.runout.engine.planner.PlanningReadinessValidator
 import com.runout.engine.planner.ProblemBallReason
 import com.runout.engine.planner.RollingPlanState
+import com.runout.engine.planner.RollingRunoutPlanner
 import com.runout.engine.planner.RunoutPlan
 import com.runout.engine.planner.ShotRecommendation
 import kotlin.math.PI
@@ -3125,10 +3135,13 @@ internal fun fallbackChanceLabel(kind: FallbackKind): String = when (kind) {
 
 /**
  * Shown in place of the shot card for an edited shot that does not play as set (it misses, scratches or drops another
- * ball). The step bar says why Next is unavailable; this card only says there is no recommendation to follow.
+ * ball). The title and body say what the edit does ([notPlayableAsSetWording] reads it from [refusal], the planner's
+ * answer for the step); the step bar says why Next is unavailable. The title is a polite live region, so a screen
+ * reader announces the result of the edit once.
  */
 @Composable
-private fun NotPlayableAsSetCard() {
+private fun NotPlayableAsSetCard(refusal: AdvanceRefusal?) {
+    val wording = notPlayableAsSetWording(refusal)
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -3142,19 +3155,29 @@ private fun NotPlayableAsSetCard() {
             verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
         ) {
             Text(
-                text = "This shot doesn't work as set",
+                text = wording.title,
+                modifier = Modifier
+                    .testTag(NOT_PLAYABLE_TITLE_TAG)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = RunoutColors.WarningAmber,
             )
             Text(
-                text = "Change the spin, speed or pocket, or tap Reset step to go back to the planned shot.",
+                text = wording.body,
+                modifier = Modifier.testTag(NOT_PLAYABLE_BODY_TAG),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
     }
 }
+
+/** Test tag of the title of the "doesn't work as set" card. */
+internal const val NOT_PLAYABLE_TITLE_TAG: String = "not_playable_title"
+
+/** Test tag of the body of the "doesn't work as set" card. */
+internal const val NOT_PLAYABLE_BODY_TAG: String = "not_playable_body"
 
 /**
  * The advice card: in place of the recommended shot when the legal ball has no direct pot ([title] "No Direct Pot"),
@@ -3316,7 +3339,23 @@ internal fun SimpleModeShotSection(
             val tipWord = plainTipLabel(activeStep.recommendedTip)
             val tightness = computeShotTightness(activeStep, nextStep)
 
-            if (!activeStep.legalAsPlanned) NotPlayableAsSetCard() else Card(
+            // What a miss costs: the line under the pair, and the one-time announcement when an edit flips it.
+            val edited = rollingPlan?.showsFocusEdit == true
+            val missLine = if (activeStep.legalAsPlanned) {
+                MissLineWording.line(activeStep.uncertainty, edited = edited, simple = true)
+            } else {
+                null
+            }
+            val missAnnouncement = rememberMissLineAnnouncement(
+                key = activeStep.stepNumber to activeStep.targetBall.number,
+                isFoul = if (activeStep.legalAsPlanned) MissLineWording.isFoul(activeStep.uncertainty) else null,
+                lineText = missLine?.text,
+                edited = edited,
+            )
+
+            if (!activeStep.legalAsPlanned) {
+                NotPlayableAsSetCard(rollingPlan?.let { RollingRunoutPlanner.advanceRefusalReason(it) })
+            } else Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -3346,10 +3385,13 @@ internal fun SimpleModeShotSection(
                         )
                     }
 
-                    ShotDifficultyPairRow(
-                        makeProbability = activeStep.uncertainty.makeProbability,
-                        positionProbability = activeStep.positionSuccessProbability,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Micro)) {
+                        ShotDifficultyPairRow(
+                            makeProbability = activeStep.uncertainty.makeProbability,
+                            positionProbability = activeStep.positionSuccessProbability,
+                        )
+                        if (missLine != null) MissLineRow(line = missLine, announcement = missAnnouncement)
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -3575,7 +3617,7 @@ internal fun SimpleModeShotSection(
 }
 
 @Composable
-private fun ProModeStrategySection(
+internal fun ProModeStrategySection(
     rollingPlan: RollingPlanState?,
     selectedShot: ShotRecommendation?,
     saferOption: FallbackAdvice?,
@@ -3619,7 +3661,22 @@ private fun ProModeStrategySection(
                     explanation = MAKE_POSITION_RUNOUT_EXPLANATION,
                 )
             }
-            if (activePlan?.steps?.firstOrNull()?.legalAsPlanned == false) NotPlayableAsSetCard() else Card(
+            val proStep = activePlan?.steps?.firstOrNull()
+            val proEdited = rollingPlan?.showsFocusEdit == true
+            val proMissLine = if (proStep != null && proStep.legalAsPlanned) {
+                MissLineWording.line(proStep.uncertainty, edited = proEdited, simple = false)
+            } else {
+                null
+            }
+            val proMissAnnouncement = rememberMissLineAnnouncement(
+                key = proStep?.let { it.stepNumber to it.targetBall.number } ?: 0,
+                isFoul = proStep?.takeIf { it.legalAsPlanned }?.let { MissLineWording.isFoul(it.uncertainty) },
+                lineText = proMissLine?.text,
+                edited = proEdited,
+            )
+            if (proStep?.legalAsPlanned == false) {
+                NotPlayableAsSetCard(rollingPlan?.let { RollingRunoutPlanner.advanceRefusalReason(it) })
+            } else Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -3638,6 +3695,8 @@ private fun ProModeStrategySection(
                             onTapCueHitGuide = onToggleCueSandbox,
                             runoutLine = chances.copy(displayMode = AppDisplayMode.PRO).runoutLine(),
                             speedAdvice = speedAdvice,
+                            missLine = proMissLine,
+                            missAnnouncement = proMissAnnouncement,
                         )
                         // The cue ball stop the player chose, under the focused step.
                         if (chosenStop != null) YourStopBlock(ui = chosenStop)
@@ -4138,6 +4197,8 @@ internal fun ActivePlanReadoutBar(
     onTapCueHitGuide: (() -> Unit)? = null,
     runoutLine: String? = null,
     speedAdvice: SpeedAdvice? = null,
+    missLine: MissLine? = null,
+    missAnnouncement: String? = null,
 ) {
     val steps = plan.steps
     if (steps.isEmpty()) return
@@ -4180,10 +4241,13 @@ internal fun ActivePlanReadoutBar(
             }
         }
 
-        ShotDifficultyPairRow(
-            makeProbability = activeStep.uncertainty.makeProbability,
-            positionProbability = activeStep.positionSuccessProbability,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Micro)) {
+            ShotDifficultyPairRow(
+                makeProbability = activeStep.uncertainty.makeProbability,
+                positionProbability = activeStep.positionSuccessProbability,
+            )
+            if (missLine != null) MissLineRow(line = missLine, announcement = missAnnouncement)
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),

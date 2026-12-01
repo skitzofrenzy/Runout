@@ -247,9 +247,22 @@ class FoulOnMissTest {
         assertEquals(1, reason.ballNumber)
         assertTrue(reason.isFoul)
         assertEquals(MissKind.NO_CUSHION, edited.focusStep?.uncertainty?.nominalMissKind)
-        // The words under the step bar stay as they were until the shot card words the foul.
         assertEquals(
-            "This shot does not pot ball #1. Change the shot before moving on.",
+            "Foul as set: no ball reaches a cushion after ball #1. Change the shot before moving on.",
+            RollingRunoutPlanner.advanceRefusal(edited),
+        )
+    }
+
+    @Test
+    fun aSoftEditThatNeverReachesTheBallIsRefusedAsAFoulAtThisSpeed() {
+        val state = RollingRunoutPlanner.start(longPotTable(), GameRulesState(GameType.NINE_BALL), PlayerProfile(), horizon = 1)
+        val edited = softEdit(state) { s -> s.focusStep?.uncertainty?.postShotSimulation?.cueBallStoppedBeforeImpact == true }
+
+        val reason = assertNotNull(RollingRunoutPlanner.advanceRefusalReason(edited))
+        assertEquals(AdvanceRefusalKind.CUE_BALL_STOPS_SHORT, reason.kind, "$reason")
+        assertTrue(reason.isFoul)
+        assertEquals(
+            "Foul at this speed: the cue ball stops short of ball #1. Change the shot before moving on.",
             RollingRunoutPlanner.advanceRefusal(edited),
         )
     }

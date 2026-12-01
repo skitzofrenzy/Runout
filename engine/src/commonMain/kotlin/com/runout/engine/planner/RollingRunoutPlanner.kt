@@ -355,31 +355,39 @@ object RollingRunoutPlanner {
         return stepAdvanceRefusal(step, state.focusRules, ruleSet)
     }
 
-    /** The step bar's sentence for [refusal]. */
+    /**
+     * The step bar's sentence for [refusal]: a foul or a legal miss is named as such, the other refusals say what the
+     * shot does. A ball over the hard-shot limit keeps its own words, since the limit says a ball may jump, not that it
+     * does.
+     */
     private fun refusalMessage(refusal: AdvanceRefusal): String {
         val ball = refusal.ballNumber
+        val change = "Change the shot before moving on."
         return when (refusal.kind) {
             AdvanceRefusalKind.RACK_COMPLETE -> "The rack is already complete."
             AdvanceRefusalKind.NO_PLANNED_SHOT -> "There is no planned shot at this step."
             AdvanceRefusalKind.CUE_BALL_STOPS_SHORT ->
-                "The cue ball stops short of ball #$ball at this speed. Change the shot before moving on."
+                "Foul at this speed: the cue ball stops short of ball #$ball. $change"
+            AdvanceRefusalKind.MISS_NO_CUSHION ->
+                "Foul as set: no ball reaches a cushion after ball #$ball. $change"
+            AdvanceRefusalKind.SCRATCH -> "Foul as set: the cue ball scratches. $change"
+            AdvanceRefusalKind.MISS_LEGAL -> "This shot misses ball #$ball (a legal miss). $change"
             else -> if (!refusal.potsBall) {
-                "This shot does not pot ball #$ball. Change the shot before moving on."
+                "This shot does not pot ball #$ball. $change"
             } else {
                 when (refusal.kind) {
-                    AdvanceRefusalKind.SCRATCH -> "The cue ball scratches on this shot. Change the shot before moving on."
                     AdvanceRefusalKind.OVER_HARD_SHOT_LIMIT ->
-                        "A ball hits a cushion faster than this table allows. Change the shot before moving on."
+                        "A ball hits a cushion faster than this table allows. $change"
                     AdvanceRefusalKind.WRONG_POCKET ->
                         "Ball #$ball drops in the ${refusal.pocketId?.displayName} pocket, not the " +
-                            "${refusal.plannedPocketId?.displayName} pocket of the plan. Change the shot before moving on."
+                            "${refusal.plannedPocketId?.displayName} pocket of the plan. $change"
                     AdvanceRefusalKind.DROPS_EIGHT_BALL ->
-                        "This shot also drops the 8-ball, which loses the game. Change the shot before moving on."
+                        "This shot also drops the 8-ball, which loses the game. $change"
                     AdvanceRefusalKind.DROPS_OPPONENT_BALL ->
                         "This shot also drops ball #${refusal.otherBallNumber}, one of your opponent's, which hands them a " +
-                            "ball. Change the shot before moving on."
+                            "ball. $change"
                     AdvanceRefusalKind.NO_RESULTING_TABLE -> "This shot has no resulting table to continue from."
-                    else -> "This shot drops another ball or does not play as planned. Change the shot before moving on."
+                    else -> "This shot drops another ball or does not play as planned. $change"
                 }
             }
         }
