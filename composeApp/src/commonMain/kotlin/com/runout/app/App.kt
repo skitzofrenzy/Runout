@@ -2098,6 +2098,7 @@ internal fun AppContent(
                             playerProfile = playerProfile,
                             focusedDestination = ToolFocusDestination.SCOREKEEPER_AND_CLOCK,
                             onLoadLayoutIntoPlanner = { _, _ -> navigateToTab(PrimaryTab.PLAN) },
+                            displayMode = displayMode,
                         )
 
                         ActiveRoute.Defaults -> {

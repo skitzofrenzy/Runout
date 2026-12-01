@@ -100,7 +100,34 @@ data class PracticeLogEntry(
 }
 
 /**
- * Match race scorekeeper state for 8-Ball, 9-Ball, or 10-Ball races.
+ * The rule set a pool match is scored under. It decides what the foul count means: today only WPA is built, where
+ * a player who fouls three times in a row, after the warning, loses the rack in 9-Ball and 10-Ball (WPA 3.13, 5.8 and
+ * 6.10) and 8-Ball has no such rule.
+ */
+enum class PoolRuleSet(private val threeFoulGames: Set<String>) {
+    WPA(threeFoulGames = setOf("9-Ball", "10-Ball")),
+    ;
+
+    /** True when [gameLabel] has a loss-of-rack penalty for fouls in a row under this rule set. */
+    fun hasThreeFoulRule(gameLabel: String): Boolean = gameLabel in threeFoulGames
+}
+
+/** A pending referee prompt after a foul: the warning at two fouls, or the loss of the rack at the third. */
+sealed interface PoolFoulPrompt {
+    /** The player who fouled: 1 or 2. */
+    val player: Int
+
+    /** [player] is on two fouls in a row and must be told before the next shot. */
+    data class Warning(override val player: Int) : PoolFoulPrompt
+
+    /** [player] fouled a third time in a row after the warning and loses the rack. */
+    data class ThirdFoul(override val player: Int) : PoolFoulPrompt
+}
+
+/**
+ * Match race scorekeeper state for 8-Ball, 9-Ball, or 10-Ball races, with each player's fouls in a row.
+ *
+ * Every change goes through a function that returns a new state, so the foul rules are testable without a screen.
  */
 data class PoolRaceScoreState(
     val playerOneName: String = "Player 1",
@@ -109,6 +136,10 @@ data class PoolRaceScoreState(
     val playerOneRacks: Int = 0,
     val playerTwoRacks: Int = 0,
     val gameLabel: String = "9-Ball",
+    val ruleSet: PoolRuleSet = PoolRuleSet.WPA,
+    val playerOneFouls: Int = 0,
+    val playerTwoFouls: Int = 0,
+    val foulPrompt: PoolFoulPrompt? = null,
 ) {
     val leaderName: String? = when {
         playerOneRacks > playerTwoRacks -> playerOneName
@@ -122,10 +153,96 @@ data class PoolRaceScoreState(
     val hillStatusText: String = when {
         isMatchComplete -> "Match Complete"
         playerOneRacks == raceTargetRacks - 1 && playerTwoRacks == raceTargetRacks - 1 ->
-            "Double Hill ($playerOneRacks\u2013$playerTwoRacks)"
+            "Double Hill ($playerOneRacks–$playerTwoRacks)"
         playerOneRacks == raceTargetRacks - 1 -> "$playerOneName on the Hill"
         playerTwoRacks == raceTargetRacks - 1 -> "$playerTwoName on the Hill"
         else -> "In Progress"
+    }
+
+    /** True when the chosen game loses the rack for three fouls in a row under [ruleSet]. */
+    val hasThreeFoulRule: Boolean get() = ruleSet.hasThreeFoulRule(gameLabel)
+
+    /** The name of player 1 or 2. */
+    fun nameOf(player: Int): String = if (player == 1) playerOneName else playerTwoName
+
+    /** The fouls in a row of player 1 or 2. */
+    fun foulsOf(player: Int): Int = if (player == 1) playerOneFouls else playerTwoFouls
+
+    /**
+     * Counts a foul for [player]. In a three-foul game the second foul opens the warning, and a foul from a player
+     * already on two opens the loss-of-rack prompt without changing the count until the rack is given. Nothing
+     * happens once the match is complete or while a prompt is waiting.
+     */
+    fun recordFoul(player: Int): PoolRaceScoreState {
+        if (isMatchComplete || foulPrompt != null) return this
+        val next = foulsOf(player) + 1
+        if (hasThreeFoulRule && next >= THREE_FOULS) return copy(foulPrompt = PoolFoulPrompt.ThirdFoul(player))
+        val counted = withFouls(player, next)
+        return if (hasThreeFoulRule && next == WARNING_FOULS) {
+            counted.copy(foulPrompt = PoolFoulPrompt.Warning(player))
+        } else {
+            counted
+        }
+    }
+
+    /** Takes back one counted foul of [player], and closes any prompt. */
+    fun undoFoul(player: Int): PoolRaceScoreState =
+        withFouls(player, (foulsOf(player) - 1).coerceAtLeast(0)).copy(foulPrompt = null)
+
+    /** Confirms the warning: the foul stays and the warning counts as given. */
+    fun acknowledgeWarning(): PoolRaceScoreState =
+        if (foulPrompt is PoolFoulPrompt.Warning) copy(foulPrompt = null) else this
+
+    /** Takes back the foul that opened the open prompt: back to one after the warning, still two after a third foul. */
+    fun undoPendingFoul(): PoolRaceScoreState = when (val prompt = foulPrompt) {
+        is PoolFoulPrompt.Warning -> undoFoul(prompt.player)
+        is PoolFoulPrompt.ThirdFoul -> copy(foulPrompt = null)
+        null -> this
+    }
+
+    /** Awards the rack to the opponent of the player who fouled a third time, and clears both counts. */
+    fun giveRackAfterThirdFoul(): PoolRaceScoreState {
+        val prompt = foulPrompt as? PoolFoulPrompt.ThirdFoul ?: return this
+        return awardRack(toPlayer = if (prompt.player == 1) 2 else 1)
+    }
+
+    /** A legal shot by [player] ends their run of fouls. */
+    fun recordLegalShot(player: Int): PoolRaceScoreState = withFouls(player, 0)
+
+    /** Gives [player] one rack and starts the next rack: both foul counts go back to 0. */
+    fun awardRack(toPlayer: Int): PoolRaceScoreState {
+        val cleared = copy(playerOneFouls = 0, playerTwoFouls = 0, foulPrompt = null)
+        return if (toPlayer == 1) {
+            cleared.copy(playerOneRacks = playerOneRacks + 1)
+        } else {
+            cleared.copy(playerTwoRacks = playerTwoRacks + 1)
+        }
+    }
+
+    /** Takes one rack off [player]'s score as a correction. Foul counts are left alone. */
+    fun removeRack(fromPlayer: Int): PoolRaceScoreState = if (fromPlayer == 1) {
+        copy(playerOneRacks = (playerOneRacks - 1).coerceAtLeast(0))
+    } else {
+        copy(playerTwoRacks = (playerTwoRacks - 1).coerceAtLeast(0))
+    }
+
+    /** Both scores and both foul counts back to 0; the game and the race length stay. */
+    fun reset(): PoolRaceScoreState =
+        copy(playerOneRacks = 0, playerTwoRacks = 0, playerOneFouls = 0, playerTwoFouls = 0, foulPrompt = null)
+
+    /** Switches game; the foul counts do not carry over. */
+    fun withGame(label: String): PoolRaceScoreState =
+        copy(gameLabel = label, playerOneFouls = 0, playerTwoFouls = 0, foulPrompt = null)
+
+    private fun withFouls(player: Int, count: Int): PoolRaceScoreState =
+        if (player == 1) copy(playerOneFouls = count) else copy(playerTwoFouls = count)
+
+    companion object {
+        /** A player on this many fouls in a row must be warned before the next shot. */
+        const val WARNING_FOULS: Int = 2
+
+        /** The foul that loses the rack in a three-foul game. */
+        const val THREE_FOULS: Int = 3
     }
 }
 

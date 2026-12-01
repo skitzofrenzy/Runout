@@ -2,6 +2,14 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.6.0] - 2026-11-30
+
+### Added
+- **Fouls in the Scorekeeper:** In 8-Ball, 9-Ball and 10-Ball races, each player has a Foul and a Legal shot button and a count of fouls in a row. In 9-Ball and 10-Ball the scorekeeper warns a player who is on two fouls, and on a third asks before giving the rack to the opponent, as a referee would under WPA rules. A legal shot, a new rack or a reset clears the count.
+
+### Fixed
+- **Scorekeeper Labels:** Button labels in the scorekeeper and shot clock no longer get cut off; the rows wrap instead. The snooker title no longer runs into the break count.
+
 ## [0.5.0] - 2026-11-30
 
 ### Added
