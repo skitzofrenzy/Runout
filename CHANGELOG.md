@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.10.2] - 2026-12-01
+
+### Improved
+- **Quicker Re-Planning:** After you edit a shot or move a ball, the new plan comes back sooner: Runout now keeps the pocket figures it has already worked out for the table instead of working them out again. Plans are exactly the same as before.
+
 ## [0.10.1] - 2026-12-01
 
 ### Fixed

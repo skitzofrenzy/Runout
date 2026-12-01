@@ -249,7 +249,7 @@ object FallbackShotAdvisor {
         first: Ball,
         second: Ball,
         pocket: PocketSpec,
-        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
+        windows: PocketEntry.Cache = PocketEntry.Cache.shared(layout.table),
     ): CombinationGeometry? {
         val table = layout.table
         val aimPoint = PocketGeometry.aimPoint(second.position, pocket, second.radiusMeters, windows = windows)
@@ -284,7 +284,7 @@ object FallbackShotAdvisor {
         legal: List<Ball>,
         weakPotPercent: Int?,
     ): FallbackAdvice? {
-        val windows = PocketEntry.Cache(layout.table)
+        val windows = PocketEntry.Cache.shared(layout.table)
         var best: FallbackAdvice? = null
         for (first in legal) {
             for (second in allowedSecondBalls(layout, rules, first)) {
@@ -305,7 +305,7 @@ object FallbackShotAdvisor {
         second: Ball,
         pocket: PocketSpec,
         weakPotPercent: Int?,
-        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
+        windows: PocketEntry.Cache = PocketEntry.Cache.shared(layout.table),
     ): FallbackAdvice? {
         if (first.number == second.number) return null
         val table = layout.table
@@ -413,7 +413,7 @@ object FallbackShotAdvisor {
         val compensated = compensateThrow(layout.table, cue, first, second, geometry, speed) ?: return 0.0
         val sigma = profile.cueLineSpreadAt(speed)
         return combinationProbability(
-            layout.table, profile, cue, first, second, pocket, geometry, compensated, speed, sigma, PocketEntry.Cache(layout.table),
+            layout.table, profile, cue, first, second, pocket, geometry, compensated, speed, sigma, PocketEntry.Cache.shared(layout.table),
         )
     }
 

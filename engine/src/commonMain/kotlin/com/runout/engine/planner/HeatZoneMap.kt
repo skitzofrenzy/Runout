@@ -122,7 +122,7 @@ object HeatZoneGenerator {
         val objectBalls = layout.balls.filter { !it.isCueBall }
         val primary = targetBallNumbers.firstOrNull()?.let { layout.ballByNumber(it) }
         val secondary = targetBallNumbers.getOrNull(1)?.let { layout.ballByNumber(it) }
-        val windows = PocketEntry.Cache(table)
+        val windows = PocketEntry.Cache.shared(table)
 
         val primaryVisibilities = if (primary != null) {
             val pockets = if (preferredPocketId != null) {
@@ -187,7 +187,7 @@ object HeatZoneGenerator {
         targetBall: Ball,
         pocket: PocketSpec,
         cueRadius: Double = layout.table.ballRadiusMeters,
-        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
+        windows: PocketEntry.Cache = PocketEntry.Cache.shared(layout.table),
     ): PocketVisibilityRegion {
         val table = layout.table
         val pocketAim = PocketGeometry.aimPoint(targetBall.position, pocket, targetBall.radiusMeters, windows = windows)

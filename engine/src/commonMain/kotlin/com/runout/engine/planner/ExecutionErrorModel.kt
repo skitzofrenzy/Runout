@@ -597,7 +597,7 @@ object ExecutionErrorModel {
         tip: TipOffset,
         playerProfile: PlayerProfile,
         otherBalls: List<Ball> = emptyList(),
-        windows: PocketEntry.Cache = PocketEntry.Cache(table),
+        windows: PocketEntry.Cache = PocketEntry.Cache.shared(table),
     ): Double {
         if (!aim.isShotPlayable) return 0.0
         val nodes = makeSpeedNodes(
@@ -701,7 +701,7 @@ object ExecutionErrorModel {
         tip: TipOffset,
         speedErrorFraction: Double,
         otherBalls: List<Ball> = emptyList(),
-        windows: PocketEntry.Cache = PocketEntry.Cache(table),
+        windows: PocketEntry.Cache = PocketEntry.Cache.shared(table),
     ): List<MakeSpeedNode> {
         if (!aim.isShotPlayable) return emptyList()
         val toMouth = mouthDistanceMeters(aim, pocket)
@@ -759,7 +759,7 @@ object ExecutionErrorModel {
         cueSpeedMps: Double,
         tip: TipOffset,
         playerProfile: PlayerProfile = PlayerProfile(),
-        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
+        windows: PocketEntry.Cache = PocketEntry.Cache.shared(layout.table),
         legalFirstBallNumbers: Set<Int>? = null,
         ruleSet: RuleSet = RuleSet.WPA,
     ): ShotUncertaintyResult = evaluateShotUncertaintyIf(
@@ -790,7 +790,7 @@ object ExecutionErrorModel {
         playerProfile: PlayerProfile,
         keepNominal: (PostShotTableSimulation) -> Boolean,
         maxScratchProbability: Double,
-        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
+        windows: PocketEntry.Cache = PocketEntry.Cache.shared(layout.table),
         legalFirstBallNumbers: Set<Int>? = null,
         ruleSet: RuleSet = RuleSet.WPA,
     ): ShotUncertaintyResult? {

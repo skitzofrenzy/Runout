@@ -265,7 +265,7 @@ object SnookerStrategyPlanner {
         }
 
         val safeHorizon = horizonShots.coerceIn(1, 5)
-        val windows = PocketEntry.Cache(layout.table)
+        val windows = PocketEntry.Cache.shared(layout.table)
         val breakSequence = planBreakSequence(
             initialLayout = layout,
             initialScoreState = scoreState,

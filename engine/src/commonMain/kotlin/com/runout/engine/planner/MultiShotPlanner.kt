@@ -371,7 +371,7 @@ object MultiShotPlanner {
 
         val initialProblemBalls = ProblemBallAnalyzer.analyzeProblemBalls(layout, rulesState)
         val context = SearchContext(
-            windows = PocketEntry.Cache(layout.table),
+            windows = PocketEntry.Cache.shared(layout.table),
             profile = playerProfile,
             customTip = customFirstShotTip,
             customSpeedUnits = resolvedCustomSpeedUnits,
@@ -1338,7 +1338,7 @@ object MultiShotPlanner {
         profile: PlayerProfile,
         allowHighScratch: Boolean = false,
         excludesMake: (Double) -> Boolean = { false },
-        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
+        windows: PocketEntry.Cache = PocketEntry.Cache.shared(layout.table),
         legalFirstBallNumbers: Set<Int>? = null,
         ruleSet: RuleSet = RuleSet.WPA,
     ): ShotEvaluation? {
@@ -1737,7 +1737,7 @@ object MultiShotPlanner {
         var rules = initialRules
         var probability = 1.0
         val centerTip = TipOffset(sideRatio = 0.0, verticalRatio = 0.0)
-        val windows = PocketEntry.Cache(initialLayout.table)
+        val windows = PocketEntry.Cache.shared(initialLayout.table)
         for (shot in 1..SELF_PLAY_MAX_SHOTS) {
             val targets = rules.legalTargetBalls(layout)
             if (targets.isEmpty()) break

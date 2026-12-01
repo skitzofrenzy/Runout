@@ -247,7 +247,7 @@ object RestTargetSolver {
         private val shouldStop: () -> Boolean,
     ) {
         private val tried = HashMap<StrokeKey, Probe?>()
-        private val windows = PocketEntry.Cache(layout.table)
+        private val windows = PocketEntry.Cache.shared(layout.table)
         private var simulations = 0
         private var stopped = false
 
