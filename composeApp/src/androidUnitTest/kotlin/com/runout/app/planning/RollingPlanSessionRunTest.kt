@@ -1197,6 +1197,92 @@ class RollingPlanSessionRunTest {
         }
     }
 
+    @Test
+    fun cancellingTheCoroutineThatRunsTheSessionStopsASearchInProgressAndNothingLands() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val finished = CompletableDeferred<Unit>()
+        val stoppedByPoll = AtomicBoolean(false)
+        val session = RollingPlanSession(Dispatchers.Default) { state, command, stop ->
+            started.complete(Unit)
+            val deadline = System.nanoTime() + SEARCH_GIVE_UP_NANOS
+            try {
+                while (!stop() && System.nanoTime() < deadline) Thread.sleep(5)
+                stoppedByPoll.set(stop())
+                // A complete plan on the way out: it must still not be published.
+                applyPlanCommand(state, command) { false }
+            } finally {
+                finished.complete(Unit)
+            }
+        }
+        val consumer = launch { session.run() }
+        session.submit(restart())
+        withTimeout(TIMEOUT_MILLIS) { started.await() }
+
+        consumer.cancel()
+        withTimeout(PROMPT_STOP_MILLIS) { finished.await() }
+        delay(100)
+
+        assertTrue(stoppedByPoll.get(), "the search saw the stop request instead of running to its end")
+        assertNull(session.state, "the abandoned plan did not land")
+        assertTrue(session.rankedShots.isEmpty())
+        assertNull(session.runoutEstimate)
+    }
+
+    @Test
+    fun cancellingTheCoroutineThatRunsTheSessionStopsAnExtensionInProgressAndKeepsThePublishedWindow() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val finished = CompletableDeferred<Unit>()
+        val stoppedByPoll = AtomicBoolean(false)
+        val session = sessionWith { state, stop ->
+            entered.complete(Unit)
+            val deadline = System.nanoTime() + SEARCH_GIVE_UP_NANOS
+            while (!stop() && System.nanoTime() < deadline) Thread.sleep(5)
+            stoppedByPoll.set(stop())
+            finished.complete(Unit)
+            state.copy(windowComplete = true)
+        }
+        val consumer = launch { session.run() }
+        session.submit(fullRackRestart())
+        withTimeout(TIMEOUT_MILLIS) { entered.await() }
+        val published = assertNotNull(session.state)
+
+        consumer.cancel()
+        withTimeout(PROMPT_STOP_MILLIS) { finished.await() }
+        delay(100)
+
+        assertTrue(stoppedByPoll.get(), "the extension saw the stop request instead of running to its end")
+        assertSame(published, session.state, "nothing from the cancelled extension was published")
+        assertFalse(session.isExtending)
+    }
+
+    @Test
+    fun aNewSessionPlansNormallyAfterAnotherOneWasCancelledMidSearch() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val cancelledSession = RollingPlanSession(Dispatchers.Default) { state, command, stop ->
+            started.complete(Unit)
+            val deadline = System.nanoTime() + SEARCH_GIVE_UP_NANOS
+            while (!stop() && System.nanoTime() < deadline) Thread.sleep(5)
+            applyPlanCommand(state, command, stop)
+        }
+        val firstConsumer = launch { cancelledSession.run() }
+        cancelledSession.submit(restart())
+        withTimeout(TIMEOUT_MILLIS) { started.await() }
+        firstConsumer.cancel()
+
+        val session = RollingPlanSession()
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart())
+            session.awaitIdle()
+
+            assertNotNull(session.state, "the new session planned")
+            assertTrue(session.rankedShots.isNotEmpty())
+            assertFalse(session.hasFailed)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
     /** Fifteen balls and the cue ball spread over a 9 ft table, nothing touching: plenty of pots to search. */
     private fun openEightBallTable(): TableLayout {
         val table = TableSpec.nineFootPool()
@@ -1212,5 +1298,7 @@ class RollingPlanSessionRunTest {
 
     private companion object {
         const val TIMEOUT_MILLIS = 120_000L
+        const val PROMPT_STOP_MILLIS = 5_000L
+        const val SEARCH_GIVE_UP_NANOS = 30_000_000_000L
     }
 }

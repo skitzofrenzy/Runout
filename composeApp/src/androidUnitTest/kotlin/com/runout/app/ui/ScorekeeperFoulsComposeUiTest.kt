@@ -292,6 +292,22 @@ class ScorekeeperFoulsComposeUiTest {
     }
 
     @Test
+    fun snookerHeaderKeepsAGapBetweenTheTitleAndTheBreakCount() {
+        composeRule.setContent {
+            MaterialTheme(colorScheme = RunoutDarkColorScheme) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) { SnookerCard() }
+            }
+        }
+        assertSeparated("Snooker Frame & Break Counter", "Break: 7 (High: 27)")
+    }
+
+    @Test
+    fun poolHeaderKeepsAGapBetweenTheTitleAndTheStatusBadge() {
+        showRace()
+        assertSeparated("9-Ball Race to 7", PoolRaceScoreState().hillStatusText)
+    }
+
+    @Test
     fun shotClockButtonLabelsAreNotClipped() {
         composeRule.setContent {
             MaterialTheme(colorScheme = RunoutDarkColorScheme) {
@@ -317,6 +333,19 @@ class ScorekeeperFoulsComposeUiTest {
             onFoul = {},
             onEndBreak = {},
             onResetFrame = {},
+        )
+    }
+
+    /** [second] sits on a line below [first], or starts at least the element spacing to the right of it. */
+    private fun assertSeparated(first: String, second: String) {
+        val firstBounds = composeRule.onNodeWithText(first).fetchSemanticsNode().boundsInRoot
+        val secondBounds = composeRule.onNodeWithText(second).fetchSemanticsNode().boundsInRoot
+        val gapPx = with(composeRule.density) { RunoutSpacing.Element.toPx() }
+        val onNewLine = secondBounds.top >= firstBounds.bottom
+        val gap = secondBounds.left - firstBounds.right
+        assertTrue(
+            "'$first' and '$second' read as one run: $firstBounds and $secondBounds",
+            onNewLine || gap >= gapPx - 0.5f,
         )
     }
 

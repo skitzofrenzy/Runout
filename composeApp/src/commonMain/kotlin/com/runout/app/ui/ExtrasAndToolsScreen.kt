@@ -1485,9 +1485,11 @@ internal fun SnookerFrameCard(
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Micro),
             ) {
+                // The end padding keeps a gap to the item beside it when both fit on one line.
                 Text(
+                    modifier = Modifier.padding(end = RunoutSpacing.Element),
                     text = "Snooker Frame & Break Counter",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
@@ -1656,9 +1658,11 @@ internal fun PoolRaceCard(
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Micro),
             ) {
+                // The end padding keeps a gap to the item beside it when both fit on one line.
                 Text(
+                    modifier = Modifier.padding(end = RunoutSpacing.Element),
                     text = "${raceState.gameLabel} Race to ${raceState.raceTargetRacks}",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,

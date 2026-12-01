@@ -23,7 +23,9 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 
 /**
@@ -516,6 +518,9 @@ internal class RollingPlanSession(
 
     /** The consumer loop; run it from one `LaunchedEffect` for as long as the session lives. */
     suspend fun run() {
+        // The search runs on another dispatcher, so it has to be told when this coroutine is cancelled (the screen
+        // that runs the session left the composition): without it a search in progress would run to its end.
+        val runJob = currentCoroutineContext().job
         for (first in queue) {
             val debounce = when (first.command) {
                 is PlanCommand.Restart -> RESTART_DEBOUNCE_MILLIS
@@ -552,7 +557,8 @@ internal class RollingPlanSession(
             val onlyStops = commands.all { it is PlanCommand.Stop }
             var interrupted = false
             val shouldStop: () -> Boolean = {
-                val stop = generation != batchGeneration ||
+                val stop = !runJob.isActive ||
+                    generation != batchGeneration ||
                     restartEpoch != restartAtStart ||
                     (onlyEdits && editEpoch != editAtStart) ||
                     (onlyStops && (stopEpoch != stopAtStart || editEpoch != editAtStart)) ||
@@ -603,7 +609,7 @@ internal class RollingPlanSession(
                         Landed(current, current?.let { rank(it) }.orEmpty(), fallbackAdviceFor(current), estimate, stops)
                     }
                 }
-                val obsolete = interrupted || batchGeneration != generation || restartEpoch != restartAtStart
+                val obsolete = interrupted || !runJob.isActive || batchGeneration != generation || restartEpoch != restartAtStart
                 if (!obsolete) {
                     publish(landed.state, landed.estimate)
                     chosenStops = pruneStopResults(landed.stops, landed.state)
@@ -639,7 +645,8 @@ internal class RollingPlanSession(
      * in progress is stopped and its result thrown away. A failure leaves the shorter plan on screen as it is.
      */
     private suspend fun extendPublishedWindow(batchGeneration: Int, submissionsAtStart: Int) {
-        val shouldStop = { generation != batchGeneration || submissions != submissionsAtStart }
+        val runJob = currentCoroutineContext().job
+        val shouldStop = { !runJob.isActive || generation != batchGeneration || submissions != submissionsAtStart }
         try {
             while (!shouldStop()) {
                 val current = state ?: break

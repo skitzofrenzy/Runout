@@ -2,6 +2,12 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.7.2] - 2026-11-30
+
+### Fixed
+- **Battery:** A plan that is still being worked out stops as soon as you leave its screen, instead of running to the end in the background.
+- **Scorekeeper Titles:** The snooker card's title no longer runs into the break count, and the pool card's title keeps its distance from the match status.
+
 ## [0.7.1] - 2026-11-30
 
 ### Fixed
