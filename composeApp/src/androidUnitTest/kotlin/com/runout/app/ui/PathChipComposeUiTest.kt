@@ -1,6 +1,5 @@
 package com.runout.app.ui
 
-import android.os.Looper
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -16,7 +15,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -44,36 +42,21 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class PathChipComposeUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule(order = 0)
+    val settleBackgroundWork = SettleBackgroundWorkRule()
 
-    /**
-     * A Compose test whose composition ends while background work is still running can finish with that work
-     * outside a composition never becoming idle. Keep the main looper turning for a moment so late results land.
-     */
-    @After
-    fun letLateBackgroundWorkLand() {
-        repeat(DRAIN_ROUNDS) {
-            CoroutineScope(AndroidUiDispatcher.Main).launch { }
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(DRAIN_PAUSE_MS)
-        }
-        shadowOf(Looper.getMainLooper()).idle()
-    }
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
 
     private val scenario = SampleLayouts.all.first()
     private val plan: RunoutPlan = MultiShotPlanner.planRunout(
@@ -298,6 +281,3 @@ class PathChipComposeUiTest {
         assertTrue(deltas.isEmpty(), "a swipe that started on the chip stays with the chip")
     }
 }
-
-private const val DRAIN_ROUNDS = 60
-private const val DRAIN_PAUSE_MS = 25L

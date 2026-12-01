@@ -1,6 +1,5 @@
 package com.runout.app.ui
 
-import android.os.Looper
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,7 +12,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -38,14 +36,10 @@ import androidx.compose.ui.test.up
 import androidx.compose.ui.unit.dp
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** The shared stepper and slider: roles, touch targets, labels, the value bubble and what a screen reader hears. */
@@ -53,23 +47,11 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w384dp-h800dp-xxhdpi")
 class RunoutControlsComposeUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule(order = 0)
+    val settleBackgroundWork = SettleBackgroundWorkRule()
 
-    /**
-     * Background work started by other tests can finish just after one ends; its result is handed to the main thread
-     * through Compose's shared UI dispatcher. Keep the main looper turning for a moment so late results land here
-     * instead of stalling a later test.
-     */
-    @After
-    fun letLateBackgroundWorkLand() {
-        repeat(DRAIN_ROUNDS) {
-            CoroutineScope(AndroidUiDispatcher.Main).launch { }
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(DRAIN_PAUSE_MS)
-        }
-        shadowOf(Looper.getMainLooper()).idle()
-    }
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
 
     private var steps by mutableIntStateOf(0)
     private var value by mutableStateOf(5f)
@@ -240,7 +222,5 @@ class RunoutControlsComposeUiTest {
 
     private companion object {
         const val SLIDER_ROW_TAG = "slider-row"
-        const val DRAIN_ROUNDS = 60
-        const val DRAIN_PAUSE_MS = 25L
     }
 }

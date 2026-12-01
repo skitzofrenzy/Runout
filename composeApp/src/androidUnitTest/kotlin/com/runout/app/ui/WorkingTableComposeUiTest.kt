@@ -1,7 +1,5 @@
 package com.runout.app.ui
 
-import android.os.Looper
-import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -41,14 +39,10 @@ import com.runout.engine.model.TableSpec
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -60,22 +54,11 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class WorkingTableComposeUiTest {
 
-    @get:Rule
-    val composeRule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule(order = 0)
+    val settleBackgroundWork = SettleBackgroundWorkRule()
 
-    /**
-     * Gives the planner work the test left running a chance to finish, so it never lands in the next test's
-     * composition.
-     */
-    @After
-    fun letLateBackgroundWorkLand() {
-        repeat(DRAIN_ROUNDS) {
-            CoroutineScope(AndroidUiDispatcher.Main).launch { }
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(DRAIN_PAUSE_MS)
-        }
-        shadowOf(Looper.getMainLooper()).idle()
-    }
+    @get:Rule(order = 1)
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private val prefs = SavedSetupPreferences(
         hasCompletedSetup = true,
@@ -321,6 +304,3 @@ private class WorkingTableStore(private var current: SavedSetupPreferences, init
         this.json = json
     }
 }
-
-private const val DRAIN_ROUNDS = 60
-private const val DRAIN_PAUSE_MS = 25L

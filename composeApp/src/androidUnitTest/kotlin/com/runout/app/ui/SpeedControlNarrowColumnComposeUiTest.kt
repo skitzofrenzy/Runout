@@ -1,11 +1,9 @@
 package com.runout.app.ui
 
-import android.os.Looper
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -15,16 +13,12 @@ import androidx.compose.ui.unit.dp
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.TipOffset
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -39,23 +33,11 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w384dp-h800dp-xxhdpi")
 class SpeedControlNarrowColumnComposeUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule(order = 0)
+    val settleBackgroundWork = SettleBackgroundWorkRule()
 
-    /**
-     * Background work started by other tests can finish just after one ends; its result is handed to the main thread
-     * through Compose's shared UI dispatcher. Keep the main looper turning for a moment so late results land here
-     * instead of stalling a later test.
-     */
-    @After
-    fun letLateBackgroundWorkLand() {
-        repeat(DRAIN_ROUNDS) {
-            CoroutineScope(AndroidUiDispatcher.Main).launch { }
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(DRAIN_PAUSE_MS)
-        }
-        shadowOf(Looper.getMainLooper()).idle()
-    }
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
 
     private fun assertWholeLabel(text: String) {
         val node = composeRule.onNodeWithText(text).assertExists().fetchSemanticsNode()
@@ -128,7 +110,5 @@ class SpeedControlNarrowColumnComposeUiTest {
     private companion object {
         val NARROW_COLUMN_WIDTH = 160.dp
         val PANEL_WIDTH = 328.dp
-        const val DRAIN_ROUNDS = 60
-        const val DRAIN_PAUSE_MS = 25L
     }
 }

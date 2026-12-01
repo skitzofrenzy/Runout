@@ -1,13 +1,11 @@
 package com.runout.app.ui
 
-import android.os.Looper
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -54,39 +52,22 @@ import com.runout.engine.profile.ShotAttemptRecord
 import com.runout.engine.profile.TrainingAdvisor
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class PlayerStatsComposeUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule(order = 0)
+    val settleBackgroundWork = SettleBackgroundWorkRule()
 
-    /**
-     * The app starts background work (the plan, the stats) that can finish just after a test. Its result is handed to the
-     * main thread through Compose's shared UI dispatcher; if that hand-over is still queued when the test runner clears
-     * the main looper between tests, the dispatcher keeps waiting for it and every later test that changes state from
-     * outside a composition never becomes idle. Keep the main looper turning for a moment so late results land here.
-     */
-    @After
-    fun letLateBackgroundWorkLand() {
-        repeat(DRAIN_ROUNDS) {
-            CoroutineScope(AndroidUiDispatcher.Main).launch { }
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(DRAIN_PAUSE_MS)
-        }
-        shadowOf(Looper.getMainLooper()).idle()
-    }
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
 
     private val drills = TutorialsAndDrillsCatalog.allDrills().map { it.toTrainingDrill() }
 
@@ -351,6 +332,3 @@ private class StatsSetupStore(private var current: SavedSetupPreferences) : Setu
 
     override fun saveAcceptedTermsVersion(version: String) = Unit
 }
-
-private const val DRAIN_ROUNDS = 60
-private const val DRAIN_PAUSE_MS = 25L

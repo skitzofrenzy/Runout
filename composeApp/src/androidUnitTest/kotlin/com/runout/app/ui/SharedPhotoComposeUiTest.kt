@@ -1,7 +1,5 @@
 package com.runout.app.ui
 
-import android.os.Looper
-import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -41,15 +39,11 @@ import com.runout.engine.model.GameType
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -61,25 +55,11 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class SharedPhotoComposeUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule(order = 0)
+    val settleBackgroundWork = SettleBackgroundWorkRule()
 
-    /**
-     * Gives the planner work the test left running a chance to finish, so it never lands in the next test's
-     * composition. The planner and the scan hand their results to the main thread through Compose's shared UI
-     * dispatcher; if that hand-over is still queued when the test runner clears the main looper between tests, the
-     * dispatcher keeps waiting for it and every later test that changes state from outside a composition never
-     * becomes idle. Keep the main looper turning for a moment so late results land here.
-     */
-    @After
-    fun letLateBackgroundWorkLand() {
-        repeat(DRAIN_ROUNDS) {
-            CoroutineScope(AndroidUiDispatcher.Main).launch { }
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(DRAIN_PAUSE_MS)
-        }
-        shadowOf(Looper.getMainLooper()).idle()
-    }
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
 
     private val photo = IncomingPhoto.Image("content://media/external/images/media/42", hadSeveral = false)
 
@@ -516,6 +496,3 @@ private class SharedPhotoStore(
         termsAccepted = true
     }
 }
-
-private const val DRAIN_ROUNDS = 60
-private const val DRAIN_PAUSE_MS = 25L

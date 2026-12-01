@@ -88,7 +88,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class CoreFeaturesComposeUiTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
+    val settleBackgroundWork = SettleBackgroundWorkRule()
+
+    @get:Rule(order = 1)
     val composeRule = createComposeRule()
 
     private fun samplePlannedLayout(): Pair<TableLayout, RunoutPlan> {

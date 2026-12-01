@@ -69,7 +69,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class RunoutChancesComposeUiTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
+    val settleBackgroundWork = SettleBackgroundWorkRule()
+
+    @get:Rule(order = 1)
     val composeRule = createComposeRule()
 
     private val scenario = SampleLayouts.all.first()

@@ -1,6 +1,5 @@
 package com.runout.app.ui
 
-import android.os.Looper
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -10,7 +9,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -28,15 +26,11 @@ import com.runout.app.camera.TAKE_PHOTO_RATIONALE_TITLE
 import com.runout.app.camera.rememberTakePhotoFlow
 import com.runout.engine.model.BallSetProfile
 import com.runout.engine.model.GameType
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** Take photo behind the camera permission: the dialog, the system's answer and what the screen says after a refusal. */
@@ -44,24 +38,11 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w384dp-h891dp-xxhdpi")
 class TakePhotoPermissionComposeUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule(order = 0)
+    val settleBackgroundWork = SettleBackgroundWorkRule()
 
-    /**
-     * Background work can finish just after a test; its result is handed to the main thread through Compose's shared UI
-     * dispatcher. If that hand-over is still queued when the test runner clears the main looper between tests, the
-     * dispatcher keeps waiting for it and every later test that changes state from outside a composition never becomes
-     * idle. Keep the main looper turning for a moment so late results land here.
-     */
-    @After
-    fun letLateBackgroundWorkLand() {
-        repeat(DRAIN_ROUNDS) {
-            CoroutineScope(AndroidUiDispatcher.Main).launch { }
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(DRAIN_PAUSE_MS)
-        }
-        shadowOf(Looper.getMainLooper()).idle()
-    }
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
 
     /** The system's permission question, answered by the test instead of by a dialog. */
     private class FakePermission(var permanentlyDenied: Boolean = false) : CameraPermissionState {
@@ -232,6 +213,3 @@ class TakePhotoPermissionComposeUiTest {
         composeRule.onNodeWithText("Take Table Photo").assertIsDisplayed()
     }
 }
-
-private const val DRAIN_ROUNDS = 60
-private const val DRAIN_PAUSE_MS = 25L

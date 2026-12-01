@@ -75,7 +75,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class TableFeedbackComposeUiTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
+    val settleBackgroundWork = SettleBackgroundWorkRule()
+
+    @get:Rule(order = 1)
     val composeRule = createComposeRule()
 
     private fun base(measured: Boolean = false, cloth: ClothParams = ClothParams()) = TableFeedbackBase(

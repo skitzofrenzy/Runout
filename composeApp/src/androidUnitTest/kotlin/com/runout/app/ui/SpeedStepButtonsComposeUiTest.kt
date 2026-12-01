@@ -1,12 +1,10 @@
 package com.runout.app.ui
 
-import android.os.Looper
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -31,14 +29,10 @@ import androidx.compose.ui.test.up
 import androidx.compose.ui.unit.dp
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.TableSpec
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** The speed step buttons are real buttons that move a quarter unit; the speed slider shows its value while dragged. */
@@ -46,23 +40,11 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class SpeedStepButtonsComposeUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule(order = 0)
+    val settleBackgroundWork = SettleBackgroundWorkRule()
 
-    /**
-     * Background work started by other tests can finish just after one ends; its result is handed to the main thread
-     * through Compose's shared UI dispatcher. Keep the main looper turning for a moment so late results land here
-     * instead of stalling a later test.
-     */
-    @After
-    fun letLateBackgroundWorkLand() {
-        repeat(DRAIN_ROUNDS) {
-            CoroutineScope(AndroidUiDispatcher.Main).launch { }
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(DRAIN_PAUSE_MS)
-        }
-        shadowOf(Looper.getMainLooper()).idle()
-    }
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
 
     private var units by mutableStateOf(7.0)
 
@@ -175,10 +157,5 @@ class SpeedStepButtonsComposeUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(RUNOUT_SLIDER_BUBBLE_TAG).assertTextEquals(formatSpeedBubble(7.25, AppDisplayMode.PRO))
         speedSlider().performTouchInput { up() }
-    }
-
-    private companion object {
-        const val DRAIN_ROUNDS = 60
-        const val DRAIN_PAUSE_MS = 25L
     }
 }

@@ -37,7 +37,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w384dp-h891dp-xxhdpi")
 class PhotoUpdateComposeUiTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
+    val settleBackgroundWork = SettleBackgroundWorkRule()
+
+    @get:Rule(order = 1)
     val composeRule = createComposeRule()
 
     private val sample = SampleCapturedPhotos.allPresets().first()

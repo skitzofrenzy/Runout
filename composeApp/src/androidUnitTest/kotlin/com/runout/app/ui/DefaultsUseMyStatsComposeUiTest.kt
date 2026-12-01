@@ -1,8 +1,6 @@
 package com.runout.app.ui
 
-import android.os.Looper
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -28,14 +26,10 @@ import com.runout.app.storage.db.dto.ShotAttemptPayloads
 import com.runout.engine.model.GameType
 import com.runout.engine.profile.ShotAttemptRecord
 import kotlin.test.assertEquals
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -46,24 +40,11 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class DefaultsUseMyStatsComposeUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule(order = 0)
+    val settleBackgroundWork = SettleBackgroundWorkRule()
 
-    /**
-     * The app starts background work (the plan, the stats) that can finish just after a test. Its result is handed to the
-     * main thread through Compose's shared UI dispatcher; if that hand-over is still queued when the test runner clears
-     * the main looper between tests, the dispatcher keeps waiting for it and every later test that changes state from
-     * outside a composition never becomes idle. Keep the main looper turning for a moment so late results land here.
-     */
-    @After
-    fun letLateBackgroundWorkLand() {
-        repeat(DRAIN_ROUNDS) {
-            CoroutineScope(AndroidUiDispatcher.Main).launch { }
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(DRAIN_PAUSE_MS)
-        }
-        shadowOf(Looper.getMainLooper()).idle()
-    }
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
 
     private fun recordsOf(count: Int): List<ShotAttemptRecord> =
         (0 until count).map { SyntheticShotRecords.record(it, made = it % 3 != 0, tableId = null) }
@@ -158,5 +139,3 @@ private class DefaultsSetupStore(private var current: SavedSetupPreferences) : S
 }
 
 private const val AIM_FIT_SHOTS = 20
-private const val DRAIN_ROUNDS = 60
-private const val DRAIN_PAUSE_MS = 25L

@@ -9,9 +9,11 @@ import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
 import com.runout.app.navigation.IncomingPhoto
 import com.runout.app.navigation.IncomingPhotoRefusal
+import com.runout.app.ui.SettleBackgroundWorkRule
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -23,6 +25,11 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class IncomingPhotoIntentTest {
+    // The activity offers the shared photo to the app's state (a snapshot write) when it is created; the rule lets the
+    // hand-over that write queues on Compose's UI dispatcher run before the test runner empties the main looper.
+    @get:Rule
+    val settleBackgroundWork = SettleBackgroundWorkRule()
+
     private val ownPackage = "com.runout.app"
     private val photo = Uri.parse("content://media/external/images/media/42")
     private val other = Uri.parse("content://media/external/images/media/43")
