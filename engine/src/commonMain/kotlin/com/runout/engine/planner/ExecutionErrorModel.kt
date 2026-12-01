@@ -20,6 +20,9 @@ import com.runout.engine.physics.PostShotTableSimulation
 import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.TableCollisionSimulator
 import com.runout.engine.physics.TipOffset
+import com.runout.engine.rules.LegalShotRules
+import com.runout.engine.rules.MissKind
+import com.runout.engine.rules.RuleSet
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -34,6 +37,14 @@ import kotlin.math.sqrt
  * [landingCloudScratched] says, point by point, whether the cue ball of that [landingCloud] point drops into a pocket
  * (empty when the cloud was not built). [targetBallPotted] is true when the nominal stroke reaches the target and pots
  * it in the intended pocket; a target that drops in another pocket does not count.
+ *
+ * **Misses.** [landingCloudMissKinds] says, point by point, what a point that does not pot the target in the intended
+ * pocket is under the rules ([MissKind]: a legal miss or a foul), and is `null` at a point that pots it (empty when the
+ * cloud was not built). [foulOnMissProbability] is the share of the cloud's misses that are fouls, each point weighted
+ * by its weight in [ExecutionErrorModel.SIGMA_WEIGHTS] as for the scratch probability, from `0` to `1`; `null` when no
+ * point of the cloud misses. [nominalMissKind] is the kind of the miss closest to the planned stroke: the nominal
+ * stroke's own when it misses, otherwise that of the missing point with the largest weight (the first in the cloud's
+ * order among equal weights, so a cue-line error before a speed error); `null` when no point misses.
  */
 data class ShotUncertaintyResult(
     val makeProbability: Double,
@@ -46,6 +57,9 @@ data class ShotUncertaintyResult(
     val nominalLandingPosition: Vec2 = meanLandingPosition,
     val targetBallPotted: Boolean = true,
     val landingCloudScratched: List<Boolean> = emptyList(),
+    val landingCloudMissKinds: List<MissKind?> = emptyList(),
+    val foulOnMissProbability: Double? = null,
+    val nominalMissKind: MissKind? = null,
 )
 
 /**
@@ -81,6 +95,13 @@ data class CueLineInterval(val lo: Double, val hi: Double)
  * **Landing cloud.** The cue ball's resting place, scratch chance and spread come from a deterministic 9-point
  * sigma-point stencil over (cue-line angle, speed fraction, side tip, vertical tip); each point is simulated with the
  * full table simulation from its own contact geometry.
+ *
+ * **Misses.** The same nine simulations say what each miss does under the rules ([LegalShotRules.missKind]): a point
+ * that does not pot the target in the intended pocket is a legal miss when a ball is pocketed or reaches a cushion or a
+ * jaw facing after the contact, and a foul otherwise, or when the cue ball drops or a ball meets a cushion over the
+ * table's hard-shot limit. At a perturbed point the turned cue line is followed to its first ball
+ * ([StrokeSampler.ballMetFirst]); when that is a ball the rules do not allow first, the point is a wrong-ball-first foul.
+ * The planned line itself is clear, because an aim is only playable when it is. No simulation is added for this.
  */
 object ExecutionErrorModel {
     private const val MAX_PERTURBED_CUT_RAD: Double = 1.45
@@ -725,9 +746,10 @@ object ExecutionErrorModel {
 
     /**
      * Evaluates make probability ([makeProbability], with the other balls of [layout] narrowing the window), scratch
-     * probability and the cue-ball landing cloud for [aim] executed at [cueSpeedMps] with [tip] under [playerProfile]'s
-     * errors. [ShotUncertaintyResult.targetBallPotted] is true only when the nominal stroke reaches the target and pots
-     * it in [pocket].
+     * probability, the cue-ball landing cloud and what the cloud's misses are under the rules for [aim] executed at
+     * [cueSpeedMps] with [tip] under [playerProfile]'s errors. [ShotUncertaintyResult.targetBallPotted] is true only when
+     * the nominal stroke reaches the target and pots it in [pocket]. [legalFirstBallNumbers] and [ruleSet] are as for
+     * [evaluateShotUncertaintyIf].
      */
     fun evaluateShotUncertainty(
         layout: TableLayout,
@@ -738,17 +760,25 @@ object ExecutionErrorModel {
         tip: TipOffset,
         playerProfile: PlayerProfile = PlayerProfile(),
         windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
+        legalFirstBallNumbers: Set<Int>? = null,
+        ruleSet: RuleSet = RuleSet.WPA,
     ): ShotUncertaintyResult = evaluateShotUncertaintyIf(
         layout, targetBall, pocket, aim, cueSpeedMps, tip, playerProfile,
         keepNominal = { true },
         maxScratchProbability = Double.POSITIVE_INFINITY,
         windows = windows,
+        legalFirstBallNumbers = legalFirstBallNumbers,
+        ruleSet = ruleSet,
     ) ?: error("Unreachable: no filter rejects the shot")
 
     /**
      * [evaluateShotUncertainty], stopping early with `null` when the nominal simulation fails [keepNominal] (checked
      * before the eight perturbed simulations are run) or once the scratch weight of the landing cloud reaches
      * [maxScratchProbability]. Every result it returns is the one [evaluateShotUncertainty] would return.
+     *
+     * [legalFirstBallNumbers] are the balls the rules allow the cue ball to meet first; a perturbed point whose cue line
+     * meets another ball before the target is then a wrong-ball-first miss. `null` leaves the first contact unjudged. The
+     * misses are read under [ruleSet].
      */
     internal fun evaluateShotUncertaintyIf(
         layout: TableLayout,
@@ -761,6 +791,8 @@ object ExecutionErrorModel {
         keepNominal: (PostShotTableSimulation) -> Boolean,
         maxScratchProbability: Double,
         windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
+        legalFirstBallNumbers: Set<Int>? = null,
+        ruleSet: RuleSet = RuleSet.WPA,
     ): ShotUncertaintyResult? {
         val table = layout.table
         val cueBallRadius = layout.cueBall()?.radiusMeters ?: table.ballRadiusMeters
@@ -792,6 +824,8 @@ object ExecutionErrorModel {
 
         val landingCloud = ArrayList<Vec2>(stencil.size)
         val scratchedAtPoint = ArrayList<Boolean>(stencil.size)
+        val missKinds = ArrayList<MissKind?>(stencil.size)
+        val cueBall = layout.cueBall()
         var nominalTrajectory: CueBallTrajectory? = null
         var nominalStop = aim.ghostBallCenter
         var weightedScratchProb = 0.0
@@ -818,18 +852,32 @@ object ExecutionErrorModel {
                 perturbedAimFor(aim, point.dAimRad + squirtChange, contactDist)
             }
 
-            val trajectory = when {
-                index == 0 -> nominalSimulation.cueBallTrajectory
+            val simulation = when {
+                index == 0 -> nominalSimulation
                 else -> TableCollisionSimulator.simulatePostImpact(
                     layout = layout,
                     targetBall = targetBall,
                     aim = perturbedAim,
                     cueSpeedMps = perturbedSpeed,
                     tip = perturbedTip,
-                ).cueBallTrajectory
+                )
             }
+            val trajectory = simulation.cueBallTrajectory
             if (index == 0) {
                 nominalTrajectory = trajectory
+            }
+            missKinds += if (pottedAsIntended(simulation, pocket)) {
+                null
+            } else {
+                val firstBall = if (index == 0 || legalFirstBallNumbers == null || cueBall == null) {
+                    null
+                } else {
+                    StrokeSampler.ballMetFirst(
+                        layout, cueBall, perturbedAim.aimDirection, targetBall.number, perturbedAim.cueToGhostDistanceMeters,
+                    )?.ball
+                }
+                val firstLegal = firstBall == null || legalFirstBallNumbers?.contains(firstBall.number) != false
+                LegalShotRules.missKind(simulation, table, firstLegal, ruleSet)
             }
 
             val rawStop = if (index == 0) {
@@ -881,6 +929,13 @@ object ExecutionErrorModel {
         val spreadRadius = max(1.96 * sqrt(rmsSq), meanLanding.distanceTo(nominalStop))
 
         val targetPottedNominally = pottedAsIntended(nominalSimulation, pocket)
+        var missWeight = 0.0
+        var foulWeight = 0.0
+        for ((i, kind) in missKinds.withIndex()) {
+            if (kind == null) continue
+            missWeight += stencil[i].weight
+            if (kind.isFoul) foulWeight += stencil[i].weight
+        }
 
         val makeProbability = makeProbability(
             table = table,
@@ -914,6 +969,10 @@ object ExecutionErrorModel {
             nominalLandingPosition = nominalStop,
             targetBallPotted = targetPottedNominally,
             landingCloudScratched = scratchedAtPoint,
+            landingCloudMissKinds = missKinds,
+            foulOnMissProbability = if (missWeight > 0.0) (foulWeight / missWeight).coerceIn(0.0, 1.0) else null,
+            // The weights fall along the cloud's order, so its first miss is the nominal one or the heaviest.
+            nominalMissKind = missKinds.firstOrNull { it != null },
         )
     }
 

@@ -19,6 +19,7 @@ import com.runout.engine.physics.SpinCompensatedAim
 import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.TableCollisionSimulator
 import com.runout.engine.physics.TipOffset
+import com.runout.engine.rules.RuleSet
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -59,6 +60,10 @@ enum class ShotDifficultyTier(val label: String) {
  * does not scratch and has no ball meet a cushion faster than the table's hard-shot limit
  * ([TableSpec.hardShotLimitMps]). The planner only returns such steps unless the caller asked for a first shot that need not be
  * ([MultiShotPlanner.planRunout]'s `allowHighScratchFirstShot`).
+ *
+ * What a miss of the step would be under the rules (a legal miss or a foul, and the share of fouls among the simulated
+ * misses) is in [uncertainty]: [ShotUncertaintyResult.foulOnMissProbability] and [ShotUncertaintyResult.nominalMissKind].
+ * [stepScore] counts a foul miss as worse than a legal one ([MultiShotPlanner.foulMissFactor]).
  */
 data class PlannedShotStep(
     val stepNumber: Int,
@@ -142,10 +147,11 @@ data class SelfPlayBenchmarkResult(
  * side of the best of those and one vertical tip step, while the plan improves. Each candidate is simulated with the
  * spin-compensated aim and the execution-error model and moves the cue ball to its simulated resting place. A plan is scored as
  *
- * > value = product of P(make and no scratch) x product of hold x product of control x leave
+ * > value = product of P(make and no scratch) x product of hold x product of control x product of foul miss x leave
  *
  * The first two products, without the last step's hold, are the plan's reported probability
- * ([RunoutPlan.cumulativeRunoutProbability]); the ranking value adds the last step's hold, control and the leave.
+ * ([RunoutPlan.cumulativeRunoutProbability]); the ranking value adds the last step's hold, control, foul miss and the
+ * leave.
  *
  * - **P(make)** comes from [ExecutionErrorModel.makeProbability]: a real probability for this player.
  * - **control** ([controlFactor]) is how hard the stroke is to play as asked, each cause counted once: cue-ball
@@ -153,6 +159,9 @@ data class SelfPlayBenchmarkResult(
  *   spin, cut and distance are not in it; they are in P(make).
  * - **hold** is the share of the next shot's make probability the player keeps over the landing cloud (speed and aim
  *   error) compared with the nominal landing.
+ * - **foul miss** ([foulMissFactor]) counts what a miss hands the opponent: any miss ends the run, but a foul miss also
+ *   gives the opponent ball in hand, so a shot whose misses are fouls is worth less than an equal one whose misses are
+ *   legal.
  * - **leave** is the value of the last landing. Inside the horizon it is the next shot's best make probability; at the
  *   end of the horizon it is a one-shot look ahead ([leafValue]): the best next pot times the leave it gives on the
  *   ball after (rotation games: the next ball in order; 8-ball: the best remaining ball). In 8-ball the leave also
@@ -248,6 +257,35 @@ object MultiShotPlanner {
     private const val UNRESOLVED_PROBLEM_FACTOR: Double = 0.85
 
     /**
+     * The share of a step's value a foul miss costs beyond a legal miss, per unit of miss chance ([foulMissFactor]).
+     *
+     * A miss ends the run whether it is legal or a foul, so the run-out chance itself is the same. What differs is the
+     * table the opponent gets: after a legal miss, the balls where the miss left them (a missed pot often leaves a shot,
+     * but not always a good one, and the cue ball where it stopped); after a foul, ball in hand anywhere on the table
+     * ([com.runout.engine.rules.FoulRules.ballInHandArea]), from which the opponent picks the easiest shot and position on
+     * every ball. The value is how much of the step that extra is taken to be worth: a quarter. It is a modelling value,
+     * not a measurement (nothing measured gives the gain from ball in hand over an average missed pot for a player of a
+     * given standard). It is sized against the control factor: a shot all of whose misses are fouls, made half the time,
+     * loses an eighth of its value, a little more than a two-cushion route ([TWO_CUSHION_FACTOR]), and a 90 % pot loses
+     * 2.5 %, so the term separates shots of equal make and only outweighs a few points of make probability.
+     */
+    const val FOUL_MISS_PENALTY: Double = 0.25
+
+    /**
+     * The factor that lowers a step's value for its foul misses: `1 - f (1 - m) p`, with `m` the step's
+     * [makeProbability], `f` its [foulOnMissProbability] (the share of its misses that are fouls; `0` when none of the
+     * step's simulations misses, since then nothing says what a miss would do) and `p` [FOUL_MISS_PENALTY]. The value is
+     * a product of per-step factors, so the step's value is lowered by `f (1 - m) p` of itself. Between two steps of
+     * equal make probability the one with fewer foul misses has the larger factor; a step with only legal misses keeps
+     * its value.
+     */
+    fun foulMissFactor(makeProbability: Double, foulOnMissProbability: Double?): Double {
+        val foulShare = (foulOnMissProbability ?: 0.0).coerceIn(0.0, 1.0)
+        val miss = 1.0 - makeProbability.coerceIn(0.0, 1.0)
+        return 1.0 - foulShare * miss * FOUL_MISS_PENALTY
+    }
+
+    /**
      * Up to five ranked plans from [layout], each opening with a different target and pocket; see
      * [planRunoutWithStatus] for the parameters.
      */
@@ -264,6 +302,7 @@ object MultiShotPlanner {
         allowHighScratchFirstShot: Boolean = false,
         customFirstShotSpeedUnits: Double? = null,
         firstStepNumber: Int = 1,
+        ruleSet: RuleSet = RuleSet.WPA,
         shouldStop: () -> Boolean = { false },
     ): List<RunoutPlan> = planRunoutWithStatus(
         layout = layout,
@@ -278,6 +317,7 @@ object MultiShotPlanner {
         allowHighScratchFirstShot = allowHighScratchFirstShot,
         customFirstShotSpeedUnits = customFirstShotSpeedUnits,
         firstStepNumber = firstStepNumber,
+        ruleSet = ruleSet,
         shouldStop = shouldStop,
     ).plans
 
@@ -287,7 +327,8 @@ object MultiShotPlanner {
      * [customFirstShotSpeedScale] is the older whole-number form, kept for source compatibility, and
      * [customFirstShotSpeedUnits] wins when both are given), target or pocket. [allowHighScratchFirstShot] also searches
      * a first shot that does not pot as planned or scratches (it then ranks below every plan that does).
-     * [firstStepNumber] numbers the steps from a later shot.
+     * [firstStepNumber] numbers the steps from a later shot. [ruleSet] is the rule set a miss is judged under (a legal
+     * miss or a foul, [ShotUncertaintyResult.foulOnMissProbability]).
      *
      * [shouldStop] is polled while the search runs: once per ply, per node, per target-pocket pair and per stroke (a
      * stroke costs up to nine table simulations). When it returns true the search returns at once with the best complete
@@ -309,6 +350,7 @@ object MultiShotPlanner {
         allowHighScratchFirstShot: Boolean = false,
         customFirstShotSpeedUnits: Double? = null,
         firstStepNumber: Int = 1,
+        ruleSet: RuleSet = RuleSet.WPA,
         shouldStop: () -> Boolean = { false },
     ): RunoutSearchResult {
         if (layout.cueBall() == null) return RunoutSearchResult(emptyList(), stopped = false)
@@ -337,6 +379,7 @@ object MultiShotPlanner {
             customPocketId = customFirstShotPocketId,
             allowHighScratchFirstShot = allowHighScratchFirstShot,
             firstStepNumber = firstStepNumber,
+            ruleSet = ruleSet,
             shouldStop = shouldStop,
         )
 
@@ -459,7 +502,8 @@ object MultiShotPlanner {
     /**
      * A partial plan. [cumulativeProbability] is [RunoutPlan.cumulativeRunoutProbability] of its steps (makes, scratches
      * and the holds of all steps but the last); [pendingHold] is the last step's hold, which becomes part of the
-     * probability once another step follows; [bonusFactor] is the product of the steps' control. [legal] is false once a
+     * probability once another step follows; [bonusFactor] is the product of the steps' control and foul-miss factors
+     * ([foulMissFactor]). [legal] is false once a
      * step does not pot or scratches (only possible when the caller allows such a first shot); [notes] are explanations
      * that belong to the plan ending at this node.
      */
@@ -531,6 +575,7 @@ object MultiShotPlanner {
         val customPocketId: PocketId?,
         val allowHighScratchFirstShot: Boolean,
         val firstStepNumber: Int,
+        val ruleSet: RuleSet,
         private val shouldStop: () -> Boolean,
     ) {
         /** True once [shouldStop] has returned true; it stays true. */
@@ -775,7 +820,9 @@ object MultiShotPlanner {
         val none = Expansion(emptyList(), pruned = false)
         val cue = node.layout.cueBall() ?: return none
         val table = node.layout.table
-        val targets = node.rules.legalTargetBalls(node.layout).let { legal ->
+        val legalTargets = node.rules.legalTargetBalls(node.layout)
+        val legalFirstBallNumbers = legalTargets.mapTo(HashSet()) { it.number }
+        val targets = legalTargets.let { legal ->
             if (ply == 1 && context.customTargetBallNumber != null) {
                 legal.filter { it.number == context.customTargetBallNumber }
             } else {
@@ -858,6 +905,7 @@ object MultiShotPlanner {
                 val child = when (
                     val outcome = buildChild(
                         node, ply, isLastPly, cue, target, pocket, aim, speedUnits, tip, problemBalls, context, bound,
+                        legalFirstBallNumbers,
                     )
                 ) {
                     is StrokeOutcome.Child -> outcome.node
@@ -1022,6 +1070,7 @@ object MultiShotPlanner {
         problemBalls: List<ProblemBallReport>,
         context: SearchContext,
         bound: PlyBound,
+        legalFirstBallNumbers: Set<Int>,
     ): StrokeOutcome {
         val prefix = node.prefixValue
         val evaluation = evaluateShot(
@@ -1036,6 +1085,8 @@ object MultiShotPlanner {
             allowHighScratch = ply == 1 && context.allowHighScratchFirstShot,
             excludesMake = { make -> bound.excludes(prefix * make) },
             windows = context.windows,
+            legalFirstBallNumbers = legalFirstBallNumbers,
+            ruleSet = context.ruleSet,
         )
         if (evaluation == null) return StrokeOutcome.Rejected
         if (evaluation.pruned) return StrokeOutcome.Pruned
@@ -1092,6 +1143,7 @@ object MultiShotPlanner {
             tip = tip,
             speedUnits = speedUnits,
         )
+        val foulMiss = foulMissFactor(uncertainty.makeProbability, uncertainty.foulOnMissProbability)
         val scaleInt = speedUnits.roundToInt().coerceIn(
             PlayerProfile.MIN_SPEED_SCALE,
             PlayerProfile.MAX_SPEED_SCALE,
@@ -1108,7 +1160,7 @@ object MultiShotPlanner {
             recommendedTip = tip,
             uncertainty = uncertainty,
             breakoutOpportunity = breakout,
-            stepScore = stepProbability * control * hold,
+            stepScore = stepProbability * control * foulMiss * hold,
             resultingLayout = advanced.layout,
             disturbedBalls = uncertainty.postShotSimulation?.disturbedBalls.orEmpty(),
             positionSuccessProbability = positionProbability,
@@ -1124,7 +1176,7 @@ object MultiShotPlanner {
                 steps = stepsSoFar + step,
                 // The previous step's hold joins the probability now that a step follows it.
                 cumulativeProbability = node.cumulativeProbability * node.pendingHold * stepProbability,
-                bonusFactor = node.bonusFactor * control,
+                bonusFactor = node.bonusFactor * control * foulMiss,
                 leaveFactor = leaveFactor,
                 terminal = terminal,
                 legal = node.legal && legal,
@@ -1272,7 +1324,8 @@ object MultiShotPlanner {
      * below [MAX_SCRATCH_PROBABILITY]; the simulations stop as soon as one of these fails. When [excludesMake] says the
      * stroke's make probability (computed before any simulation) cannot reach the search's bound, the stroke is
      * returned [ShotEvaluation.pruned] without being simulated. [windows] keeps the entry windows of the make
-     * probability for the next stroke on the same table.
+     * probability for the next stroke on the same table. [legalFirstBallNumbers] and [ruleSet] say how the misses of
+     * the stroke's simulations are judged ([ExecutionErrorModel.evaluateShotUncertaintyIf]).
      */
     internal fun evaluateShot(
         layout: TableLayout,
@@ -1286,6 +1339,8 @@ object MultiShotPlanner {
         allowHighScratch: Boolean = false,
         excludesMake: (Double) -> Boolean = { false },
         windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
+        legalFirstBallNumbers: Set<Int>? = null,
+        ruleSet: RuleSet = RuleSet.WPA,
     ): ShotEvaluation? {
         val setup = setUpStroke(layout, cue, target, aim, speedUnits, tip, profile, allowHighScratch) ?: return null
         val cueSpeed = setup.cueSpeedMps
@@ -1314,6 +1369,8 @@ object MultiShotPlanner {
             keepNominal = { simulation -> allowHighScratch || legalAsPlanned(simulation, pocket, layout.table) },
             maxScratchProbability = if (allowHighScratch) Double.POSITIVE_INFINITY else MAX_SCRATCH_PROBABILITY,
             windows = windows,
+            legalFirstBallNumbers = legalFirstBallNumbers,
+            ruleSet = ruleSet,
         ) ?: return null
         val legal = uncertainty.postShotSimulation?.let { legalAsPlanned(it, pocket, layout.table) } ?: false
         if (!allowHighScratch && !legal) return null

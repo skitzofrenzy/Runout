@@ -9,6 +9,9 @@ import com.runout.engine.model.PocketId
 import com.runout.engine.model.TableLayout
 import com.runout.engine.physics.PostShotTableSimulation
 import com.runout.engine.physics.TipOffset
+import com.runout.engine.rules.LegalShotRules
+import com.runout.engine.rules.MissKind
+import com.runout.engine.rules.RuleSet
 import kotlin.math.roundToInt
 
 /**
@@ -329,41 +332,120 @@ object RollingRunoutPlanner {
     }
 
     /**
-     * Why the focused step cannot be accepted, or `null` when it can: the rack is complete, there is no planned
-     * shot, the simulation does not pot the ball, the ball drops in a pocket other than the planned one, the cue
-     * ball scratches, a ball meets a cushion faster than the table's hard-shot limit
-     * ([com.runout.engine.model.TableSpec.hardShotLimitMps]), or another ball drops that makes the shot a foul or a loss.
+     * Why the focused step cannot be accepted, in words, or `null` when it can: [advanceRefusalReason] as the step bar
+     * prints it.
+     */
+    fun advanceRefusal(state: RollingPlanState): String? = advanceRefusalReason(state)?.let(::refusalMessage)
+
+    /**
+     * Why the focused step cannot be accepted, or `null` when it can: the rack is complete, there is no planned shot, the
+     * cue ball stops short of the ball, the shot misses (with no ball reaching a cushion, a foul; or legally), the cue
+     * ball scratches, the ball drops in a pocket other than the planned one, a ball meets a cushion faster than the
+     * table's hard-shot limit ([com.runout.engine.model.TableSpec.hardShotLimitMps]), or another ball drops that makes
+     * the shot a foul or a loss. [AdvanceRefusal.isFoul] says when what the step does is a foul; a miss is judged under
+     * [ruleSet].
      *
      * A forced shot (an override the planner found no clean plan for) is shown so that the user can see what it
      * does. It is accepted when the nominal simulation plays as planned, or in rotation games (9-ball and 10-ball)
      * when it pots the legal target in the planned pocket without scratching and also drops another ball.
      */
-    fun advanceRefusal(state: RollingPlanState): String? {
-        if (state.isRackComplete) return "The rack is already complete."
-        val step = state.focusStep ?: return "There is no planned shot at this step."
-        return stepAdvanceRefusal(step, state.focusRules)
+    fun advanceRefusalReason(state: RollingPlanState, ruleSet: RuleSet = RuleSet.WPA): AdvanceRefusal? {
+        if (state.isRackComplete) return AdvanceRefusal(AdvanceRefusalKind.RACK_COMPLETE)
+        val step = state.focusStep ?: return AdvanceRefusal(AdvanceRefusalKind.NO_PLANNED_SHOT)
+        return stepAdvanceRefusal(step, state.focusRules, ruleSet)
+    }
+
+    /** The step bar's sentence for [refusal]. */
+    private fun refusalMessage(refusal: AdvanceRefusal): String {
+        val ball = refusal.ballNumber
+        return when (refusal.kind) {
+            AdvanceRefusalKind.RACK_COMPLETE -> "The rack is already complete."
+            AdvanceRefusalKind.NO_PLANNED_SHOT -> "There is no planned shot at this step."
+            AdvanceRefusalKind.CUE_BALL_STOPS_SHORT ->
+                "The cue ball stops short of ball #$ball at this speed. Change the shot before moving on."
+            else -> if (!refusal.potsBall) {
+                "This shot does not pot ball #$ball. Change the shot before moving on."
+            } else {
+                when (refusal.kind) {
+                    AdvanceRefusalKind.SCRATCH -> "The cue ball scratches on this shot. Change the shot before moving on."
+                    AdvanceRefusalKind.OVER_HARD_SHOT_LIMIT ->
+                        "A ball hits a cushion faster than this table allows. Change the shot before moving on."
+                    AdvanceRefusalKind.WRONG_POCKET ->
+                        "Ball #$ball drops in the ${refusal.pocketId?.displayName} pocket, not the " +
+                            "${refusal.plannedPocketId?.displayName} pocket of the plan. Change the shot before moving on."
+                    AdvanceRefusalKind.DROPS_EIGHT_BALL ->
+                        "This shot also drops the 8-ball, which loses the game. Change the shot before moving on."
+                    AdvanceRefusalKind.DROPS_OPPONENT_BALL ->
+                        "This shot also drops ball #${refusal.otherBallNumber}, one of your opponent's, which hands them a " +
+                            "ball. Change the shot before moving on."
+                    AdvanceRefusalKind.NO_RESULTING_TABLE -> "This shot has no resulting table to continue from."
+                    else -> "This shot drops another ball or does not play as planned. Change the shot before moving on."
+                }
+            }
+        }
     }
 
     /**
-     * Why [step] (played under [rules]) cannot be accepted to continue the plan, or `null` when it can.
-     * Shared by [advanceRefusal] and full-rack window chaining ([extendWindow]).
+     * Why [step] (played under [rules]) cannot be accepted to continue the plan, or `null` when it can; a miss is judged
+     * under [ruleSet]. Shared by [advanceRefusalReason] and full-rack window chaining ([extendWindow]).
      */
-    private fun stepAdvanceRefusal(step: PlannedShotStep, rules: GameRulesState): String? {
-        val ball = step.targetBall.number
+    private fun stepAdvanceRefusal(
+        step: PlannedShotStep,
+        rules: GameRulesState,
+        ruleSet: RuleSet = RuleSet.WPA,
+    ): AdvanceRefusal? {
         val simulation = step.uncertainty.postShotSimulation
+        val pots = step.uncertainty.targetBallPotted
+        fun refusal(kind: AdvanceRefusalKind) = AdvanceRefusal(kind, step.targetBall.number, pots)
+        val scratches = step.uncertainty.nominalTrajectory.hitsScratchPocket != null ||
+            simulation?.cueBallTrajectory?.hitsScratchPocket != null
+        val overLimit = simulation != null && simulation.resultingLayout.table.ballLeavesTable(simulation)
         return when {
-            simulation?.cueBallStoppedBeforeImpact == true ->
-                "The cue ball stops short of ball #$ball at this speed. Change the shot before moving on."
-            !step.uncertainty.targetBallPotted ->
-                "This shot does not pot ball #$ball. Change the shot before moving on."
-            step.uncertainty.nominalTrajectory.hitsScratchPocket != null ||
-                simulation?.cueBallTrajectory?.hitsScratchPocket != null ->
-                "The cue ball scratches on this shot. Change the shot before moving on."
-            simulation != null && simulation.resultingLayout.table.ballLeavesTable(simulation) ->
-                "A ball hits a cushion faster than this table allows. Change the shot before moving on."
+            simulation?.cueBallStoppedBeforeImpact == true -> refusal(AdvanceRefusalKind.CUE_BALL_STOPS_SHORT)
+            !pots -> missRefusal(step, simulation, scratches, overLimit, ruleSet)
+            scratches -> refusal(AdvanceRefusalKind.SCRATCH)
+            overLimit -> refusal(AdvanceRefusalKind.OVER_HARD_SHOT_LIMIT)
             else -> forcedShotRefusal(step, rules)
-                ?: if (step.resultingLayout == null) "This shot has no resulting table to continue from." else null
+                ?: if (step.resultingLayout == null) refusal(AdvanceRefusalKind.NO_RESULTING_TABLE) else null
         }
+    }
+
+    /**
+     * Why [step], whose nominal [simulation] reaches the ball but does not pot it in the planned pocket, cannot be
+     * accepted, in the order the shot card reads them: no ball reaches a cushion after the contact (a foul), the cue
+     * ball goes in (a foul), the ball drops in another pocket, a ball meets a cushion over the hard-shot limit, and
+     * otherwise a legal miss. What the miss is comes from [LegalShotRules.missKind] under [ruleSet].
+     */
+    private fun missRefusal(
+        step: PlannedShotStep,
+        simulation: PostShotTableSimulation?,
+        scratches: Boolean,
+        overLimit: Boolean,
+        ruleSet: RuleSet,
+    ): AdvanceRefusal {
+        val ball = step.targetBall.number
+        if (simulation == null) {
+            val kind = if (scratches) AdvanceRefusalKind.SCRATCH else AdvanceRefusalKind.NOT_AS_PLANNED
+            return AdvanceRefusal(kind, ball, potsBall = false)
+        }
+        val droppedIn = simulation.targetBallTrajectory?.pocketedIn
+        val kind = when (LegalShotRules.missKind(simulation, simulation.resultingLayout.table, ruleSet = ruleSet)) {
+            MissKind.NO_CUSHION -> AdvanceRefusalKind.MISS_NO_CUSHION
+            MissKind.SCRATCH -> AdvanceRefusalKind.SCRATCH
+            else -> when {
+                scratches -> AdvanceRefusalKind.SCRATCH
+                droppedIn != null && droppedIn != step.pocketId -> AdvanceRefusalKind.WRONG_POCKET
+                overLimit -> AdvanceRefusalKind.OVER_HARD_SHOT_LIMIT
+                else -> AdvanceRefusalKind.MISS_LEGAL
+            }
+        }
+        return AdvanceRefusal(
+            kind = kind,
+            ballNumber = ball,
+            potsBall = false,
+            pocketId = droppedIn.takeIf { kind == AdvanceRefusalKind.WRONG_POCKET },
+            plannedPocketId = step.pocketId.takeIf { kind == AdvanceRefusalKind.WRONG_POCKET },
+        )
     }
 
     /**
@@ -400,21 +482,31 @@ object RollingRunoutPlanner {
      *   ball removed, or ends the rack if the money ball dropped. Any other step flagged as not
      *   [PlannedShotStep.legalAsPlanned] is still refused with the general message.
      */
-    private fun forcedShotRefusal(step: PlannedShotStep, rules: GameRulesState): String? {
+    private fun forcedShotRefusal(step: PlannedShotStep, rules: GameRulesState): AdvanceRefusal? {
         val simulation = step.uncertainty.postShotSimulation
         val target = step.targetBall
+        val pots = step.uncertainty.targetBallPotted
         if (simulation != null) {
             val droppedIn = simulation.targetBallTrajectory?.pocketedIn
             if (droppedIn != null && droppedIn != step.pocketId) {
-                return "Ball #${target.number} drops in the ${droppedIn.displayName} pocket, not the " +
-                    "${step.pocketId.displayName} pocket of the plan. Change the shot before moving on."
+                return AdvanceRefusal(
+                    AdvanceRefusalKind.WRONG_POCKET,
+                    target.number,
+                    pots,
+                    pocketId = droppedIn,
+                    plannedPocketId = step.pocketId,
+                )
             }
-            if (rules.gameType == GameType.EIGHT_BALL) eightBallExtraDropRefusal(simulation, target, rules)?.let { return it }
+            if (rules.gameType == GameType.EIGHT_BALL) {
+                eightBallExtraDropRefusal(simulation, target, rules)?.let { (kind, other) ->
+                    return AdvanceRefusal(kind, target.number, pots, otherBallNumber = other)
+                }
+            }
         }
         return if (step.legalAsPlanned || isLegalRotationExtraDrop(simulation, step, rules)) {
             null
         } else {
-            "This shot drops another ball or does not play as planned. Change the shot before moving on."
+            AdvanceRefusal(AdvanceRefusalKind.NOT_AS_PLANNED, target.number, pots)
         }
     }
 
@@ -435,11 +527,12 @@ object RollingRunoutPlanner {
         return simulation.disturbedBalls.any { it.pocketedIn != null }
     }
 
+    /** The refusal for an extra ball dropping in 8-ball, with the opponent's ball that dropped, or `null`. */
     private fun eightBallExtraDropRefusal(
         simulation: PostShotTableSimulation,
         target: Ball,
         rules: GameRulesState,
-    ): String? {
+    ): Pair<AdvanceRefusalKind, Int?>? {
         val ownIsSolid: Boolean? = when {
             target.isSolid -> true
             target.isStripe -> false
@@ -452,11 +545,9 @@ object RollingRunoutPlanner {
         val extra = simulation.disturbedBalls.filter { it.pocketedIn != null }.map { it.ballNumber }.sorted()
         for (number in extra) {
             when {
-                number == 8 ->
-                    return "This shot also drops the 8-ball, which loses the game. Change the shot before moving on."
+                number == 8 -> return AdvanceRefusalKind.DROPS_EIGHT_BALL to null
                 ownIsSolid == null || (number in 1..7) != ownIsSolid ->
-                    return "This shot also drops ball #$number, one of your opponent's, which hands them a ball. " +
-                        "Change the shot before moving on."
+                    return AdvanceRefusalKind.DROPS_OPPONENT_BALL to number
             }
         }
         return null
@@ -1480,4 +1571,66 @@ object RollingRunoutPlanner {
             },
         )
     }
+}
+
+/** The kind of an [AdvanceRefusal]. [isFoul] is true when what the step does is a foul (ball in hand to the opponent). */
+enum class AdvanceRefusalKind(val isFoul: Boolean) {
+    /** The rack is already complete. */
+    RACK_COMPLETE(false),
+
+    /** There is no planned shot at this step. */
+    NO_PLANNED_SHOT(false),
+
+    /** The cue ball stops before it reaches the ball: nothing is struck, a foul. */
+    CUE_BALL_STOPS_SHORT(true),
+
+    /** The shot misses the ball and no ball reaches a cushion after the contact: a foul. */
+    MISS_NO_CUSHION(true),
+
+    /** The cue ball goes in, whether the ball is potted or not: a foul. */
+    SCRATCH(true),
+
+    /** The ball drops in [AdvanceRefusal.pocketId], not the planned [AdvanceRefusal.plannedPocketId]. */
+    WRONG_POCKET(false),
+
+    /**
+     * A ball meets a cushion faster than the table's hard-shot limit, so it may leave the table: counted as a ball off
+     * the table, a foul, as [com.runout.engine.rules.MissKind.BALL_OFF_TABLE] and the run-out odds count it.
+     */
+    OVER_HARD_SHOT_LIMIT(true),
+
+    /** The shot misses the ball, and a ball reaches a cushion: a legal miss. */
+    MISS_LEGAL(false),
+
+    /** 8-ball: the 8 drops with the target, which loses the game. */
+    DROPS_EIGHT_BALL(false),
+
+    /** 8-ball: [AdvanceRefusal.otherBallNumber], one of the opponent's balls (or of an undecided group), drops too. */
+    DROPS_OPPONENT_BALL(false),
+
+    /** Another ball drops, or the shot does not play as planned in some other way. */
+    NOT_AS_PLANNED(false),
+
+    /** The step has no table to continue from. */
+    NO_RESULTING_TABLE(false),
+}
+
+/**
+ * Why a planned step cannot be accepted to continue the plan ([RollingRunoutPlanner.advanceRefusalReason]), for the
+ * app to word. [ballNumber] is the step's target ball (`null` when there is no step); [potsBall] is true when the
+ * step's nominal simulation pots it in the planned pocket. [pocketId] and [plannedPocketId] are where the ball drops and
+ * where the plan meant it to, for [AdvanceRefusalKind.WRONG_POCKET]; [otherBallNumber] is the opponent's ball of
+ * [AdvanceRefusalKind.DROPS_OPPONENT_BALL].
+ */
+data class AdvanceRefusal(
+    val kind: AdvanceRefusalKind,
+    val ballNumber: Int? = null,
+    val potsBall: Boolean = false,
+    val pocketId: PocketId? = null,
+    val plannedPocketId: PocketId? = null,
+    val otherBallNumber: Int? = null,
+) {
+    /** True when what the step does is a foul, so the opponent would get ball in hand. */
+    val isFoul: Boolean
+        get() = kind.isFoul
 }

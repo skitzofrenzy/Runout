@@ -21,6 +21,12 @@ import kotlin.random.Random
  *
  * [perStep] holds the `n` factors in that order (`m1`, then each `E_i`); [shotsCovered] is `n`. When the plan's last
  * shot does not end the rack ([coversWholeRack] false) the numbers cover that many shots only, not the whole rack.
+ *
+ * [foulShareOfMisses] is the share of the run's misses that are fouls, which hand the opponent ball in hand where a
+ * legal miss leaves the table as it lies: each step's miss chance (the chance of reaching it times `1 - ` its factor in
+ * [perStep]) weighted by its [ShotUncertaintyResult.foulOnMissProbability]. A step none of whose simulations misses has
+ * no foul share and is left out; `null` when no step has one. A miss ends the run either way, so it does not change
+ * [positionAware].
  */
 data class RunoutEstimate(
     val nominal: Double,
@@ -28,6 +34,7 @@ data class RunoutEstimate(
     val perStep: List<Double>,
     val coversWholeRack: Boolean,
     val shotsCovered: Int = perStep.size,
+    val foulShareOfMisses: Double? = null,
 )
 
 /**
@@ -43,15 +50,17 @@ enum class RePlanPolicy { RANK_SHOTS, ONE_SHOT_LOOKAHEAD }
 /**
  * Result of playing a rack [trialsRun] times ([RunoutOdds.simulate]): [successes] of them cleared it, so [rate] is
  * `successes / trialsRun` and [standardError] `sqrt(p (1 - p) / N)`. [failureShotHistogram] counts the trials that ended
- * at each shot (index `k` is shot `k + 1`: a miss, a foul, or a table with no pot to play); [stopped] is true when the
- * run was stopped before every trial was played. Results of disjoint trial ranges add ([plus]) to the result of the
- * whole range.
+ * at each shot (index `k` is shot `k + 1`: a miss, a foul, or a table with no pot to play); [foulEndings] is how many of
+ * the failed trials ended with a foul ([ExecutedOutcome.missKind]), which gives the opponent ball in hand; [stopped] is
+ * true when the run was stopped before every trial was played. Results of disjoint trial ranges add ([plus]) to the
+ * result of the whole range.
  */
 data class SimulatedRunout(
     val successes: Int,
     val trialsRun: Int,
     val failureShotHistogram: List<Int>,
     val stopped: Boolean,
+    val foulEndings: Int = 0,
 ) {
     val rate: Double
         get() = if (trialsRun == 0) 0.0 else successes.toDouble() / trialsRun
@@ -66,8 +75,16 @@ data class SimulatedRunout(
             trialsRun = trialsRun + other.trialsRun,
             failureShotHistogram = List(size) { failureShotHistogram.getOrElse(it) { 0 } + other.failureShotHistogram.getOrElse(it) { 0 } },
             stopped = stopped || other.stopped,
+            foulEndings = foulEndings + other.foulEndings,
         )
     }
+
+    /** The share of the failed trials that ended with a foul, `null` when no trial failed. */
+    val foulShareOfFailures: Double?
+        get() {
+            val failures = trialsRun - successes
+            return if (failures <= 0) null else foulEndings.toDouble() / failures
+        }
 }
 
 /**
@@ -95,13 +112,15 @@ data class SafetySuccess(
  * scratches, or from which no legal pot exists, counts 0. The position error is not compounded: each `E_i` starts from
  * the planned table, not from the table the error of the shot before would have left. A shot after the last one of
  * the window is not looked at, and the last shot's scratch chance is not in the estimate (it is the product of makes,
- * as in the spec of the number). Cost: up to nine [OneShotPlanner.rankShots] calls (1 to 3 ms each) for each shot but the
- * last, so tens of milliseconds a shot; the search is stoppable and an interrupted estimate is `null`, never partial.
+ * as in the spec of the number). Every miss ends the run, but a foul miss also hands the opponent ball in hand; the
+ * estimate reports the share of its misses that are fouls ([RunoutEstimate.foulShareOfMisses]). Cost: up to nine
+ * [OneShotPlanner.rankShots] calls (1 to 3 ms each) for each shot but the last, so tens of milliseconds a shot; the search is stoppable and an interrupted estimate is `null`, never partial.
  *
  * **Simulated rate** ([simulate]). The rack is played `N` times from the given table: each shot is chosen by a
  * [RePlanPolicy], its executed stroke is drawn by [StrokeSampler], the whole table is simulated, and the trial goes on only
  * when the shot was a legal pot and no foul (a scratch, a first contact the rules do not allow, a wrong ball in
- * 8-ball, a ball off the table under the table's hard-shot limit). Opponent, safeties, ball in hand and pushes are
+ * 8-ball, a ball off the table under the table's hard-shot limit, no ball reaching a cushion after a miss). The trials
+ * that end with a foul are counted ([SimulatedRunout.foulEndings]). Opponent, safeties, ball in hand and pushes are
  * not modelled: it is the chance of running the rack if the player plays every ball.
  */
 object RunoutOdds {
@@ -186,7 +205,26 @@ object RunoutOdds {
             positionAware = positionAware.coerceIn(0.0, 1.0),
             perStep = perStep,
             coversWholeRack = whole,
+            foulShareOfMisses = foulShareOfMisses(steps, perStep),
         )
+    }
+
+    /** [RunoutEstimate.foulShareOfMisses] of [steps], whose make factors are [perStep]. */
+    private fun foulShareOfMisses(steps: List<PlannedShotStep>, perStep: List<Double>): Double? {
+        var reached = 1.0
+        var missed = 0.0
+        var fouled = 0.0
+        for ((index, step) in steps.withIndex()) {
+            val make = perStep[index].coerceIn(0.0, 1.0)
+            val foulShare = step.uncertainty.foulOnMissProbability
+            if (foulShare != null) {
+                val miss = reached * (1.0 - make)
+                missed += miss
+                fouled += miss * foulShare
+            }
+            reached *= make
+        }
+        return if (missed > 0.0) (fouled / missed).coerceIn(0.0, 1.0) else null
     }
 
     /** The table [step] leaves: its own, else the simulation's, else [before] without the target ball. */
@@ -297,6 +335,7 @@ object RunoutOdds {
         val shots = layout.objectBalls().size.coerceAtLeast(1)
         val failures = IntArray(shots)
         var successes = 0
+        var fouls = 0
         var played = 0
         var stopped = false
         // Every trial starts from the same table, so its first shot is planned once.
@@ -316,14 +355,15 @@ object RunoutOdds {
             }
             played++
             if (result.cleared) successes++ else failures[(result.endedAtShot - 1).coerceIn(0, shots - 1)]++
+            if (result.fouled) fouls++
             onProgress(played)
         }
-        return SimulatedRunout(successes, played, failures.toList(), stopped)
+        return SimulatedRunout(successes, played, failures.toList(), stopped, fouls)
     }
 
     private class PlannedStroke(val stroke: Stroke?, val interrupted: Boolean)
 
-    private class TrialResult(val cleared: Boolean, val endedAtShot: Int)
+    private class TrialResult(val cleared: Boolean, val endedAtShot: Int, val fouled: Boolean = false)
 
     /** One rack, or `null` when [shouldStop] interrupted it. */
     private fun playTrial(
@@ -355,7 +395,7 @@ object RunoutOdds {
             val executed = StrokeSampler.sample(stroke, profile, current.table, random)
             val outcome = StrokeSampler.simulateExecuted(current, currentRules, executed)
             val verdict = judge(currentRules, current, outcome)
-            if (!verdict.continues) return TrialResult(false, shot)
+            if (!verdict.continues) return TrialResult(false, shot, fouled = outcome.missKind.isFoul)
             if (verdict.rackComplete) return TrialResult(true, shot)
             current = outcome.resultingLayout
             currentRules = verdict.rules
@@ -466,9 +506,7 @@ object RunoutOdds {
             val executed = StrokeSampler.sample(stroke, profile, layout.table, Random(seed + s))
             val outcome = StrokeSampler.simulateExecuted(layout, rules, executed)
             run++
-            val isLegal = outcome.firstContactBall != null && outcome.legalFirstContact && !outcome.cueBallScratched &&
-                !outcome.ballLeavesTable && (outcome.potted.isNotEmpty() || outcome.cushionAfterContact)
-            if (!isLegal) continue
+            if (outcome.missKind.isFoul) continue
             legal++
             val bestPot = OneShotPlanner.rankShots(outcome.resultingLayout, incoming, playerProfile = profile)
                 .maxOfOrNull { it.makeProbability } ?: 0.0

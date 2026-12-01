@@ -2,6 +2,12 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.9.0] - 2026-12-01
+
+### Changed
+- **Plans Weigh What a Miss Costs:** When two shots are about as likely to go in, the plan now prefers the one whose miss is still legal over one whose miss would be a foul (no ball reaching a cushion, a scratch or a ball off the table), since a foul hands your opponent ball in hand.
+- **No-Cushion Suggestion:** After a miss in Played, the no-cushion foul is suggested when the plan's likeliest miss leaves every ball short of a cushion, as well as when the stroke as set already does.
+
 ## [0.8.2] - 2026-12-01
 
 ### Fixed

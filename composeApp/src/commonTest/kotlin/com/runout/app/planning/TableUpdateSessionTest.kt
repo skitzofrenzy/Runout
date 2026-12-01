@@ -12,6 +12,7 @@ import com.runout.engine.model.GameType
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
+import com.runout.engine.planner.ExecutionErrorModel
 import com.runout.engine.planner.PlannedShotStep
 import com.runout.engine.planner.RollingPlanState
 import com.runout.engine.planner.RollingRunoutPlanner
@@ -20,6 +21,7 @@ import com.runout.engine.planner.StrokeSampler
 import com.runout.engine.profile.FoulKind
 import com.runout.engine.profile.MissReason
 import com.runout.engine.profile.UpdateSource
+import com.runout.engine.rules.MissKind
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -321,11 +323,26 @@ class TableUpdateSessionTest {
 
     private fun withoutTheCueBall(layout: TableLayout): TableLayout = layout.copy(balls = layout.balls.filter { it.number != 0 })
 
-    /** The step with its stroke set so soft that it strikes the target but nothing reaches a cushion, or `null` if no speed does. */
+    /**
+     * The step with its stroke set so soft that it strikes the target but nothing reaches a cushion, or `null` if no speed
+     * does. Its execution-error evaluation is the one of the soft stroke, as an edit of the step would have it.
+     */
     private fun softStep(state: RollingPlanState): PlannedShotStep? {
         val step = assertNotNull(state.focusStep)
+        val pocket = state.focusLayout.table.pocketById(step.pocketId)
         return (1..40).map { 0.15 + it * 0.05 }.firstNotNullOfOrNull { speed ->
-            val soft = step.copy(cueSpeedMps = speed)
+            val soft = step.copy(
+                cueSpeedMps = speed,
+                uncertainty = ExecutionErrorModel.evaluateShotUncertainty(
+                    layout = state.focusLayout,
+                    targetBall = step.targetBall,
+                    pocket = pocket,
+                    aim = step.compensatedAim.geometricAim,
+                    cueSpeedMps = speed,
+                    tip = step.recommendedTip,
+                    playerProfile = profile,
+                ),
+            )
             val stroke = Stroke(soft.targetBall, soft.compensatedAim.geometricAim, soft.cueSpeedMps, soft.recommendedTip)
             val outcome = StrokeSampler.simulateExecuted(state.focusLayout, state.focusRules, stroke)
             soft.takeIf {
@@ -460,6 +477,24 @@ class TableUpdateSessionTest {
             .copy(layout = state.focusLayout)
 
         assertNull(update.foulEvidence())
+    }
+
+    @Test
+    fun noCushionIsSuggestedExactlyWhenThePlansNominalMissReachesNoCushion() {
+        val state = planned()
+        val step = assertNotNull(state.focusStep)
+        // A miss entered with every ball where it was, so nothing on the table rules a no-cushion foul out.
+        fun evidenceFor(kind: MissKind?): FoulEvidence? {
+            val judged = step.copy(uncertainty = step.uncertainty.copy(nominalMissKind = kind))
+            return TableUpdateSession.start(judged, state.focusLayout, state.focusRules, made = false)
+                .copy(layout = state.focusLayout)
+                .foulEvidence()
+        }
+
+        assertEquals(FoulEvidence(FoulKind.NO_CUSHION, FoulMark.SUGGESTED), evidenceFor(MissKind.NO_CUSHION))
+        assertNull(evidenceFor(MissKind.LEGAL), "a legal nominal miss suggests nothing")
+        assertNull(evidenceFor(MissKind.SCRATCH), "a scratch is filled in from the table, not suggested from the plan")
+        assertNull(evidenceFor(null), "a shot with no simulated miss suggests nothing")
     }
 
     @Test

@@ -11,6 +11,8 @@ import com.runout.engine.physics.AimGeometry
 import com.runout.engine.physics.PostShotTableSimulation
 import com.runout.engine.physics.TableCollisionSimulator
 import com.runout.engine.physics.TipOffset
+import com.runout.engine.rules.LegalShotRules
+import com.runout.engine.rules.MissKind
 import kotlin.math.PI
 import kotlin.math.asin
 import kotlin.math.cos
@@ -55,10 +57,11 @@ data class PottedBall(val ballNumber: Int, val pocketId: PocketId)
  * [firstContactBall] is the ball the cue ball met first (`null` when it met none, or stopped short of it), and
  * [legalFirstContact] says whether the rules allowed that ball. [potted] are the object balls that dropped, in the
  * order the simulator lists them (the first ball struck first). [cushionAfterContact] is true when, after the contact,
- * the cue ball or any other ball reached a cushion. [ballLeavesTable] is true when some ball met a cushion faster than
- * the table's hard-shot limit ([TableSpec.ballLeavesTable]); such a stroke is a foul. [resultingLayout] is the table
- * when everything has stopped, with the cue ball where it rests (a cue ball that dropped is still listed, at the last
- * position the simulation gives it); [simulation] is the whole simulation, `null` when no ball was struck.
+ * the cue ball or any other ball reached a cushion or a jaw facing ([LegalShotRules.reachesCushionAfterContact]).
+ * [ballLeavesTable] is true when some ball met a cushion faster than the table's hard-shot limit
+ * ([TableSpec.ballLeavesTable]); such a stroke is a foul. [resultingLayout] is the table when everything has stopped,
+ * with the cue ball where it rests (a cue ball that dropped is still listed, at the last position the simulation gives
+ * it); [simulation] is the whole simulation, `null` when no ball was struck.
  */
 data class ExecutedOutcome(
     val firstContactBall: Int?,
@@ -69,7 +72,21 @@ data class ExecutedOutcome(
     val ballLeavesTable: Boolean,
     val resultingLayout: TableLayout,
     val simulation: PostShotTableSimulation?,
-)
+) {
+    /**
+     * What the rules make of the stroke ([LegalShotRules.missKind]): [MissKind.LEGAL] for a legal shot, potted or not,
+     * else the foul that hands the opponent ball in hand.
+     */
+    val missKind: MissKind
+        get() = LegalShotRules.missKind(
+            ballStruck = firstContactBall != null,
+            firstContactLegal = legalFirstContact,
+            ballPocketed = potted.isNotEmpty(),
+            cushionAfterContact = cushionAfterContact,
+            cueBallScratched = cueBallScratched,
+            ballLeavesTable = ballLeavesTable,
+        )
+}
 
 /**
  * Draws the stroke a player really plays when he means a given one, and simulates it, for the Monte-Carlo estimates of
@@ -100,7 +117,6 @@ object StrokeSampler {
     private const val MAX_CUT_RAD: Double = 1.45
     private const val GRAZING_CUT_RAD: Double = 89.5 * PI / 180.0
     private const val FIRST_CONTACT_TIE_METERS: Double = 1e-9
-    private const val CUSHION_TOLERANCE_METERS: Double = 2e-3
 
     /** [stroke] as a player of [profile] might play it on [table]; see [sampleDetailed] for the errors drawn. */
     fun sample(stroke: Stroke, profile: PlayerProfile, table: TableSpec, random: Random): Stroke =
@@ -186,21 +202,9 @@ object StrokeSampler {
         val intended = layout.ballByNumber(stroke.targetBall.number) ?: stroke.targetBall
         val line = stroke.aim.aimDirection
 
-        var struck = intended
-        var aim = stroke.aim
-        var distance = stroke.aim.cueToGhostDistanceMeters
-        for (ball in layout.objectBalls()) {
-            if (ball.number == intended.number) continue
-            val (direction, ghost) = ExecutionErrorModel.objectBallDirectionForCueLine(
-                cue.position, ball.position, line, cue.radiusMeters + ball.radiusMeters,
-            ) ?: continue
-            val t = ghost.distanceTo(cue.position)
-            if (t < distance - FIRST_CONTACT_TIE_METERS) {
-                distance = t
-                struck = ball
-                aim = aimAt(stroke.aim, ball.position, ghost, direction)
-            }
-        }
+        val first = ballMetFirst(layout, cue, line, intended.number, stroke.aim.cueToGhostDistanceMeters)
+        val struck = first?.ball ?: intended
+        val aim = first?.let { aimAt(stroke.aim, it.ball.position, it.ghost, it.objectDirection) } ?: stroke.aim
 
         val simulation = TableCollisionSimulator.simulatePostImpact(layout, struck, aim, stroke.cueSpeedMps, stroke.tip)
         if (simulation.cueBallStoppedBeforeImpact) {
@@ -216,7 +220,7 @@ object StrokeSampler {
             legalFirstContact = rules.legalTargetBalls(layout).any { it.number == struck.number },
             potted = potted,
             cueBallScratched = simulation.cueBallTrajectory.hitsScratchPocket != null,
-            cushionAfterContact = reachesCushion(simulation, table),
+            cushionAfterContact = LegalShotRules.reachesCushionAfterContact(simulation, table),
             ballLeavesTable = table.ballLeavesTable(simulation),
             resultingLayout = simulation.resultingLayout,
             simulation = simulation,
@@ -234,16 +238,36 @@ object StrokeSampler {
         simulation = simulation,
     )
 
-    /** True when, after the contact, the cue ball or any other ball touched a cushion (the rule of a legal safety). */
-    private fun reachesCushion(simulation: PostShotTableSimulation, table: TableSpec): Boolean {
-        if (simulation.cueBallTrajectory.cushionContacts > 0) return true
-        val r = table.ballRadiusMeters
-        val paths = listOfNotNull(simulation.targetBallTrajectory) + simulation.disturbedBalls
-        return paths.any { path ->
-            path.points.drop(1).any { p ->
-                p.x <= r + CUSHION_TOLERANCE_METERS || p.x >= table.lengthMeters - r - CUSHION_TOLERANCE_METERS ||
-                    p.y <= r + CUSHION_TOLERANCE_METERS || p.y >= table.widthMeters - r - CUSHION_TOLERANCE_METERS
+    /** A ball the cue ball meets on its line before the one it was aimed at, with the contact geometry. */
+    internal class FirstBall(val ball: Ball, val ghost: Vec2, val objectDirection: Vec2)
+
+    /**
+     * The object ball of [layout] other than ball [intendedNumber] that a cue ball leaving [cue]'s position along [line]
+     * meets first, if it meets one before it has travelled [distanceToIntended] (the distance to its contact with the
+     * intended ball), with the cue ball's centre at that contact ([FirstBall.ghost]) and the direction the struck ball
+     * leaves in; `null` when the line is clear up to the intended ball. Ties within [FIRST_CONTACT_TIE_METERS] go to the
+     * intended ball.
+     */
+    internal fun ballMetFirst(
+        layout: TableLayout,
+        cue: Ball,
+        line: Vec2,
+        intendedNumber: Int,
+        distanceToIntended: Double,
+    ): FirstBall? {
+        var first: FirstBall? = null
+        var distance = distanceToIntended
+        for (ball in layout.objectBalls()) {
+            if (ball.number == intendedNumber) continue
+            val (direction, ghost) = ExecutionErrorModel.objectBallDirectionForCueLine(
+                cue.position, ball.position, line, cue.radiusMeters + ball.radiusMeters,
+            ) ?: continue
+            val t = ghost.distanceTo(cue.position)
+            if (t < distance - FIRST_CONTACT_TIE_METERS) {
+                distance = t
+                first = FirstBall(ball, ghost, direction)
             }
         }
+        return first
     }
 }

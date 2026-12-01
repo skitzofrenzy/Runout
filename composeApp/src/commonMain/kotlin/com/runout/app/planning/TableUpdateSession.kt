@@ -8,8 +8,6 @@ import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.TableLayout
 import com.runout.engine.planner.MultiShotPlanner
 import com.runout.engine.planner.PlannedShotStep
-import com.runout.engine.planner.Stroke
-import com.runout.engine.planner.StrokeSampler
 import com.runout.engine.profile.BallSpot
 import com.runout.engine.profile.FoulKind
 import com.runout.engine.profile.LayoutSnapshot
@@ -20,6 +18,7 @@ import com.runout.engine.profile.UpdateSource
 import com.runout.engine.profile.fromPlannedStep
 import com.runout.engine.rules.FoulAftermath
 import com.runout.engine.rules.FoulRules
+import com.runout.engine.rules.MissKind
 import com.runout.engine.rules.RuleSet
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -145,9 +144,10 @@ internal data class TableUpdateSession(
      * - the cue ball is not on the table (answered potted, or taken off while moving the balls): a scratch;
      * - a ball answered as off the table: a ball off the table, the lowest object ball named first, else the cue ball.
      *   A scratch takes priority over it;
-     * - for a miss, a suggestion that no ball reached a cushion, when the planned stroke as set already misses without a
-     *   ball reaching a cushion ([plannedStrokeMissesWithoutCushion]) and no ball on the table moved as far as the
-     *   cushion it started nearest to ([ballsStayedAwayFromCushions]). Nothing else is guessed.
+     * - for a miss, a suggestion that no ball reached a cushion, when the plan's nominal miss (the planned stroke's own
+     *   miss, or the simulated miss closest to it: [com.runout.engine.planner.ShotUncertaintyResult.nominalMissKind])
+     *   is one in which no ball reaches a cushion, and no ball on the table moved as far as the cushion it started
+     *   nearest to ([ballsStayedAwayFromCushions]). Nothing else is guessed.
      */
     fun foulEvidence(): FoulEvidence? {
         val cueOffTable = CUE_BALL_NUMBER in offTableBalls
@@ -156,7 +156,7 @@ internal data class TableUpdateSession(
             val ball = offTableBalls.filter { it != CUE_BALL_NUMBER }.minOrNull() ?: CUE_BALL_NUMBER
             return FoulEvidence(FoulKind.BALL_OFF_TABLE, FoulMark.FROM_TABLE, ball)
         }
-        if (!made && ballsStayedAwayFromCushions() && plannedStrokeMissesWithoutCushion()) {
+        if (!made && step.uncertainty.nominalMissKind == MissKind.NO_CUSHION && ballsStayedAwayFromCushions()) {
             return FoulEvidence(FoulKind.NO_CUSHION, FoulMark.SUGGESTED)
         }
         return null
@@ -176,20 +176,6 @@ internal data class TableUpdateSession(
             val gap = minOf(p.x, table.lengthMeters - p.x, p.y, table.widthMeters - p.y) - before.radiusMeters
             moved < UNMOVED_METERS || moved < gap
         }
-    }
-
-    /**
-     * True when the planned stroke as it is set strikes a ball, does not pot the target and leaves every ball short of a
-     * cushion after the contact: the plan's own miss is a no-cushion foul. A stroke that does pot the target, one that
-     * strikes nothing and one that pockets the cue ball give no such miss to point to.
-     */
-    private fun plannedStrokeMissesWithoutCushion(): Boolean {
-        val stroke = Stroke(step.targetBall, step.compensatedAim.geometricAim, step.cueSpeedMps, step.recommendedTip)
-        val outcome = StrokeSampler.simulateExecuted(layoutBefore, rulesBefore, stroke)
-        return outcome.firstContactBall != null &&
-            !outcome.cueBallScratched &&
-            outcome.potted.none { it.ballNumber == step.targetBall.number } &&
-            !outcome.cushionAfterContact
     }
 
     /**
