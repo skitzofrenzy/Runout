@@ -2,6 +2,7 @@
 
 - **Status:** Accepted *(formalizes and supersedes the sigma-point survival make-probability heuristic in [ADR-0002](0002-event-spin-physics-and-beam-planner.md))*
 - **Date:** 2026-11-25
+- **Superseded in part by [ADR-0014](0014-pocket-mouth-facings-and-fall-edge.md):** the pocket window, the capture line and the jaw tolerance named below are replaced by `PocketEntry.window` and the fall edge. The probability mass over the window, the shadows and the speed quadrature stand.
 
 ## Context
 
