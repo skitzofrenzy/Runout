@@ -85,21 +85,24 @@ data class RestTargetResult(
  * is evaluated, not clamped, and its harder speed shows in its make probability. A stroke that makes a ball meet a
  * cushion faster than the table's hard-shot limit is not legal as planned and never returned.
  *
- * **The ranking.** Strokes are ranked by miss. Those within [TIE_BREAK_METERS] of the nearest (and, when the nearest
- * reaches the target, no farther than [REACHABLE_MISS_METERS]) count as equally near and are ordered by make probability,
- * to a whole percent (the figure the player is shown; strokes with the same percent are equally likely, so the nearer
- * comes first); the rest follow by miss. Up to `maxResults` are returned, each of a different route: a route is the spin
- * family together with the cushions the cue ball meets (none, one, two...), so that the player sees genuinely different
- * ways to the spot, and a second stroke of the same route is never returned. A route that stops farther than
- * [REACHABLE_MISS_METERS] beyond the first's miss (the reach itself when the first one reaches) is not a way to get there
- * and is left out, so fewer than `maxResults` may come back.
+ * **The ranking.** When the nearest stroke reaches the target ([REACHABLE_MISS_METERS]), every stroke that reaches it counts
+ * as a way to get there and the likeliest pot wins: those strokes are ordered by make probability, to a whole percent (the
+ * figure the player is shown; strokes with the same percent are equally likely, so the nearer comes first), and the strokes
+ * that stop beyond the reach follow by miss. When nothing reaches, the nearest stop comes first; those within
+ * [TIE_BREAK_METERS] of it count as equally near and are ordered by make probability in the same way, and the rest follow by
+ * miss. Up to `maxResults` are returned, each of a different route: a route is the spin family together with the cushions
+ * the cue ball meets (none, one, two...), so that the player sees genuinely different ways to the spot, and a second stroke
+ * of the same route is never returned. A route that stops farther than [REACHABLE_MISS_METERS] beyond the first's miss (the
+ * reach itself when the first one reaches) is not a way to get there and is left out, so fewer than `maxResults` may come
+ * back. Every legal stroke the search simulated is ranked, the grid's as well as the compass search's, so a gentle stroke
+ * that stops a few centimetres from the spot is considered however many nearer ones there are.
  *
  * The objective is the nominal rest of the stroke. The spread of where an imperfect stroke ends
  * ([ShotUncertaintyResult.landingCloud]) is not part of it.
  *
  * [REACHABLE_MISS_METERS] and [TIE_BREAK_METERS] are user-experience choices, not physics: the first is how close a
- * stop must be to count as having got there, the second how much nearer than another a stroke has to be before its make
- * probability stops mattering.
+ * stop must be to count as having got there, the second, for a spot nothing reaches, how much nearer than another a stroke
+ * has to be before its make probability stops mattering.
  *
  * The search is deterministic. [solve] polls `shouldStop` before every simulation and returns an empty, [RestTargetResult.stopped]
  * result as soon as it says so.
@@ -108,7 +111,10 @@ object RestTargetSolver {
     /** A stroke whose rest is within this distance of the target counts as reaching it, in metres (a user-experience choice). */
     const val REACHABLE_MISS_METERS: Double = 0.10
 
-    /** Strokes whose misses differ by no more than this are ranked by make probability instead, in metres (a user-experience choice). */
+    /**
+     * When no stroke reaches the target, strokes whose misses differ from the nearest's by no more than this are ranked by
+     * make probability instead, in metres (a user-experience choice).
+     */
     const val TIE_BREAK_METERS: Double = 0.03
 
     /** The global grid's tips: the planner's graded set. */
@@ -183,26 +189,23 @@ object RestTargetSolver {
     }
 
     /**
-     * [items] in the order the solver offers them: by [miss] ascending, except that those within [TIE_BREAK_METERS] of the
-     * nearest (and, when the nearest is within [REACHABLE_MISS_METERS], no farther than that) come first, ordered by [make]
-     * to a whole percent (the figure the player sees: strokes that show the same percent are equally likely) with the
-     * smaller miss first among equals, then the rest by miss. [make] is called once for each item of the tied group only.
+     * [items] in the order the solver offers them. When the nearest is within [REACHABLE_MISS_METERS], those within it come
+     * first, ordered by [make] to a whole percent (the figure the player sees: strokes that show the same percent are
+     * equally likely) with the smaller miss first among equals, then the rest by miss. When none is, the order is by miss,
+     * except that those within [TIE_BREAK_METERS] of the nearest come first, ordered by [make] in the same way.
+     * [make] is called once for each item of the first group only.
      */
     internal fun <T> orderByMissThenMake(items: List<T>, miss: (T) -> Double, make: (T) -> Double): List<T> {
         val byMiss = items.sortedBy(miss)
         val best = byMiss.firstOrNull() ?: return emptyList()
         val bestMiss = miss(best)
-        val cap = if (bestMiss <= REACHABLE_MISS_METERS) {
-            minOf(bestMiss + TIE_BREAK_METERS, REACHABLE_MISS_METERS)
-        } else {
-            bestMiss + TIE_BREAK_METERS
-        }
-        val tiedCount = byMiss.indexOfFirst { miss(it) > cap }.let { if (it < 0) byMiss.size else it }
-        val tied = byMiss.subList(0, tiedCount)
+        val cap = if (bestMiss <= REACHABLE_MISS_METERS) REACHABLE_MISS_METERS else bestMiss + TIE_BREAK_METERS
+        val groupCount = byMiss.indexOfFirst { miss(it) > cap }.let { if (it < 0) byMiss.size else it }
+        val group = byMiss.subList(0, groupCount)
             .map { it to (make(it) * 100.0).roundToInt() }
             .sortedWith(compareByDescending<Pair<T, Int>> { it.second }.thenBy { miss(it.first) })
             .map { it.first }
-        return tied + byMiss.subList(tiedCount, byMiss.size)
+        return group + byMiss.subList(groupCount, byMiss.size)
     }
 
     /** The spin family of a stroke from the cue ball's state when it meets the object ball. */

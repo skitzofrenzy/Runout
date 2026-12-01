@@ -193,21 +193,16 @@ class RestTargetSolverTest {
         RestTargetSolver.orderByMissThenMake(strokes.toList(), { it.miss }, { it.make }).map { it.name }
 
     @Test
-    fun withinThreeCentimetresTheHigherMakeChanceWins() {
+    fun amongStrokesThatReachTheSpotTheHigherMakeChanceWins() {
         assertEquals(
-            listOf("firm", "soft", "far"),
-            order(Stroke("soft", 0.010, 0.60), Stroke("firm", 0.035, 0.90), Stroke("far", 0.050, 0.95)),
-            "Strokes within 3 cm of the nearest are ranked by make chance; one beyond that stays behind however likely it is",
+            listOf("firm", "soft"),
+            order(Stroke("soft", 0.010, 0.60), Stroke("firm", 0.035, 0.90)),
+            "Both reach the spot: the more likely pot wins",
         )
         assertEquals(
-            listOf("near", "close"),
-            order(Stroke("close", 0.030, 0.801), Stroke("near", 0.005, 0.804)),
-            "Strokes that show the same percent are equally likely: the nearer one wins",
-        )
-        assertEquals(
-            listOf("a", "b", "c"),
-            order(Stroke("a", 0.20, 0.30), Stroke("b", 0.21, 0.20), Stroke("c", 0.26, 0.90)),
-            "The tie window follows the nearest stop even when nothing reaches the target",
+            listOf("gentle", "near"),
+            order(Stroke("near", 0.005, 0.56), Stroke("gentle", 0.070, 0.86)),
+            "A stroke 7 cm away with a much better make chance beats one almost on the spot",
         )
         assertEquals(
             listOf("likely", "near"),
@@ -215,25 +210,71 @@ class RestTargetSolverTest {
             "Both within the reach: the more likely wins",
         )
         assertEquals(
-            listOf("near", "likely"),
-            order(Stroke("near", 0.085, 0.40), Stroke("likely", 0.110, 0.80)),
-            "A stroke that stops beyond the reach is not promoted over one that reaches the target",
+            listOf("near", "close"),
+            order(Stroke("close", 0.030, 0.801), Stroke("near", 0.005, 0.804)),
+            "Strokes that show the same percent are equally likely: the nearer one wins",
         )
     }
 
     @Test
-    fun theBestStrokeIsTheMostLikelyOneAmongThoseNearlyAsNearAsTheNearest() {
+    fun strokesBeyondTheReachFollowThoseThatReachByMiss() {
+        assertEquals(
+            listOf("near", "far", "farther"),
+            order(Stroke("farther", 0.140, 0.99), Stroke("near", 0.085, 0.40), Stroke("far", 0.110, 0.95)),
+            "A stroke that stops beyond the reach is not promoted over one that reaches the spot, however likely it is",
+        )
+        assertEquals(
+            listOf("a", "b", "c"),
+            order(Stroke("a", 0.040, 0.50), Stroke("b", 0.050, 0.50), Stroke("c", 0.060, 0.50)),
+            "Equal chances inside the reach keep the order by miss",
+        )
+    }
+
+    @Test
+    fun whenNothingReachesTheNearestComesFirstAndOnlyNearTiesAreRankedByMakeChance() {
+        assertEquals(
+            listOf("a", "b", "c"),
+            order(Stroke("a", 0.20, 0.30), Stroke("b", 0.21, 0.20), Stroke("c", 0.26, 0.90)),
+            "The tie window follows the nearest stop: a stroke more than 3 cm behind it stays behind however likely it is",
+        )
+        assertEquals(
+            listOf("tied", "nearest", "far"),
+            order(Stroke("nearest", 0.20, 0.30), Stroke("tied", 0.215, 0.70), Stroke("far", 0.30, 0.99)),
+            "Within 3 cm of the nearest stop the more likely wins",
+        )
+        assertEquals(emptyList(), order())
+    }
+
+    @Test
+    fun theFirstStrokeIsTheMostLikelyOneAmongThoseThatReachTheSpot() {
         for ((target, name) in listOf(contactPoint + lineOfCentres * 0.15 to "past", contactPoint - lineOfCentres * 0.15 to "behind")) {
             val result = solveStraightIn(target)
             val first = result.candidates.first()
+            assertTrue(result.reachable, "$name the contact point: ${describe(result)}")
             for (other in result.candidates.drop(1)) {
-                val nearTie = other.missMeters <= first.missMeters + RestTargetSolver.TIE_BREAK_METERS
-                if (nearTie) {
+                if (other.missMeters <= RestTargetSolver.REACHABLE_MISS_METERS) {
                     assertTrue(
                         (first.makeProbability * 100.0).roundToInt() >= (other.makeProbability * 100.0).roundToInt(),
-                        "$name the contact point: the first stroke is at least as likely as the one within 3 cm of it: ${describe(result)}",
+                        "$name the contact point: the first stroke is at least as likely as another that reaches the spot: ${describe(result)}",
                     )
                 }
+            }
+        }
+    }
+
+    @Test
+    fun aStrokeThatReachesTheSpotIsNeverPassedOverForOneThatMakesLessOfIt() {
+        // Whatever the spot, no stroke the solver ranked behind the first reaches it with a better make chance than the first's.
+        for (target in listOf(Vec2(2.00, 0.65), Vec2(1.40, 0.50), Vec2(0.60, 0.20), Vec2(2.30, 0.30))) {
+            val result = RestTargetSolver.solve(cut, rules, profile, cutStep, target, maxResults = 3)
+            val first = result.candidates.first()
+            if (!result.reachable) continue
+            for (other in result.candidates.drop(1)) {
+                assertTrue(other.missMeters <= RestTargetSolver.REACHABLE_MISS_METERS, "An alternative also reaches the spot: ${describe(result)}")
+                assertTrue(
+                    (first.makeProbability * 100.0).roundToInt() >= (other.makeProbability * 100.0).roundToInt(),
+                    "target (${f(target.x)}, ${f(target.y)}): ${describe(result)}",
+                )
             }
         }
     }
@@ -252,7 +293,7 @@ class RestTargetSolverTest {
         assertTrue(result.reachable, message)
         val best = result.candidates.first()
         assertEquals(listOf(CushionId.FOOT), best.cushions, "The best route is one rebound, off the foot cushion: $message")
-        assertTrue(best.missMeters <= 0.03, message)
+        assertTrue(best.missMeters <= RestTargetSolver.REACHABLE_MISS_METERS, message)
         assertEquals(CueBallSpinPreset.FOLLOW, best.family, message)
     }
 

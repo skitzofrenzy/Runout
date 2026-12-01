@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.7.1] - 2026-11-30
+
+### Fixed
+- **Choosing Where the Cue Ball Stops:** Runout now picks the likeliest pot among the strokes that stop within 10 cm of your spot, instead of a much harder stroke that gets a few centimetres closer. When no stroke reaches the spot, it still shows the nearest.
+
 ## [0.7.0] - 2026-11-30
 
 ### Added
