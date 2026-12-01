@@ -416,6 +416,8 @@ fun PoolTableCanvas(
     onChooseStopDrag: ((Vec2) -> Unit)? = null,
     onChooseStopReleased: ((Vec2) -> Unit)? = null,
     onChooseStopCancelled: (() -> Unit)? = null,
+    draggableBallNumbers: Set<Int>? = null,
+    cueBallDescription: String? = null,
 ) {
     val table = layout.table
     val tableAspectRatio = (table.lengthMeters / table.widthMeters).toFloat()
@@ -425,6 +427,7 @@ fun PoolTableCanvas(
 
     val latestLayout by rememberUpdatedState(layout)
     val latestOnMoveBall by rememberUpdatedState(onMoveBall)
+    val latestDraggableBalls by rememberUpdatedState(draggableBallNumbers)
     val latestOnDragStateChanged by rememberUpdatedState(onDragStateChanged)
     val latestAvailablePockets by rememberUpdatedState(availablePockets)
     val latestOnSelectPocket by rememberUpdatedState(onSelectPocket)
@@ -523,7 +526,9 @@ fun PoolTableCanvas(
             val startGeom = computeTableCanvasGeometry(cSize.width, cSize.height, startLayout.table)
 
             val ballUnderTouch = if (latestOnMoveBall != null || latestOnTapCueBall != null) {
+                // With ball in hand only the cue ball can be picked up; a touch on any other ball is a touch on the cloth.
                 startLayout.balls
+                    .filter { latestDraggableBalls?.contains(it.number) != false }
                     .map { ball ->
                         val screenPos = baseToScreenCanvasOffset(
                             startGeom.toCanvasOffset(ball.position),
@@ -1176,6 +1181,22 @@ fun PoolTableCanvas(
             )
         }
 
+        // The cue ball while it is placed with ball in hand, for a screen reader: it names the ball and how to move it.
+        val cueForDescription = layout.cueBall()
+        if (cueBallDescription != null && cueForDescription != null && lastCanvasSize.width > 1f && lastCanvasSize.height > 1f) {
+            val geomNow = computeTableCanvasGeometry(lastCanvasSize.width, lastCanvasSize.height, table)
+            CueBallNode(
+                centre = baseToScreenCanvasOffset(geomNow.toCanvasOffset(cueForDescription.position), lastCanvasSize, zoomScale, panOffset),
+                radiusPx = with(density) {
+                    max(
+                        BALL_HIT_MIN_RADIUS_DP.dp.toPx(),
+                        (cueForDescription.radiusMeters * geomNow.pxPerMeter * zoomScale * 2.0).toFloat(),
+                    ).coerceAtMost(BALL_HIT_MAX_RADIUS_DP.dp.toPx())
+                },
+                description = cueBallDescription,
+            )
+        }
+
         // The cue ball stop handle for a screen reader, and the label of the hint ring.
         if (stopHandle != null && lastCanvasSize.width > 1f && lastCanvasSize.height > 1f) {
             val geomNow = computeTableCanvasGeometry(lastCanvasSize.width, lastCanvasSize.height, table)
@@ -1392,6 +1413,25 @@ internal fun BoxScope.PathPhysicsChip(
             )
         }
     }
+}
+
+/** Test tag of the cue ball's node while it is placed with ball in hand. */
+internal const val CUE_BALL_NODE_TAG: String = "cue-ball-in-hand"
+
+/**
+ * The cue ball for assistive technology while it is placed with ball in hand: a transparent node over the ball that takes
+ * no touches itself (the canvas's gesture loop owns the drag) and carries [description].
+ */
+@Composable
+private fun CueBallNode(centre: Offset, radiusPx: Float, description: String) {
+    val density = LocalDensity.current
+    Box(
+        modifier = Modifier
+            .offset { IntOffset((centre.x - radiusPx).roundToInt(), (centre.y - radiusPx).roundToInt()) }
+            .size(with(density) { (radiusPx * 2f).toDp() })
+            .testTag(CUE_BALL_NODE_TAG)
+            .semantics { contentDescription = description },
+    )
 }
 
 /**

@@ -2,6 +2,19 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.7.0] - 2026-11-30
+
+### Added
+- **Record a Foul:** After Played, a "Was it a foul?" row lets you mark a scratch, no cushion, wrong ball first, a ball off the table or another foul. Runout fills in what the table shows (a scratch, a ball off the table) and asks before recording if the table shows a foul you did not mark. The photo update can now say a ball went off the table.
+- **Ball in Hand:** After a foul your opponent has ball in hand. Place cue ball lets you put it anywhere and keep practising from there. In 9-Ball and 10-Ball a potted game ball goes back on the foot spot; in 8-Ball a foul with the 8 loses the rack.
+- **Fouls in My Stats:** My Stats counts your recorded fouls and names the most common kind.
+
+### Fixed
+- **Scratch in the Table Update:** Recording a scratch no longer leaves the table without a cue ball.
+
+### Privacy
+- The privacy policy now lists the foul you can mark on a recorded shot. Like the rest of your shot history, it stays on your device.
+
 ## [0.6.0] - 2026-11-30
 
 ### Added

@@ -6,6 +6,7 @@ import com.runout.app.storage.db.dto.StoragePayloads
 import com.runout.engine.model.GameType
 import com.runout.engine.model.PocketPreset
 import com.runout.engine.profile.BallSpot
+import com.runout.engine.profile.FoulKind
 import com.runout.engine.profile.LayoutSnapshot
 import com.runout.engine.profile.MissReason
 import com.runout.engine.profile.PlannedShotSnapshot
@@ -75,7 +76,7 @@ class ShotAttemptDtoTest {
     fun aFullRecordRoundTripsThroughItsPayloadWithEveryField() {
         val record = fullRecord()
         val payload = ShotAttemptPayloads.encode(record)
-        assertTrue(payload.contains("\"v\":1"), "the payload carries its version: $payload")
+        assertTrue(payload.contains("\"v\":2"), "the payload carries its version: $payload")
         assertEquals(record, ShotAttemptPayloads.decode(payload))
     }
 
@@ -162,7 +163,7 @@ class ShotAttemptDtoTest {
 
         // A later build may add keys and miss reasons; this build keeps reading the record.
         val extended = ShotAttemptPayloads.encode(fullRecord())
-            .replace("\"v\":1", "\"v\":1,\"extra\":{\"a\":1}")
+            .replace("\"v\":2", "\"v\":2,\"extra\":{\"a\":1}")
             .replace("TOO_SOFT", "SOMETHING_NEW")
         val decoded = assertNotNull(ShotAttemptPayloads.decodeOrNull(extended))
         assertNull(decoded.outcome.missReason)
@@ -172,8 +173,69 @@ class ShotAttemptDtoTest {
     @Test
     fun theDtoIsWrittenWithTheSharedPayloadJsonSettings() {
         val dto = ShotAttemptDto.fromDomain(fullRecord())
-        assertEquals(1, dto.v)
+        assertEquals(2, dto.v)
         val text = StoragePayloads.json.encodeToString(ShotAttemptDto.serializer(), dto)
-        assertEquals("1", Json.parseToJsonElement(text).jsonObject.getValue("v").jsonPrimitive.content)
+        assertEquals("2", Json.parseToJsonElement(text).jsonObject.getValue("v").jsonPrimitive.content)
+    }
+
+    // ---- fouls (version 2) ------------------------------------------------------------------------------------------
+
+    private fun withFoul(foul: FoulKind?): ShotAttemptRecord =
+        fullRecord().let { it.copy(outcome = it.outcome.copy(foul = foul)) }
+
+    @Test
+    fun aConfirmedFoulIsStoredWithTheShotAndReadBack() {
+        for (foul in FoulKind.entries) {
+            val record = withFoul(foul)
+            val payload = ShotAttemptPayloads.encode(record)
+            assertTrue(payload.contains("\"foul\":\"${foul.name}\""), "the foul is written by name: $payload")
+            assertEquals(foul, ShotAttemptPayloads.decode(payload).outcome.foul)
+            assertEquals(record, ShotAttemptPayloads.decode(payload))
+        }
+    }
+
+    @Test
+    fun aRecordWithNoFoulReadsBackWithNone() {
+        assertNull(ShotAttemptPayloads.decode(ShotAttemptPayloads.encode(withFoul(null))).outcome.foul)
+    }
+
+    @Test
+    fun aVersionOnePayloadStillDecodesAsAShotWithNoFoul() {
+        // A payload as the first version wrote it: no `foul` key anywhere.
+        val versionOne = """
+            {"v":1,"id":"old-1","recordedAtEpochMs":1700000000000,"tableProfileId":null,"gameType":"NINE_BALL",
+             "tableLengthMeters":2.54,"tableWidthMeters":1.27,"pocketPreset":"TOURNAMENT",
+             "layoutBefore":{"balls":[{"number":0,"x":0.7,"y":0.6},{"number":1,"x":1.5,"y":0.4}]},
+             "planned":{"targetBall":1,"pocketIndex":4,"cueSpeedMps":1.8,"tipSide":0.0,"tipVertical":0.0,
+               "cutAngleRad":0.2,"cueToObjectMeters":0.9,"objectToPocketMeters":1.1,"plannedMakeProbability":0.7,
+               "plannedPositionProbability":null,"plannedCueRest":null},
+             "outcome":{"made":true,"missReason":null,"actualCueRest":{"number":0,"x":1.4,"y":0.5},"layoutAfter":null},
+             "source":"DRAG","aimErrorStdRadAtTime":0.01,"speedAccuracySlopeAtTime":0.07}
+        """.trimIndent()
+
+        val record = assertNotNull(ShotAttemptPayloads.decodeOrNull(versionOne))
+
+        assertEquals("old-1", record.id)
+        assertEquals(true, record.made)
+        assertNull(record.outcome.foul)
+        // Written again, it is a version 2 payload with the same shot.
+        assertEquals(record, ShotAttemptPayloads.decode(ShotAttemptPayloads.encode(record)))
+        assertTrue(ShotAttemptPayloads.encode(record).contains("\"v\":2"))
+    }
+
+    @Test
+    fun aFoulKindThisBuildDoesNotKnowStillReadsAsAFoul() {
+        val payload = ShotAttemptPayloads.encode(withFoul(FoulKind.SCRATCH)).replace("SCRATCH", "SOMETHING_NEW")
+        assertEquals(FoulKind.OTHER, assertNotNull(ShotAttemptPayloads.decodeOrNull(payload)).outcome.foul)
+    }
+
+    @Test
+    fun theFoulIsOneMoreEnumNameAndNothingElseIsAdded() {
+        val root = Json.parseToJsonElement(ShotAttemptPayloads.encode(withFoul(FoulKind.NO_CUSHION))).jsonObject
+        assertEquals("NO_CUSHION", root.getValue("outcome").jsonObject.getValue("foul").jsonPrimitive.content)
+        assertEquals(
+            setOf("made", "missReason", "actualCueRest", "layoutAfter", "foul"),
+            root.getValue("outcome").jsonObject.keys,
+        )
     }
 }

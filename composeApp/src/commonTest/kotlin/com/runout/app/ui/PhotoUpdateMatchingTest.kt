@@ -179,6 +179,31 @@ class PhotoUpdateMatchingTest {
     }
 
     @Test
+    fun aBallAnsweredOffTheTableLeavesTheTableLikeAPottedOneAndIsReportedApart() {
+        val expected = expectedOf(5 to Vec2(1.0, 0.5), 2 to Vec2(2.0, 0.5), 7 to Vec2(2.5, 0.5), 0 to Vec2(0.5, 0.5))
+        val seen = TableLayout(table, listOf(Ball(2, Vec2(2.1, 0.55))))
+        val choices = mapOf(
+            5 to MissingBallChoice.OFF_TABLE,
+            7 to MissingBallChoice.POTTED,
+            0 to MissingBallChoice.OFF_TABLE,
+        )
+
+        val settled = assertNotNull(layoutWithMissingBallsSettled(seen, expected, choices))
+
+        assertEquals(listOf(2), settled.balls.map { it.number }, "potted and off the table both take the ball off")
+        assertEquals(setOf(0, 5), ballsAnsweredOffTable(seen, expected, choices), "only the off-table answers are reported")
+    }
+
+    @Test
+    fun noBallIsReportedOffTheTableWhenNoneWasAnswered() {
+        val expected = expectedOf(5 to Vec2(1.0, 0.5), 2 to Vec2(2.0, 0.5))
+        val seen = TableLayout(table, listOf(Ball(2, Vec2(2.1, 0.55))))
+
+        assertTrue(ballsAnsweredOffTable(seen, expected, mapOf(5 to MissingBallChoice.KEEP)).isEmpty())
+        assertTrue(ballsAnsweredOffTable(seen, expected, emptyMap()).isEmpty())
+    }
+
+    @Test
     fun aTableWithNothingMissingIsReadyAsItIs() {
         val expected = expectedOf(2 to Vec2(2.0, 0.5))
         val seen = TableLayout(table, listOf(Ball(2, Vec2(2.1, 0.55))))

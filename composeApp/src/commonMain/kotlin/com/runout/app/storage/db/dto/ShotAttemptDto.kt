@@ -4,6 +4,7 @@ import com.runout.app.storage.StoredShotAttempt
 import com.runout.engine.model.GameType
 import com.runout.engine.model.PocketPreset
 import com.runout.engine.profile.BallSpot
+import com.runout.engine.profile.FoulKind
 import com.runout.engine.profile.LayoutSnapshot
 import com.runout.engine.profile.MissReason
 import com.runout.engine.profile.PlannedShotSnapshot
@@ -15,6 +16,13 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 /**
+ * The version [ShotAttemptDto] is written as. Version 2 adds the outcome's `foul`; the change is additive, so a version 1
+ * payload (no `foul` key) still decodes, as a shot with no foul, and an older build reading a version 2 payload ignores
+ * the key. The payload is JSON in an existing column, so no database migration goes with it.
+ */
+internal const val SHOT_ATTEMPT_SCHEMA_VERSION: Int = 2
+
+/**
  * The versioned JSON of one shot record, the `payload` column of `shot_attempt`. Only positions in metres, ball numbers,
  * probabilities and enum names are written: no identifier of a person, image or free text. Enums travel by name so a
  * reader built later can still decode a record written by an earlier build.
@@ -22,7 +30,7 @@ import kotlinx.serialization.Serializable
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class ShotAttemptDto(
-    @EncodeDefault val v: Int = PAYLOAD_SCHEMA_VERSION,
+    @EncodeDefault val v: Int = SHOT_ATTEMPT_SCHEMA_VERSION,
     val id: String,
     val recordedAtEpochMs: Long,
     val tableProfileId: String? = null,
@@ -56,7 +64,7 @@ data class ShotAttemptDto(
 
     companion object {
         fun fromDomain(r: ShotAttemptRecord): ShotAttemptDto = ShotAttemptDto(
-            v = PAYLOAD_SCHEMA_VERSION,
+            v = SHOT_ATTEMPT_SCHEMA_VERSION,
             id = r.id,
             recordedAtEpochMs = r.recordedAtEpochMs,
             tableProfileId = r.tableProfileId,
@@ -149,13 +157,18 @@ data class ShotOutcomeDto(
     val missReason: String? = null,
     val actualCueRest: BallSpotDto? = null,
     val layoutAfter: LayoutSnapshotDto? = null,
+    val foul: String? = null,
 ) {
-    /** A miss reason this build does not know reads as no reason given. */
+    /**
+     * A miss reason this build does not know reads as no reason given. A foul this build does not know (a later build
+     * may add kinds) still reads as a foul, [FoulKind.OTHER], because the shot was one; an absent `foul` is a legal shot.
+     */
     fun toDomain(): ShotOutcome = ShotOutcome(
         made = made,
         missReason = missReason?.let { name -> MissReason.entries.firstOrNull { it.name == name } },
         actualCueRest = actualCueRest?.toDomain(),
         layoutAfter = layoutAfter?.toDomain(),
+        foul = foul?.let { name -> FoulKind.entries.firstOrNull { it.name == name } ?: FoulKind.OTHER },
     )
 
     companion object {
@@ -164,6 +177,7 @@ data class ShotOutcomeDto(
             missReason = o.missReason?.name,
             actualCueRest = o.actualCueRest?.let { BallSpotDto.fromDomain(it) },
             layoutAfter = o.layoutAfter?.let { LayoutSnapshotDto.fromDomain(it) },
+            foul = o.foul?.name,
         )
     }
 }

@@ -47,6 +47,7 @@ import com.runout.engine.model.GameType
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.TableLayout
 import com.runout.engine.profile.AimErrorFit
+import com.runout.engine.profile.FoulKind
 import com.runout.engine.profile.PlayerStatsAggregator
 import com.runout.engine.profile.ShotAttemptRecord
 import com.runout.engine.profile.TrainingAdvisor
@@ -163,6 +164,35 @@ class PlayerStatsComposeUiTest {
         assertTrue(composeRule.onAllNodesWithText("Shot types").fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithText("Speed bands").fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithText("Your aim error").fetchSemanticsNodes().isEmpty())
+    }
+
+    /** [SyntheticShotRecords.thirty] with the first [count] records recorded as [foul]; some of them are made shots. */
+    private fun withFouls(count: Int, foul: FoulKind): List<ShotAttemptRecord> =
+        SyntheticShotRecords.thirty().mapIndexed { index, record ->
+            if (index < count) record.copy(outcome = record.outcome.copy(foul = foul)) else record
+        }
+
+    private fun assertFoulsLineShown(mode: AppDisplayMode) {
+        val state = stateFor(withFouls(4, FoulKind.NO_CUSHION))
+        setScreen(state, mode)
+
+        composeRule.onNodeWithText("Fouls: 4 of ${state.counted} shots, most often no cushion").assertIsDisplayed()
+        composeRule.onAllNodesWithTag(PLAYER_STATS_PRIMARY_NUMBER_TAG).assertCountEquals(3)
+        composeRule.onAllNodesWithTag(PLAYER_STATS_FOULS_LINE_TAG).assertCountEquals(1)
+    }
+
+    @Test
+    fun theFoulsLineSitsUnderTheNumbersInSimpleWhichKeepsThreeTiles() = assertFoulsLineShown(AppDisplayMode.SIMPLE)
+
+    @Test
+    fun theFoulsLineSitsUnderTheNumbersInPro() = assertFoulsLineShown(AppDisplayMode.PRO)
+
+    @Test
+    fun noFoulsLineIsShownBeforeAFoulHasBeenRecorded() {
+        setScreen(stateFor(SyntheticShotRecords.thirty()), AppDisplayMode.SIMPLE)
+
+        composeRule.onAllNodesWithTag(PLAYER_STATS_FOULS_LINE_TAG).assertCountEquals(0)
+        composeRule.onAllNodesWithText("Fouls:", substring = true).assertCountEquals(0)
     }
 
     @Test

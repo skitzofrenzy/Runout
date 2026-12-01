@@ -266,6 +266,9 @@ internal enum class MissingBallChoice {
 
     /** It went into a pocket: it is off the table. */
     POTTED,
+
+    /** It left the table: it is off the table too, and the foul check starts from "Ball off the table". */
+    OFF_TABLE,
 }
 
 /** The text on an expected ball the photo did not show. */
@@ -363,9 +366,17 @@ internal fun missingExpectedBalls(layout: TableLayout, expected: TableLayout): L
     return expected.balls.filter { it.number !in present }.sortedBy { it.number }
 }
 
+/** The numbers of the expected balls the photo did not show that [choices] says left the table (`0` is the cue ball). */
+internal fun ballsAnsweredOffTable(
+    layout: TableLayout,
+    expected: TableLayout,
+    choices: Map<Int, MissingBallChoice>,
+): Set<Int> =
+    missingExpectedBalls(layout, expected).map { it.number }.filter { choices[it] == MissingBallChoice.OFF_TABLE }.toSet()
+
 /**
  * [layout] with each expected ball the photo did not show settled by [choices]: kept at its expected spot, or left off the
- * table. `null` while one of them has no choice yet.
+ * table (potted, or off the table). `null` while one of them has no choice yet.
  */
 internal fun layoutWithMissingBallsSettled(
     layout: TableLayout,
@@ -422,7 +433,8 @@ private data class RawPixelDecodeState(
  * @param initialCorners The corners of the last scan: the corners of a new photo of the same size start there.
  * @param initialPhoto A photo already read into memory (one shared to the app) to start with: it is analysed at once and
  * the scan opens on the check step, as after a gallery import.
- * @param onUpdatedLayout The checked table of an update.
+ * @param onUpdatedLayout The checked table of an update, with the numbers of the balls the player answered "Off the table"
+ * for (`0` is the cue ball).
  * @param onScanCornersUsed The corners and photo size of a scan the player has accepted, for [initialCorners] next time.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -438,7 +450,7 @@ fun PhotoCaptureAndConfirmScreen(
     expectedLayout: TableLayout? = null,
     initialCorners: ScanCorners? = null,
     initialPhoto: ImportedPhotoFrame? = null,
-    onUpdatedLayout: (TableLayout) -> Unit = {},
+    onUpdatedLayout: (TableLayout, Set<Int>) -> Unit = { _, _ -> },
     onScanCornersUsed: (ScanCorners) -> Unit = {},
 ) {
     val expected = expectedLayout.takeIf { mode == PhotoScanMode.UPDATE }
@@ -1310,7 +1322,8 @@ fun PhotoCaptureAndConfirmScreen(
                                 importedRawFrame?.let { frame ->
                                     onScanCornersUsed(ScanCorners(overriddenQuadCornersPx, frame.width, frame.height))
                                 }
-                                onUpdatedLayout(settled)
+                                val offTable = expected?.let { ballsAnsweredOffTable(finalLayout, it, missingBallChoices) }.orEmpty()
+                                onUpdatedLayout(settled, offTable)
                             },
                             enabled = activeRectification != null && !isQuadGeometryInvalid && settledUpdateLayout != null,
                             modifier = Modifier
@@ -2856,8 +2869,9 @@ private fun DrawScope.drawImageSpaceBall(
 }
 
 /**
- * The expected balls the photo did not show, each with the question "Not found — still on the table?" and two answers,
- * Keep at last position and It was potted. Every answer is a tap of at least 48 dp; the chips wrap on a narrow screen.
+ * The expected balls the photo did not show, each with the question "Not found — still on the table?" and three answers,
+ * Keep at last position, It was potted and Off the table. Every answer is a tap of at least 48 dp; the chips wrap on a
+ * narrow screen. The last two both take the ball off the table; they differ in what the foul check starts from.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -2897,6 +2911,7 @@ internal fun MissingBallsCard(
                             listOf(
                                 MissingBallChoice.KEEP to KEEP_MISSING_BALL_TEXT,
                                 MissingBallChoice.POTTED to POTTED_MISSING_BALL_TEXT,
+                                MissingBallChoice.OFF_TABLE to OFF_TABLE_MISSING_BALL_TEXT,
                             ).forEach { (option, label) ->
                                 FilterChip(
                                     selected = choice == option,
@@ -2923,8 +2938,11 @@ internal fun MissingBallsCard(
 /** The answer that keeps an expected ball the photo did not show where it was. */
 internal const val KEEP_MISSING_BALL_TEXT: String = "Keep at last position"
 
-/** The answer that takes an expected ball the photo did not show off the table. */
+/** The answer that takes an expected ball the photo did not show off the table because it went into a pocket. */
 internal const val POTTED_MISSING_BALL_TEXT: String = "It was potted"
+
+/** The answer that takes an expected ball the photo did not show off the table because it left the table. */
+internal const val OFF_TABLE_MISSING_BALL_TEXT: String = "Off the table"
 
 @Composable
 private fun RectificationAndIdentityCard(

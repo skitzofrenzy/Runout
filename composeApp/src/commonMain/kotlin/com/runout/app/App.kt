@@ -107,6 +107,9 @@ import com.runout.app.navigation.PrimaryTab
 import com.runout.app.navigation.backActionFor
 import com.runout.app.navigation.incomingPhotoMessage
 import com.runout.app.navigation.readIncomingPhoto
+import com.runout.app.planning.BallInHandPlacement
+import com.runout.app.planning.BallInHandState
+import com.runout.app.planning.FoulEvidence
 import com.runout.app.planning.PlanCommand
 import com.runout.app.planning.RollingPlanSession
 import com.runout.app.planning.RunoutSimulationSession
@@ -155,9 +158,16 @@ import com.runout.app.ui.CueTipSelectorCanvas
 import com.runout.app.ui.DefaultsScreen
 import com.runout.app.ui.TABLE_FEEDBACK_TITLE
 import com.runout.app.ui.TableFeedbackSheet
+import com.runout.app.ui.BALL_IN_HAND_BANNER_TEXT
+import com.runout.app.ui.BALL_IN_HAND_CUE_BALL_DESCRIPTION
+import com.runout.app.ui.BALL_IN_HAND_HINT_TEXT
+import com.runout.app.ui.BallInHandCard
+import com.runout.app.ui.BallInHandUi
+import com.runout.app.ui.FoulCheckSheet
 import com.runout.app.ui.TableUpdateBanner
 import com.runout.app.ui.TableUpdateSheet
 import com.runout.app.ui.TableUpdateUi
+import com.runout.app.ui.ballInHandText
 import com.runout.app.ui.shotRecordedMessage
 import com.runout.app.ui.tableUpdateTitle
 import com.runout.app.ui.DrillGuidePickerDialog
@@ -219,6 +229,7 @@ import com.runout.app.version.AppVersion
 import com.runout.app.version.WhatsNewScreen
 import com.runout.engine.math.Vec2
 import com.runout.engine.profile.AimErrorEstimator
+import com.runout.engine.profile.FoulKind
 import com.runout.engine.profile.MissReason
 import com.runout.engine.model.AssumedSurfacePreset
 import com.runout.engine.model.Ball
@@ -309,6 +320,18 @@ private data class PlayedSheetState(
     val rulesBefore: GameRulesState,
     val made: Boolean? = null,
     val missReason: MissReason? = null,
+    val foul: FoulKind? = null,
+)
+
+/**
+ * What the foul check holds while it is open: [update] is the finished update that waits to be recorded, with the foul the
+ * check starts from already chosen in it (the player's, or the one the table points to); [evidence] is what the table
+ * shows; [viaPhoto] says the update came from the photo scan, which the check returns to and which Record shot leaves.
+ */
+private data class FoulCheckState(
+    val update: TableUpdateSession,
+    val evidence: FoulEvidence,
+    val viaPhoto: Boolean,
 )
 
 /**
@@ -557,6 +580,14 @@ internal fun AppContent(
     // drags the balls on. The plan and the table session stay as they were until Done.
     var playedSheet by remember { mutableStateOf<PlayedSheetState?>(null) }
     var tableUpdate by remember { mutableStateOf<TableUpdateSession?>(null) }
+    // The foul check: the sheet that opens again before a shot is recorded when the table shows a foul the player has not chosen.
+    var foulCheck by remember { mutableStateOf<FoulCheckState?>(null) }
+    // After a recorded foul the run is over and the opponent has ball in hand: the table the foul left, and while the cue ball
+    // is being placed, the table with the cue ball the player is moving. The state only holds while the table in use is still
+    // the table it describes, so a ball moved, a reset or a new table anywhere else ends it.
+    var ballInHandState by remember { mutableStateOf<BallInHandState?>(null) }
+    var ballPlacement by remember { mutableStateOf<BallInHandPlacement?>(null) }
+    val ballInHand = ballInHandState?.takeIf { it.isFor(currentLayout, rulesState) }
     // The table feedback sheet ("How does this table play?"), open from the Plan menu, the Played sheet or a saved table.
     var feedbackSheet by remember { mutableStateOf<FeedbackSheetState?>(null) }
     // True while the photo scan is open to update the table (the working table above is what the photo is compared with).
@@ -590,8 +621,14 @@ internal fun AppContent(
         planRestartToken,
         planningReadiness.isReady,
         isDraggingBall,
+        ballInHand != null,
     ) {
         if (!planningReadiness.isReady) {
+            planSession.clear()
+            return@LaunchedEffect
+        }
+        if (ballInHand != null) {
+            // The run is over after a foul: nothing is planned until the cue ball is placed.
             planSession.clear()
             return@LaunchedEffect
         }
@@ -622,14 +659,15 @@ internal fun AppContent(
     // The plan on screen. After the table or the rules change it is hidden until the planner has caught up, so
     // lines never sit on a table they were not planned for; accepted shots that a waiting restart drops are hidden too
     // (see RollingPlanSession.planFor), so the table on screen is always the one a dragged ball starts from.
-    val activeRolling: RollingPlanState? = if (planningReadiness.isReady) planSession.planFor(currentLayout, rulesState) else null
+    val activeRolling: RollingPlanState? =
+        if (planningReadiness.isReady && ballInHand == null) planSession.planFor(currentLayout, rulesState) else null
 
     // The handlers below are handed to screens as references (`::handleNextStep`). A reference to a local function
     // compares equal to every later one, whatever it captured, so a screen that keeps the first it was given (in
     // `rememberUpdatedState`, or in a modifier that is only updated when it changes) never sees a newer one. The
     // handlers therefore never use values of the composition that made them: they read the state holders when they run,
     // and what is only worked out during composition through the holders here, which every composition refreshes.
-    val latestPlanningReady by rememberUpdatedState(planningReadiness.isReady)
+    val latestPlanningReady by rememberUpdatedState(planningReadiness.isReady && ballInHand == null)
     val latestPlanProfile by rememberUpdatedState(planProfile)
     val latestSampleTableProfileIds by rememberUpdatedState(sampleTableProfileIds)
 
@@ -637,14 +675,14 @@ internal fun AppContent(
     fun planOnScreen(): RollingPlanState? =
         if (latestPlanningReady) planSession.planFor(tableSession.layout, tableSession.rules) else null
 
-    val isPlanning = planningReadiness.isReady && !isDraggingBall &&
+    val isPlanning = planningReadiness.isReady && ballInHand == null && !isDraggingBall &&
         (planSession.isBusy || (activeRolling == null && !planSession.hasFailed))
     val planError = if (planningReadiness.isReady && planSession.hasFailed && !planSession.isBusy) {
         RollingPlanSession.PLAN_FAILED_MESSAGE
     } else {
         null
     }
-    val displayedLayout = tableUpdate?.layout ?: activeRolling?.focusLayout ?: currentLayout
+    val displayedLayout = tableUpdate?.layout ?: ballPlacement?.layout ?: activeRolling?.focusLayout ?: currentLayout
     val rankedShots = if (activeRolling != null) planSession.rankedShots else emptyList()
     // Advice beside a weak pot, or for a table with no direct pot; hidden while the planner is catching up, like the plan.
     val fallbackAdvice = if (activeRolling != null && !planSession.isBusy) planSession.fallbackAdvice else null
@@ -681,7 +719,7 @@ internal fun AppContent(
     // What the planner picks at the focus when nothing is forced, for the default markers.
     val plannerPick = activeRolling?.defaultFocusStep
 
-    val isUpdatingTable = tableUpdate != null
+    val isUpdatingTable = tableUpdate != null || ballInHand != null
     val playablePockets = remember(displayedLayout, activeRolling?.focusRules, rulesState, planningReadiness.isReady, isUpdatingTable) {
         if (!planningReadiness.isReady || isUpdatingTable) {
             emptyList()
@@ -792,6 +830,11 @@ internal fun AppContent(
      * captured), so a captured plan would be the plan of whatever table was on screen when the canvas appeared.
      */
     fun handleMoveBall(ballNumber: Int, newPosition: Vec2) {
+        // With ball in hand only the cue ball moves, on the placement; the table is left alone until Done.
+        ballPlacement?.let { placement ->
+            if (ballNumber == 0) ballPlacement = placement.moveCueBall(newPosition)
+            return
+        }
         // While the balls are placed after a shot the move belongs to the working table; the plan is left alone.
         tableUpdate?.let { update ->
             tableUpdate = update.moveBall(ballNumber, newPosition)
@@ -927,7 +970,7 @@ internal fun AppContent(
     fun startTableUpdate() {
         val sheet = playedSheet ?: return
         val made = sheet.made ?: return
-        tableUpdate = TableUpdateSession.start(sheet.step, sheet.layoutBefore, sheet.rulesBefore, made, sheet.missReason)
+        tableUpdate = TableUpdateSession.start(sheet.step, sheet.layoutBefore, sheet.rulesBefore, made, sheet.missReason, sheet.foul)
         playedSheet = null
     }
 
@@ -935,7 +978,7 @@ internal fun AppContent(
     fun startPhotoUpdate() {
         val sheet = playedSheet ?: return
         val made = sheet.made ?: return
-        tableUpdate = TableUpdateSession.start(sheet.step, sheet.layoutBefore, sheet.rulesBefore, made, sheet.missReason)
+        tableUpdate = TableUpdateSession.start(sheet.step, sheet.layoutBefore, sheet.rulesBefore, made, sheet.missReason, sheet.foul)
         playedSheet = null
         photoUpdateActive = true
         navigateToSubRoute(ActiveRoute.PhotoScan)
@@ -958,8 +1001,20 @@ internal fun AppContent(
             nowEpochMs = currentEpochMillis(),
         )
         tableUpdate = null
-        // The real table is the new start of the plan: the accepted shots are dropped when the planner restarts from it.
-        tableSession = tableSession.afterPlayedShot(result.layoutAfter, result.rulesAfter)
+        foulCheck = null
+        val foul = result.record.outcome.foul
+        val aftermath = result.aftermath
+        if (foul != null && aftermath != null) {
+            // A foul ends the run: the table is where the balls stopped (the game ball put back when the rules say so), the
+            // opponent has ball in hand and nothing is planned until the cue ball is placed.
+            val left = tableSession.afterPlayedShot(aftermath.layout, result.rulesAfter)
+            tableSession = left
+            ballInHandState = BallInHandState(foul, aftermath.copy(layout = left.layout), result.rulesAfter)
+            ballPlacement = null
+        } else {
+            // The real table is the new start of the plan: the accepted shots are dropped when the planner restarts from it.
+            tableSession = tableSession.afterPlayedShot(result.layoutAfter, result.rulesAfter)
+        }
         hasActiveSession = true
         selectedShotIndex = 0
         planRestartToken += 1
@@ -975,7 +1030,7 @@ internal fun AppContent(
             }
             snackbarHostState.showSnackbar(
                 message = if (saved) {
-                    shotRecordedMessage(displayMode, result.cueRestComparison)
+                    shotRecordedMessage(displayMode, result.cueRestComparison, foul)
                 } else {
                     "Couldn't save the shot on this device"
                 },
@@ -984,8 +1039,61 @@ internal fun AppContent(
         }
     }
 
+    /**
+     * Done (or Use this table): records the shot at once, or opens the foul check first when the table shows a foul the
+     * player has not chosen. Nothing is recorded until the check is answered.
+     */
+    fun requestRecording(update: TableUpdateSession, viaPhoto: Boolean) {
+        val evidence = update.foulEvidence()
+        if (evidence != null && update.foul != evidence.kind) {
+            foulCheck = FoulCheckState(update.withFoul(update.foul ?: evidence.kind), evidence, viaPhoto)
+            return
+        }
+        if (viaPhoto) photoUpdateActive = false
+        completeTableUpdate(update)
+        if (viaPhoto) navigateToTab(PrimaryTab.PLAN)
+    }
+
     fun finishTableUpdate() {
-        completeTableUpdate(tableUpdate ?: return)
+        requestRecording(tableUpdate ?: return, viaPhoto = false)
+    }
+
+    /** Record shot in the foul check: the shot is recorded with the foul chosen there, and the photo scan, if any, is left. */
+    fun recordAfterFoulCheck() {
+        val check = foulCheck ?: return
+        foulCheck = null
+        if (check.viaPhoto) photoUpdateActive = false
+        completeTableUpdate(check.update)
+        if (check.viaPhoto) navigateToTab(PrimaryTab.PLAN)
+    }
+
+    /** Back to the table in the foul check: nothing is recorded, and the update goes on where it was. */
+    fun closeFoulCheck() {
+        foulCheck = null
+    }
+
+    /** Place the cue ball on the Ball in Hand card: the placement starts where the cue ball stopped (or on the head spot). */
+    fun startPlacingCueBall() {
+        val state = ballInHandState?.takeIf { it.isFor(tableSession.layout, tableSession.rules) } ?: return
+        if (state.aftermath.rackLost) return
+        ballPlacement = BallInHandPlacement.start(state.layout, state.aftermath.ballInHand)
+    }
+
+    /** Done while placing: the table with the cue ball where it was put is a new start of the plan, with no accepted shots. */
+    fun finishPlacingCueBall() {
+        val placement = ballPlacement ?: return
+        val state = ballInHandState ?: return
+        ballPlacement = null
+        ballInHandState = null
+        tableSession = tableSession.afterPlayedShot(placement.layout, state.rules)
+        hasActiveSession = true
+        selectedShotIndex = 0
+        planRestartToken += 1
+    }
+
+    /** Cancel (or Back) while placing: back to the Ball in Hand card, with the cue ball as it was. */
+    fun cancelPlacingCueBall() {
+        ballPlacement = null
     }
 
     /**
@@ -1063,16 +1171,18 @@ internal fun AppContent(
         }
     }
 
-    /** The checked table of the photo update continues the update exactly as Done does after dragging the balls. */
-    fun finishPhotoUpdate(photoLayout: TableLayout) {
+    /**
+     * The checked table of the photo update continues the update exactly as Done does after dragging the balls;
+     * [offTable] are the balls the player answered "Off the table" for.
+     */
+    fun finishPhotoUpdate(photoLayout: TableLayout, offTable: Set<Int>) {
         val update = tableUpdate ?: return
-        photoUpdateActive = false
-        completeTableUpdate(update.withPhotoLayout(photoLayout))
-        navigateToTab(PrimaryTab.PLAN)
+        requestRecording(update.withPhotoLayout(photoLayout, offTable), viaPhoto = true)
     }
 
     fun cancelTableUpdate() {
         tableUpdate = null
+        foulCheck = null
         photoUpdateActive = false
         // The plan on screen is as it was. Only when something else changed the table meanwhile (the effect above
         // skipped its restart while the balls were being placed) is the plan restarted.
@@ -1093,6 +1203,7 @@ internal fun AppContent(
         showDrillGuidePicker = false
         showResetConfirmDialog = false
         playedSheet = null
+        foulCheck = null
         feedbackSheet = null
         if (drawerState.isOpen) scope.launch { drawerState.close() }
     }
@@ -1160,10 +1271,37 @@ internal fun AppContent(
         if (activeRoute != ActiveRoute.PhotoScan) sharedScanPhoto = null
     }
 
-    val tableUpdateUi = if (tableUpdate != null && !photoUpdateActive) {
-        TableUpdateUi(onCancel = ::cancelTableUpdate, onDone = ::finishTableUpdate)
+    // The banner that replaces the step bar: while the balls are moved after a shot, or while the cue ball is placed.
+    val tableUpdateUi = when {
+        tableUpdate != null && !photoUpdateActive ->
+            TableUpdateUi(onCancel = { cancelTableUpdate() }, onDone = { finishTableUpdate() })
+        ballPlacement != null -> TableUpdateUi(
+            onCancel = { cancelPlacingCueBall() },
+            onDone = { finishPlacingCueBall() },
+            text = BALL_IN_HAND_BANNER_TEXT,
+            hint = BALL_IN_HAND_HINT_TEXT,
+        )
+        else -> null
+    }
+    // The Ball in Hand card, in the shot card's place after a recorded foul (not while the cue ball is being placed).
+    val ballInHandUi = if (ballInHand != null && ballPlacement == null) {
+        val text = ballInHandText(ballInHand, displayMode)
+        BallInHandUi(
+            text = text,
+            onAction = { if (text.resetsTable) showResetConfirmDialog = true else startPlacingCueBall() },
+        )
     } else {
         null
+    }
+    // While the cue ball is placed only it can be picked up, and it is named for a screen reader.
+    val placingCueBall = ballPlacement != null
+    // A table that is no longer the one a foul left ends the foul: the plan starts again from the table in use.
+    LaunchedEffect(currentLayout, rulesState) {
+        val state = ballInHandState
+        if (state != null && !state.isFor(currentLayout, rulesState)) {
+            ballInHandState = null
+            ballPlacement = null
+        }
     }
 
     CompositionLocalProvider(LocalRunoutStorage provides runoutStorage) {
@@ -1260,7 +1398,7 @@ internal fun AppContent(
                     isFullscreenTableShowing = showFullscreenLandscape,
                     isDrawerOpen = drawerState.isOpen,
                     isSheetOpen = showGameSetupSheet || showEditBallsSheet || showShotOptionsSheet || showQuickSpinSheet ||
-                        playedSheet != null,
+                        playedSheet != null || foulCheck != null,
                     drillGuideStep = drillGuideState.step,
                 ),
             )
@@ -1268,6 +1406,7 @@ internal fun AppContent(
                 when (backAction) {
                     BackAction.CloseSheet -> {
                         playedSheet = null
+                        foulCheck = null
                         showGameSetupSheet = false
                         showEditBallsSheet = false
                         showShotOptionsSheet = false
@@ -1288,9 +1427,17 @@ internal fun AppContent(
             }
             // Back while the balls are being placed after a shot cancels the update; nothing is recorded.
             PlatformBackHandler(
-                enabled = tableUpdate != null && playedSheet == null && activeRoute == ActiveRoute.MainTab(PrimaryTab.PLAN),
+                enabled = tableUpdate != null && playedSheet == null && foulCheck == null &&
+                    activeRoute == ActiveRoute.MainTab(PrimaryTab.PLAN),
             ) {
                 cancelTableUpdate()
+            }
+            // Back while the cue ball is being placed returns to the Ball in Hand card with the cue ball as it was.
+            PlatformBackHandler(
+                enabled = ballPlacement != null && playedSheet == null && foulCheck == null &&
+                    activeRoute == ActiveRoute.MainTab(PrimaryTab.PLAN),
+            ) {
+                cancelPlacingCueBall()
             }
 
             if (showFullscreenLandscape) {
@@ -1359,6 +1506,9 @@ internal fun AppContent(
                     },
                     chances = planChances,
                     chooseStop = chooseStopControls,
+                    ballInHand = ballInHandUi,
+                    draggableBalls = if (placingCueBall) setOf(0) else null,
+                    cueBallDescription = BALL_IN_HAND_CUE_BALL_DESCRIPTION.takeIf { placingCueBall },
                 )
 
                 SnackbarHost(
@@ -1951,6 +2101,9 @@ internal fun AppContent(
                                 },
                                 chances = planChances,
                                 chooseStop = chooseStopControls,
+                                ballInHand = ballInHandUi,
+                                draggableBalls = if (placingCueBall) setOf(0) else null,
+                                cueBallDescription = BALL_IN_HAND_CUE_BALL_DESCRIPTION.takeIf { placingCueBall },
                                 simulationState = runoutSimulation.state,
                                 onSimulateRunout = simulateRunout,
                                 onCancelSimulation = runoutSimulation::cancel,
@@ -1992,7 +2145,7 @@ internal fun AppContent(
                                 expectedLayout = tableUpdate?.layout.takeIf { photoUpdateActive },
                                 initialCorners = lastScanCorners.takeIf { photoUpdateActive },
                                 initialPhoto = sharedScanPhoto.takeIf { !photoUpdateActive },
-                                onUpdatedLayout = ::finishPhotoUpdate,
+                                onUpdatedLayout = { photoLayout, offTable -> finishPhotoUpdate(photoLayout, offTable) },
                                 onScanCornersUsed = { lastScanCorners = it },
                                 onConfirmScannedLayout = { scannedLayout, scannedRules, scannedBallSet, chosenCloth ->
                                     // The scan replaces the balls; the table keeps its calibration, cloth and pockets
@@ -2321,14 +2474,33 @@ internal fun AppContent(
                 made = sheet.made,
                 missReason = sheet.missReason,
                 onMadeChange = { made ->
-                    playedSheet = sheet.copy(made = made, missReason = if (made) null else sheet.missReason)
+                    playedSheet = sheet.copy(
+                        made = made,
+                        missReason = if (made) null else sheet.missReason,
+                        // No cushion follows a miss only.
+                        foul = sheet.foul.takeUnless { made && it == FoulKind.NO_CUSHION },
+                    )
                 },
                 onMissReasonChange = { reason -> playedSheet = sheet.copy(missReason = reason) },
+                foul = sheet.foul,
+                onFoulChange = { chosen -> playedSheet = sheet.copy(foul = chosen) },
                 onMoveBalls = ::startTableUpdate,
                 onTakePhoto = ::startPhotoUpdate,
                 onTableFeedback = { openTableFeedback() },
                 onSkip = if (activeRolling?.canAdvance == true) ::skipPlayedShot else null,
                 onDismiss = { playedSheet = null },
+            )
+        }
+
+        foulCheck?.let { check ->
+            FoulCheckSheet(
+                title = tableUpdateTitle(check.update.step),
+                made = check.update.made,
+                evidence = check.evidence,
+                foul = check.update.foul,
+                onFoulChange = { chosen -> foulCheck = check.copy(update = check.update.withFoul(chosen)) },
+                onRecord = { recordAfterFoulCheck() },
+                onBack = { closeFoulCheck() },
             )
         }
 
@@ -2504,6 +2676,9 @@ internal fun RunoutPracticeScreen(
     onPathChipMoved: ((PathChipPosition) -> Unit)? = null,
     chances: PlanChances = PlanChances(displayMode = displayMode),
     chooseStop: ChooseStopControls? = null,
+    ballInHand: BallInHandUi? = null,
+    draggableBalls: Set<Int>? = null,
+    cueBallDescription: String? = null,
     simulationState: RunoutSimulationState = RunoutSimulationState.Idle,
     onSimulateRunout: () -> Unit = {},
     onCancelSimulation: () -> Unit = {},
@@ -2513,8 +2688,9 @@ internal fun RunoutPracticeScreen(
     val activePlan = rollingPlan?.window
     val activeStep = rollingPlan?.focusStep
     val activeTargetPocketId = activeStep?.pocketId ?: selectedShot?.pocket?.id
-    // While the balls are being moved after a shot, the table shows the player's balls only: no plan lines, no pocket picks.
-    val isUpdatingTable = tableUpdateUi != null
+    // While the balls are being moved after a shot, or after a recorded foul, the table shows the player's balls only: no plan
+    // lines, no pocket picks. After a foul nothing can be dragged until the cue ball is placed.
+    val isUpdatingTable = tableUpdateUi != null || ballInHand != null
     // The plan from the focused shot, then the other routes the planner found for that shot.
     val routePlans = remember(rollingPlan) {
         listOfNotNull(rollingPlan?.window) + rollingPlan?.alternatives.orEmpty()
@@ -2587,7 +2763,7 @@ internal fun RunoutPracticeScreen(
                         selectedShot = if (isUpdatingTable) null else selectedShot,
                         modifier = Modifier.fillMaxWidth(),
                         ballSet = ballSetProfile,
-                        onMoveBall = onMoveBall,
+                        onMoveBall = if (ballInHand != null) null else onMoveBall,
                         onDragStateChanged = onDragStateChanged,
                         visibleSpins = visibleSpins,
                         activeRunoutPlan = if (isUpdatingTable) null else activePlan,
@@ -2613,9 +2789,26 @@ internal fun RunoutPracticeScreen(
                         onChooseStopDrag = chooseStop?.onDrag,
                         onChooseStopReleased = chooseStop?.onReleased,
                         onChooseStopCancelled = chooseStop?.onCancelled,
+                        draggableBallNumbers = draggableBalls,
+                        cueBallDescription = cueBallDescription,
                     )
 
-                    if (planningReadiness.isReady && !isUpdatingTable) {
+                    if (ballInHand != null) {
+                        StepPlaybackControlBar(
+                            rollingPlan = null,
+                            selectedShot = null,
+                            ballSetProfile = ballSetProfile,
+                            tableSpec = currentLayout.table,
+                            showAllStepsOverlay = false,
+                            isPlanning = false,
+                            onPrevStep = onPrevStep,
+                            onNextStep = onNextStep,
+                            onToggleAllSteps = onToggleAllStepsOverlay,
+                            onResetStep = onResetStep,
+                            onPlayed = onPlayed,
+                            foulRunOver = true,
+                        )
+                    } else if (planningReadiness.isReady && !isUpdatingTable) {
                         StepPlaybackControlBar(
                             rollingPlan = rollingPlan,
                             selectedShot = selectedShot,
@@ -2700,7 +2893,8 @@ internal fun RunoutPracticeScreen(
                     ) {
                         Text(
                             text = when {
-                                isUpdatingTable -> "Drag balls to where they stopped • Done records the shot"
+                                tableUpdateUi != null -> tableUpdateUi.hint
+                                isUpdatingTable -> "Place the cue ball to keep practising"
                                 isDraggingBall -> "Release ball to re-plan"
                                 isPlanning -> "Updating runout plan…"
                                 playablePockets.size > 1 && rollingPlan != null ->
@@ -2743,6 +2937,12 @@ internal fun RunoutPracticeScreen(
                     }
                 }
             }
+        }
+
+        // After a recorded foul the Ball in Hand card takes the shot card's place.
+        if (ballInHand != null) {
+            BallInHandCard(ui = ballInHand)
+            return@Column
         }
 
         // 2. Mandatory Readiness Pause Guardrail

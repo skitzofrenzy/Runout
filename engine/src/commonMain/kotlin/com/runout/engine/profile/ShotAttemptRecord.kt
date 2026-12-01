@@ -75,14 +75,37 @@ enum class MissReason { THIN, THICK, TOO_SOFT, TOO_HARD, RATTLED, NOT_SURE }
 enum class UpdateSource { DRAG, PHOTO, OUTCOME_ONLY }
 
 /**
+ * The foul the player says a shot was. A shot has at most one: under the WPA rules only the most serious foul of a shot
+ * counts, and every foul gives the opponent the same ball in hand.
+ */
+enum class FoulKind {
+    /** The cue ball was pocketed. */
+    SCRATCH,
+
+    /** After the cue ball's first contact no ball reached a cushion (a missed shot only: a potted ball meets the rule). */
+    NO_CUSHION,
+
+    /** The cue ball touched a ball other than the lowest one first. */
+    WRONG_BALL_FIRST,
+
+    /** A ball left the table, the cue ball included. */
+    BALL_OFF_TABLE,
+
+    /** Any other foul, such as a touched ball or a double hit. */
+    OTHER,
+}
+
+/**
  * What happened: [made] is `null` when the player skipped the question (such a record counts for nothing),
- * [actualCueRest] where the cue ball stopped (`null` when not updated) and [layoutAfter] the balls after the shot.
+ * [actualCueRest] where the cue ball stopped (`null` when not updated), [layoutAfter] the balls after the shot and [foul]
+ * the foul the player recorded, `null` for a legal shot (and for every record written before fouls were recorded).
  */
 data class ShotOutcome(
     val made: Boolean?,
     val missReason: MissReason?,
     val actualCueRest: BallSpot?,
     val layoutAfter: LayoutSnapshot?,
+    val foul: FoulKind? = null,
 )
 
 /**

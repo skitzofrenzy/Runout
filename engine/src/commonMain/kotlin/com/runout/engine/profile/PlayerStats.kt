@@ -88,7 +88,7 @@ data class PositionStats(
  * [mostAccurateUpToSpeedUnits], the top of the highest speed band that is made at least
  * [PlayerStatsAggregator.SPEED_BAND_MIN_RATIO] of what was expected over at least
  * [PlayerStatsAggregator.SPEED_BAND_MIN_ATTEMPTS] shots (`null` when no band qualifies). [skipped] counts the records
- * that count for nothing (the player skipped the question).
+ * that count for nothing (the player skipped the question), and [fouls] the fouls among the shots that count.
  */
 data class PlayerStats(
     val overall: StatRow<String>,
@@ -101,7 +101,30 @@ data class PlayerStats(
     val position: PositionStats,
     val mostAccurateUpToSpeedUnits: Double?,
     val skipped: Int,
+    val fouls: FoulSummary = FoulSummary(),
 )
+
+/**
+ * The fouls among [shots] counted shots: [count] of them were fouls and [mostCommon] is the kind that was recorded more
+ * often than every other kind, `null` when no foul was recorded or two kinds are tied for most. A made shot with a foul
+ * is a foul here and still a made shot in the rows of [PlayerStats], because the ball dropped.
+ */
+data class FoulSummary(
+    val count: Int = 0,
+    val shots: Int = 0,
+    val mostCommon: FoulKind? = null,
+) {
+    companion object {
+        /** The summary of [counted], the records that count (the player said whether the shot was made). */
+        fun of(counted: List<ShotAttemptRecord>): FoulSummary {
+            val kinds = counted.mapNotNull { it.outcome.foul }
+            val perKind = kinds.groupingBy { it }.eachCount()
+            val top = perKind.values.maxOrNull()
+            val leaders = perKind.filterValues { it == top }.keys
+            return FoulSummary(count = kinds.size, shots = counted.size, mostCommon = leaders.singleOrNull())
+        }
+    }
+}
 
 /**
  * The value of the best next shot, for the position statistics: the best make probability, over the legal balls and
@@ -210,6 +233,7 @@ object PlayerStatsAggregator {
             position = position(counted, tableFor, nextShotValue),
             mostAccurateUpToSpeedUnits = mostAccurate,
             skipped = selected.size - counted.size,
+            fouls = FoulSummary.of(counted),
         )
     }
 

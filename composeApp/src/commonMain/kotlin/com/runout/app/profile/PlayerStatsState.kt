@@ -14,6 +14,8 @@ import com.runout.engine.model.ShaftType
 import com.runout.engine.model.TableSpec
 import com.runout.engine.profile.AimErrorEstimator
 import com.runout.engine.profile.AimErrorFit
+import com.runout.engine.profile.FoulKind
+import com.runout.engine.profile.FoulSummary
 import com.runout.engine.profile.MissReason
 import com.runout.engine.profile.PlayerStats
 import com.runout.engine.profile.PlayerStatsAggregator
@@ -388,6 +390,25 @@ internal object PlayerStatsText {
         shots >= THIN_DATA_SHOTS -> null
         shots == 1 -> "Based on 1 shot"
         else -> "Based on $shots shots"
+    }
+
+    /**
+     * The fouls line of the numbers card, "Fouls: 4 of 40 shots, most often no cushion", or `null` while no counted shot
+     * has a foul. The kind is named only when [FoulSummary.mostCommon] has one.
+     */
+    fun foulsLine(fouls: FoulSummary): String? {
+        if (fouls.count == 0) return null
+        val shots = if (fouls.shots == 1) "1 shot" else "${fouls.shots} shots"
+        val most = fouls.mostCommon?.let { ", most often ${foulPhrase(it)}" }.orEmpty()
+        return "Fouls: ${fouls.count} of $shots$most"
+    }
+
+    private fun foulPhrase(kind: FoulKind): String = when (kind) {
+        FoulKind.SCRATCH -> "scratch"
+        FoulKind.NO_CUSHION -> "no cushion"
+        FoulKind.WRONG_BALL_FIRST -> "wrong ball first"
+        FoulKind.BALL_OFF_TABLE -> "ball off the table"
+        FoulKind.OTHER -> "other fouls"
     }
 
     /** The name of the shot type of the last miss, with a capital letter ("Long thin cut, firm speed"). */

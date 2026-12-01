@@ -53,6 +53,9 @@ import kotlin.math.roundToInt
 /** Test tag of each of the three main numbers at the top of the screen. */
 internal const val PLAYER_STATS_PRIMARY_NUMBER_TAG = "player-stats-primary-number"
 
+/** Test tag of the fouls line under the numbers. */
+internal const val PLAYER_STATS_FOULS_LINE_TAG = "player-stats-fouls-line"
+
 /** What the screen says when no recorded shot has a known outcome. */
 internal const val PLAYER_STATS_EMPTY_TEXT = "Record shots with Played on the Plan screen to see your stats."
 
@@ -223,6 +226,14 @@ private fun NumbersCard(state: PlayerStatsUiState, isPro: Boolean) {
                 modifier = Modifier.weight(1f),
             )
             StatTile(value = speedWords.tile, label = "Your speed", modifier = Modifier.weight(1f))
+        }
+        PlayerStatsText.foulsLine(stats.fouls)?.let {
+            Text(
+                text = it,
+                modifier = Modifier.testTag(PLAYER_STATS_FOULS_LINE_TAG),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         Text(
             text = speedWords.sentence,

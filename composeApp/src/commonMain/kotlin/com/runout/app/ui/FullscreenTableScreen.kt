@@ -135,13 +135,17 @@ internal fun FullscreenTableScreen(
     onPathChipMoved: ((PathChipPosition) -> Unit)? = null,
     chances: PlanChances = PlanChances(displayMode = displayMode),
     chooseStop: ChooseStopControls? = null,
+    ballInHand: BallInHandUi? = null,
+    draggableBalls: Set<Int>? = null,
+    cueBallDescription: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val activePlan = rollingPlan?.window
     val activeStep = rollingPlan?.focusStep
     val activeTargetPocketId = activeStep?.pocketId ?: selectedShot?.pocket?.id
-    // While the balls are being moved after a shot, the table shows the player's balls only: no plan lines, no pocket picks.
-    val isUpdatingTable = tableUpdateUi != null
+    // While the balls are being moved after a shot, or after a recorded foul, the table shows the player's balls only: no
+    // plan lines, no pocket picks. After a foul nothing can be dragged until the cue ball is placed.
+    val isUpdatingTable = tableUpdateUi != null || ballInHand != null
 
     Box(
         modifier = modifier
@@ -197,7 +201,7 @@ internal fun FullscreenTableScreen(
                                     color = RunoutColors.WarningAmber,
                                     fontWeight = FontWeight.SemiBold,
                                 )
-                            } else if (!planningReadiness.isReady) {
+                            } else if (!planningReadiness.isReady && ballInHand == null) {
                                 Text(
                                     text = "• Paused: ${planningReadiness.headline}",
                                     style = MaterialTheme.typography.labelSmall,
@@ -259,7 +263,7 @@ internal fun FullscreenTableScreen(
                         .weight(1f)
                         .fillMaxWidth(),
                     ballSet = ballSetProfile,
-                    onMoveBall = onMoveBall,
+                    onMoveBall = if (ballInHand != null) null else onMoveBall,
                     onDragStateChanged = onDragStateChanged,
                     visibleSpins = visibleSpins,
                     activeRunoutPlan = if (isUpdatingTable) null else activePlan,
@@ -287,10 +291,30 @@ internal fun FullscreenTableScreen(
                     onChooseStopDrag = chooseStop?.onDrag,
                     onChooseStopReleased = chooseStop?.onReleased,
                     onChooseStopCancelled = chooseStop?.onCancelled,
+                    draggableBallNumbers = draggableBalls,
+                    cueBallDescription = cueBallDescription,
                 )
 
                 // Floating Prev / Next Step Playback Bar; the banner above the table takes its place while balls are moved.
-                if (!isUpdatingTable) {
+                // After a foul it reads "Foul · run over", with the Ball in Hand card (without its body) under it.
+                if (ballInHand != null) {
+                    StepPlaybackControlBar(
+                        rollingPlan = null,
+                        selectedShot = null,
+                        ballSetProfile = ballSetProfile,
+                        tableSpec = displayedLayout.table,
+                        showAllStepsOverlay = false,
+                        isPlanning = false,
+                        onPrevStep = onPrevStep,
+                        onNextStep = onNextStep,
+                        onToggleAllSteps = onToggleAllStepsOverlay,
+                        onResetStep = onResetStep,
+                        compactLandscape = true,
+                        onPlayed = onPlayed,
+                        foulRunOver = true,
+                    )
+                    BallInHandCard(ui = ballInHand, compact = true)
+                } else if (!isUpdatingTable) {
                     StepPlaybackControlBar(
                         rollingPlan = rollingPlan,
                         selectedShot = selectedShot,
@@ -529,6 +553,9 @@ private fun FullscreenRailButton(
  * [chances] adds one line under the controls with the run-out chance of the window ("Run-out chance 42 %", or "Next 5
  * shots: 61 %" while the window stops short of the end of the rack) and words a safety's chance as "Safety works X %";
  * either is left out when its default is off.
+ *
+ * After a recorded foul ([foulRunOver]) the player's run is over: the bar reads "Foul · run over" in place of the shot, and
+ * Prev, Next and Played stay disabled.
  */
 @Composable
 fun StepPlaybackControlBar(
@@ -550,6 +577,7 @@ fun StepPlaybackControlBar(
     chances: PlanChances = PlanChances(),
     stopLine: StopBarLine? = null,
     controlsLocked: Boolean = false,
+    foulRunOver: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val steps = rollingPlan?.window?.steps.orEmpty()
@@ -557,9 +585,9 @@ fun StepPlaybackControlBar(
     val nextStep = steps.getOrNull(1)
     val isRackComplete = rollingPlan?.isRackComplete == true
     // Prev, Next and Played also ignore taps while the cue ball stop is being dragged.
-    val canGoBack = rollingPlan?.canGoBack == true && !isPlanning && !controlsLocked
-    val canAdvance = rollingPlan?.canAdvance == true && !isPlanning && !controlsLocked
-    val canPlay = currentStep != null && !isRackComplete && !isPlanning && !controlsLocked
+    val canGoBack = rollingPlan?.canGoBack == true && !isPlanning && !controlsLocked && !foulRunOver
+    val canAdvance = rollingPlan?.canAdvance == true && !isPlanning && !controlsLocked && !foulRunOver
+    val canPlay = currentStep != null && !isRackComplete && !isPlanning && !controlsLocked && !foulRunOver
     // Why Next is unavailable for a shot that is on screen (a miss, a scratch, a cue ball that stops short).
     val refusal = if (rollingPlan != null && currentStep != null && !isRackComplete && !isPlanning) {
         RollingRunoutPlanner.advanceRefusal(rollingPlan)
@@ -634,7 +662,15 @@ fun StepPlaybackControlBar(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-                    if (isRackComplete) {
+                    if (foulRunOver) {
+                        Text(
+                            text = FOUL_RUN_OVER_TEXT,
+                            style = if (compactLandscape) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RunoutColors.WarningAmber,
+                            maxLines = 1,
+                        )
+                    } else if (isRackComplete) {
                         Text(
                             text = "Rack complete",
                             style = if (compactLandscape) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyMedium,
@@ -876,6 +912,9 @@ fun StepPlaybackControlBar(
         }
     }
 }
+
+/** What the step bar reads after a recorded foul, in place of the shot. */
+internal const val FOUL_RUN_OVER_TEXT: String = "Foul · run over"
 
 /** The step bar's "Played ›" button: at least 48 dp square, as wide as its label needs. */
 @Composable

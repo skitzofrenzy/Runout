@@ -53,7 +53,7 @@ class PhotoUpdateComposeUiTest {
 
     private fun showUpdateScan(
         expected: TableLayout,
-        onUpdated: (TableLayout) -> Unit,
+        onUpdated: (TableLayout, Set<Int>) -> Unit,
         onCorners: (ScanCorners) -> Unit = {},
         mode: PhotoScanMode = PhotoScanMode.UPDATE,
     ) {
@@ -82,7 +82,7 @@ class PhotoUpdateComposeUiTest {
     @Test
     fun updateModeSkipsTheGameStepAndReturnsTheLayoutWithEveryBallKeepingItsNumber() {
         var updated: TableLayout? = null
-        showUpdateScan(expectedFromSample(), onUpdated = { updated = it })
+        showUpdateScan(expectedFromSample(), onUpdated = { layout, _ -> updated = layout })
 
         composeRule.onNodeWithText("Step 2 of 2 • $UPDATE_CHECK_TITLE").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("Next: Confirm Game").fetchSemanticsNodes().isEmpty())
@@ -109,11 +109,12 @@ class PhotoUpdateComposeUiTest {
         val absent = (1..15).first { it !in sample.groundTruthBallPositionsMeters.keys }
         val lastSpot = Vec2(0.30, 0.30)
         var updated: TableLayout? = null
-        showUpdateScan(expectedFromSample(extra = listOf(Ball(absent, lastSpot))), onUpdated = { updated = it })
+        showUpdateScan(expectedFromSample(extra = listOf(Ball(absent, lastSpot))), onUpdated = { layout, _ -> updated = layout })
 
         composeRule.onNodeWithText("Ball #$absent: $MISSING_BALL_QUESTION").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(KEEP_MISSING_BALL_TEXT).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText(POTTED_MISSING_BALL_TEXT).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText(OFF_TABLE_MISSING_BALL_TEXT).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText(USE_THIS_TABLE_TEXT).performScrollTo().assertIsNotEnabled()
 
         composeRule.onNodeWithText(KEEP_MISSING_BALL_TEXT).performClick()
@@ -131,7 +132,7 @@ class PhotoUpdateComposeUiTest {
     fun aBallSaidToBePottedLeavesTheTable() {
         val absent = (1..15).first { it !in sample.groundTruthBallPositionsMeters.keys }
         var updated: TableLayout? = null
-        showUpdateScan(expectedFromSample(extra = listOf(Ball(absent, Vec2(0.30, 0.30)))), onUpdated = { updated = it })
+        showUpdateScan(expectedFromSample(extra = listOf(Ball(absent, Vec2(0.30, 0.30)))), onUpdated = { layout, _ -> updated = layout })
 
         composeRule.onNodeWithText(POTTED_MISSING_BALL_TEXT).performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -144,9 +145,50 @@ class PhotoUpdateComposeUiTest {
     }
 
     @Test
+    fun aBallSaidToBeOffTheTableLeavesTheTableAndIsHandedBackAsOffTheTable() {
+        val absent = (1..15).first { it !in sample.groundTruthBallPositionsMeters.keys }
+        var updated: TableLayout? = null
+        var offTable: Set<Int>? = null
+        showUpdateScan(
+            expectedFromSample(extra = listOf(Ball(absent, Vec2(0.30, 0.30)))),
+            onUpdated = { layout, off ->
+                updated = layout
+                offTable = off
+            },
+        )
+
+        composeRule.onNodeWithText(OFF_TABLE_MISSING_BALL_TEXT).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(OFF_TABLE_MISSING_BALL_TEXT).assertIsSelected()
+        composeRule.onNodeWithText(USE_THIS_TABLE_TEXT).performScrollTo().assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        val layout: TableLayout = checkNotNull(updated) { "the layout is handed back" }
+        assertNull("an off-table ball leaves the table like a potted one", layout.ballByNumber(absent))
+        assertEquals(setOf(absent), offTable)
+    }
+
+    @Test
+    fun aPottedBallIsNotReportedAsOffTheTable() {
+        val absent = (1..15).first { it !in sample.groundTruthBallPositionsMeters.keys }
+        var offTable: Set<Int>? = null
+        showUpdateScan(
+            expectedFromSample(extra = listOf(Ball(absent, Vec2(0.30, 0.30)))),
+            onUpdated = { _, off -> offTable = off },
+        )
+
+        composeRule.onNodeWithText(POTTED_MISSING_BALL_TEXT).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(USE_THIS_TABLE_TEXT).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(emptySet<Int>(), offTable)
+    }
+
+    @Test
     fun newTableModeStillAsksForTheGameAndNeverReturnsAnUpdate() {
         var updated: TableLayout? = null
-        showUpdateScan(expectedFromSample(), onUpdated = { updated = it }, mode = PhotoScanMode.NEW_TABLE)
+        showUpdateScan(expectedFromSample(), onUpdated = { layout, _ -> updated = layout }, mode = PhotoScanMode.NEW_TABLE)
 
         composeRule.onNodeWithText("Step 2 of 3", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Next: Confirm Game").performScrollTo().assertIsDisplayed().performClick()

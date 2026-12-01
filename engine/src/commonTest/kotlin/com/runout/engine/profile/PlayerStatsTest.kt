@@ -253,4 +253,47 @@ class PlayerStatsTest {
         assertEquals(1, stats.position.evaluated)
         assertTrue(stats.position.expectedRate != null)
     }
+
+    // ---- fouls ----------------------------------------------------------------------------------------------------
+
+    private fun withFoul(foul: FoulKind?, made: Boolean? = false): ShotAttemptRecord =
+        RecordFixtures.plainRecord(made = made).let { it.copy(outcome = it.outcome.copy(foul = foul)) }
+
+    @Test
+    fun foulsAreCountedAmongTheShotsThatCountAndTheMostCommonKindIsNamed() {
+        val records = listOf(
+            withFoul(FoulKind.NO_CUSHION), withFoul(FoulKind.NO_CUSHION), withFoul(FoulKind.SCRATCH, made = true),
+            withFoul(null), withFoul(null, made = true), withFoul(FoulKind.OTHER, made = null),
+        )
+        val fouls = aggregate(records).fouls
+        // The record with no answer to "did it drop" counts for nothing, its foul included.
+        assertEquals(FoulSummary(count = 3, shots = 5, mostCommon = FoulKind.NO_CUSHION), fouls)
+    }
+
+    @Test
+    fun noKindIsNamedWhenTwoAreTiedForMostOrNoFoulWasRecorded() {
+        val tied = aggregate(listOf(withFoul(FoulKind.SCRATCH), withFoul(FoulKind.NO_CUSHION), withFoul(null))).fouls
+        assertEquals(FoulSummary(count = 2, shots = 3, mostCommon = null), tied)
+        val none = aggregate(listOf(withFoul(null), withFoul(null))).fouls
+        assertEquals(FoulSummary(count = 0, shots = 2, mostCommon = null), none)
+    }
+
+    @Test
+    fun aMadeShotWithAScratchStillCountsAsMade() {
+        val stats = aggregate(listOf(withFoul(FoulKind.SCRATCH, made = true), withFoul(null, made = true)))
+        assertEquals(2, stats.overall.made)
+        assertEquals(1, stats.fouls.count)
+    }
+
+    @Test
+    fun theTableFilterAlsoNarrowsTheFouls() {
+        val here = RecordFixtures.plainRecord(made = false, tableId = "a")
+            .let { it.copy(outcome = it.outcome.copy(foul = FoulKind.SCRATCH)) }
+        val there = RecordFixtures.plainRecord(made = false, tableId = "b")
+            .let { it.copy(outcome = it.outcome.copy(foul = FoulKind.OTHER)) }
+        assertEquals(
+            FoulSummary(count = 1, shots = 1, mostCommon = FoulKind.SCRATCH),
+            aggregate(listOf(here, there), tableProfileId = "a").fouls,
+        )
+    }
 }

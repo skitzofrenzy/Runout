@@ -10,6 +10,8 @@ import com.runout.app.tools.TutorialsAndDrillsCatalog
 import com.runout.engine.model.PocketId
 import com.runout.engine.model.TableSpec
 import com.runout.engine.profile.AimErrorFit
+import com.runout.engine.profile.FoulKind
+import com.runout.engine.profile.FoulSummary
 import com.runout.engine.profile.PlayerStatsAggregator
 import com.runout.engine.profile.ShotAttemptRecord
 import com.runout.engine.profile.SpeedEstimate
@@ -307,6 +309,23 @@ class PlayerStatsStateTest {
         assertEquals("Your shots run about 15 % short.", short.sentence)
         assertEquals("On plan", PlayerStatsText.speedWords(SpeedEstimate(1.03, 12, 1.0, 1.1, 1.6), true).tile)
         assertEquals("–", PlayerStatsText.speedWords(SpeedEstimate(1.3, 5, 1.2, 1.4, 1.6), true).tile)
+    }
+
+    @Test
+    fun theFoulsLineCountsTheFoulsAndNamesTheMostCommonKind() {
+        assertNull(PlayerStatsText.foulsLine(FoulSummary(count = 0, shots = 40)))
+        assertEquals(
+            "Fouls: 4 of 40 shots, most often no cushion",
+            PlayerStatsText.foulsLine(FoulSummary(count = 4, shots = 40, mostCommon = FoulKind.NO_CUSHION)),
+        )
+        // With a tie no kind is named.
+        assertEquals("Fouls: 4 of 40 shots", PlayerStatsText.foulsLine(FoulSummary(count = 4, shots = 40, mostCommon = null)))
+        assertEquals("Fouls: 1 of 1 shot", PlayerStatsText.foulsLine(FoulSummary(count = 1, shots = 1)))
+        val named = FoulKind.entries.associateWith { PlayerStatsText.foulsLine(FoulSummary(2, 10, it)) }
+        assertEquals("Fouls: 2 of 10 shots, most often scratch", named[FoulKind.SCRATCH])
+        assertEquals("Fouls: 2 of 10 shots, most often wrong ball first", named[FoulKind.WRONG_BALL_FIRST])
+        assertEquals("Fouls: 2 of 10 shots, most often ball off the table", named[FoulKind.BALL_OFF_TABLE])
+        assertEquals("Fouls: 2 of 10 shots, most often other fouls", named[FoulKind.OTHER])
     }
 
     @Test

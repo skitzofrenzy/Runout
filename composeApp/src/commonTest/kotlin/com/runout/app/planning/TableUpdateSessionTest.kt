@@ -15,6 +15,9 @@ import com.runout.engine.model.TableSpec
 import com.runout.engine.planner.PlannedShotStep
 import com.runout.engine.planner.RollingPlanState
 import com.runout.engine.planner.RollingRunoutPlanner
+import com.runout.engine.planner.Stroke
+import com.runout.engine.planner.StrokeSampler
+import com.runout.engine.profile.FoulKind
 import com.runout.engine.profile.MissReason
 import com.runout.engine.profile.UpdateSource
 import kotlin.math.abs
@@ -312,6 +315,232 @@ class TableUpdateSessionTest {
         assertEquals(-1, next.presetIndex)
         // A loaded layout, by contrast, replaces the table and ends the profile.
         assertNull(session.loadLayout(result.layoutAfter, result.rulesAfter).activeProfileId)
+    }
+
+    // ---- fouls --------------------------------------------------------------------------------------------------------
+
+    private fun withoutTheCueBall(layout: TableLayout): TableLayout = layout.copy(balls = layout.balls.filter { it.number != 0 })
+
+    /** The step with its stroke set so soft that it strikes the target but nothing reaches a cushion, or `null` if no speed does. */
+    private fun softStep(state: RollingPlanState): PlannedShotStep? {
+        val step = assertNotNull(state.focusStep)
+        return (1..40).map { 0.15 + it * 0.05 }.firstNotNullOfOrNull { speed ->
+            val soft = step.copy(cueSpeedMps = speed)
+            val stroke = Stroke(soft.targetBall, soft.compensatedAim.geometricAim, soft.cueSpeedMps, soft.recommendedTip)
+            val outcome = StrokeSampler.simulateExecuted(state.focusLayout, state.focusRules, stroke)
+            soft.takeIf {
+                outcome.firstContactBall != null && !outcome.cueBallScratched && !outcome.cushionAfterContact &&
+                    outcome.potted.none { it.ballNumber == step.targetBall.number }
+            }
+        }
+    }
+
+    /** A missed update of [soft] whose table is the one the soft stroke leaves, as a player who moved every ball would enter it. */
+    private fun softMiss(state: RollingPlanState, soft: PlannedShotStep): TableUpdateSession {
+        val stroke = Stroke(soft.targetBall, soft.compensatedAim.geometricAim, soft.cueSpeedMps, soft.recommendedTip)
+        val left = StrokeSampler.simulateExecuted(state.focusLayout, state.focusRules, stroke).resultingLayout
+        return TableUpdateSession.start(soft, state.focusLayout, state.focusRules, made = false).copy(layout = left)
+    }
+
+    @Test
+    fun aCueBallTakenOffTheTableIsPrefilledAsAScratchFromTheTable() {
+        val update = startUpdate(planned(), made = true).editBalls { withoutTheCueBall(it) }
+
+        assertEquals(FoulEvidence(FoulKind.SCRATCH, FoulMark.FROM_TABLE), update.foulEvidence())
+    }
+
+    @Test
+    fun aCueBallAnsweredPottedInAPhotoIsPrefilledAsAScratch() {
+        val state = planned()
+        val update = startUpdate(state, made = false).withPhotoLayout(withoutTheCueBall(state.focusLayout))
+
+        assertEquals(FoulEvidence(FoulKind.SCRATCH, FoulMark.FROM_TABLE), update.foulEvidence())
+        assertEquals(UpdateSource.PHOTO, update.source)
+    }
+
+    @Test
+    fun aBallAnsweredOffTheTableIsPrefilledAsABallOffTheTableAndTheLowestObjectBallIsNamed() {
+        val state = planned()
+        val balls = state.focusLayout.objectBalls().map { it.number }.sorted()
+        val offTable = setOf(balls[1], balls[2])
+        val seen = state.focusLayout.copy(balls = state.focusLayout.balls.filter { it.number !in offTable })
+
+        val evidence = startUpdate(state, made = false).withPhotoLayout(seen, offTable).foulEvidence()
+
+        assertEquals(FoulEvidence(FoulKind.BALL_OFF_TABLE, FoulMark.FROM_TABLE, balls[1]), evidence)
+    }
+
+    @Test
+    fun aCueBallAnsweredOffTheTableIsABallOffTheTableNotAScratch() {
+        val state = planned()
+
+        val evidence = startUpdate(state, made = false)
+            .withPhotoLayout(withoutTheCueBall(state.focusLayout), offTableBalls = setOf(0))
+            .foulEvidence()
+
+        assertEquals(FoulEvidence(FoulKind.BALL_OFF_TABLE, FoulMark.FROM_TABLE, ballNumber = 0), evidence)
+    }
+
+    @Test
+    fun aScratchTakesPriorityOverABallOffTheTable() {
+        val state = planned()
+        val other = state.focusLayout.objectBalls().first().number
+        val seen = state.focusLayout.copy(balls = state.focusLayout.balls.filter { it.number != 0 && it.number != other })
+
+        val evidence = startUpdate(state, made = false).withPhotoLayout(seen, setOf(other)).foulEvidence()
+
+        assertEquals(FoulKind.SCRATCH, evidence?.kind)
+    }
+
+    @Test
+    fun aTableThatShowsNothingWrongPointsToNoFoul() {
+        val state = planned()
+
+        assertNull(startUpdate(state, made = true).foulEvidence())
+        // Moving a ball is not evidence of anything: wrong ball first and other fouls are never guessed.
+        val update = startUpdate(state, made = false)
+        val cue = assertNotNull(update.layout.cueBall()).position
+        assertNull(update.moveBall(0, Vec2(cue.x + 0.1, cue.y)).foulEvidence())
+    }
+
+    @Test
+    fun aSoftMissWhereNoBallMovedFarEnoughToReachACushionIsSuggestedAsNoCushion() {
+        val state = planned()
+        val soft = assertNotNull(softStep(state), "the sample table has a speed that strikes the ball and reaches no cushion")
+
+        val evidence = softMiss(state, soft).foulEvidence()
+
+        assertEquals(FoulEvidence(FoulKind.NO_CUSHION, FoulMark.SUGGESTED), evidence)
+    }
+
+    @Test
+    fun noCushionIsNeverSuggestedAfterAMadeShot() {
+        val state = planned()
+        val soft = assertNotNull(softStep(state))
+
+        assertNull(softMiss(state, soft).copy(made = true).foulEvidence())
+    }
+
+    @Test
+    fun noCushionIsNotSuggestedWhenABallMovedFurtherThanItsNearestCushion() {
+        val state = planned()
+        val soft = assertNotNull(softStep(state))
+        val update = softMiss(state, soft)
+        // Put the cue ball on the far side of the table: it cannot have got there without meeting a cushion.
+        val cue = assertNotNull(state.focusLayout.cueBall())
+        val table = state.focusLayout.table
+        val far = Vec2(table.lengthMeters - cue.position.x, table.widthMeters - cue.position.y)
+
+        assertNull(update.copy(layout = update.layout.withBallPosition(0, far)).foulEvidence())
+    }
+
+    @Test
+    fun noCushionIsNotSuggestedWhenThePlannedStrokeAsSetPotsTheBall() {
+        val state = planned()
+        val step = assertNotNull(state.focusStep)
+        // The unedited plan pots the ball, so there is no planned miss to say that nothing reached a cushion.
+        val update = TableUpdateSession.start(step, state.focusLayout, state.focusRules, made = false)
+            .copy(layout = state.focusLayout)
+
+        assertNull(update.foulEvidence())
+    }
+
+    @Test
+    fun aConfirmedFoulIsStoredInTheRecordWhetherTheShotWasMadeOrMissed() {
+        val state = planned()
+        for (made in listOf(true, false)) {
+            val result = startUpdate(state, made = made).withFoul(FoulKind.SCRATCH).finish(profile, null, "shot-f", 1L)
+            assertEquals(FoulKind.SCRATCH, result.record.outcome.foul)
+            assertEquals(made, result.record.made)
+        }
+        assertNull(startUpdate(state, made = true).finish(profile, null, "shot-l", 1L).record.outcome.foul)
+    }
+
+    @Test
+    fun theFoulChosenOnThePlayedSheetStartsTheUpdate() {
+        val state = planned()
+        val update = TableUpdateSession.start(
+            assertNotNull(state.focusStep), state.focusLayout, state.focusRules, made = false, foul = FoulKind.OTHER,
+        )
+        assertEquals(FoulKind.OTHER, update.foul)
+        assertEquals(FoulKind.OTHER, update.finish(profile, null, "shot-o", 1L).record.outcome.foul)
+    }
+
+    @Test
+    fun noCushionCannotBeRecordedForAMadeShot() {
+        val state = planned()
+        val made = startUpdate(state, made = true).withFoul(FoulKind.NO_CUSHION)
+        assertNull(made.foul)
+        assertNull(made.finish(profile, null, "shot-m", 1L).record.outcome.foul)
+        assertEquals(FoulKind.NO_CUSHION, startUpdate(state, made = false).withFoul(FoulKind.NO_CUSHION).foul)
+    }
+
+    @Test
+    fun aLegalShotHasNoAftermathAndAFoulHasOne() {
+        val state = planned()
+        assertNull(startUpdate(state, made = true).finish(profile, null, "shot-a", 1L).aftermath)
+        val foul = startUpdate(state, made = false).withFoul(FoulKind.WRONG_BALL_FIRST).finish(profile, null, "shot-b", 1L)
+        assertNotNull(foul.aftermath)
+        assertEquals(foul.layoutAfter, foul.aftermath?.layout, "nothing is put back and the cue ball stays")
+    }
+
+    @Test
+    fun aScratchOnAMadeShotLeavesNoCueBallAndABallInHandStartsOnTheHeadSpot() {
+        val state = planned()
+        val result = startUpdate(state, made = true).withFoul(FoulKind.SCRATCH).finish(profile, null, "shot-s", 1L)
+
+        val aftermath = assertNotNull(result.aftermath)
+        assertNull(aftermath.layout.cueBall(), "the cue ball went in")
+        assertTrue(result.record.made == true, "the ball dropped, so it counts as made")
+        val placement = BallInHandPlacement.start(aftermath.layout, aftermath.ballInHand)
+        val head = state.focusLayout.table.headSpot()
+        assertTrue(assertNotNull(placement.layout.cueBall()).position.distanceTo(head) < 0.2, "on or next to the head spot")
+    }
+
+    @Test
+    fun aMadeNineWithAScratchIsPutBackOnTheFootSpotAndTheRackIsNotWon() {
+        val table = TableSpec.nineFootPool()
+        val layout = TableLayout(table, listOf(Ball(0, Vec2(0.7, 0.635)), Ball(9, Vec2(2.2, 0.45))))
+        val state = planned(layout, GameRulesState(GameType.NINE_BALL))
+        val result = startUpdate(state, made = true).withFoul(FoulKind.SCRATCH).finish(profile, null, "shot-n", 1L)
+
+        val aftermath = assertNotNull(result.aftermath)
+
+        assertTrue(aftermath.gameBallRespotted)
+        assertEquals(table.footSpot(), aftermath.layout.ballByNumber(9)?.position)
+        assertNull(aftermath.layout.cueBall())
+        assertEquals(true, result.record.made)
+    }
+
+    @Test
+    fun anEightBallFoulWithTheEightLosesTheRack() {
+        val table = TableSpec.nineFootPool()
+        val layout = TableLayout(table, listOf(Ball(0, Vec2(0.7, 0.635)), Ball(8, Vec2(2.2, 0.45))))
+        val state = planned(layout, GameRulesState(GameType.EIGHT_BALL, EightBallGroup.OPEN))
+        val result = startUpdate(state, made = true).withFoul(FoulKind.OTHER).finish(profile, null, "shot-e", 1L)
+
+        val aftermath = assertNotNull(result.aftermath)
+
+        assertTrue(aftermath.rackLost)
+        assertFalse(aftermath.gameBallRespotted)
+        assertNull(aftermath.layout.ballByNumber(8))
+    }
+
+    @Test
+    fun theSnackbarAfterAFoulSaysBallInHandAndProNamesTheFoulWithoutTheCueBallDistance() {
+        val past = CueRestComparison(0.24, CueRestSide.PAST)
+        assertEquals(
+            "Shot recorded · foul, ball in hand to your opponent",
+            shotRecordedMessage(AppDisplayMode.SIMPLE, past, FoulKind.NO_CUSHION),
+        )
+        assertEquals(
+            "Shot recorded · foul (no cushion), ball in hand to your opponent",
+            shotRecordedMessage(AppDisplayMode.PRO, past, FoulKind.NO_CUSHION),
+        )
+        assertEquals(
+            "Shot recorded · foul (ball off the table), ball in hand to your opponent",
+            shotRecordedMessage(AppDisplayMode.PRO, null, FoulKind.BALL_OFF_TABLE),
+        )
     }
 
     @Test
