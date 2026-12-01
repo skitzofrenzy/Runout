@@ -5,6 +5,7 @@ import com.runout.engine.model.Ball
 import com.runout.engine.model.BallPaletteColor
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
+import com.runout.engine.physics.PocketGeometry
 import com.runout.engine.vision.ArgbImageFrame
 import com.runout.engine.vision.BallIdentificationAndAssignment
 import com.runout.engine.vision.ClothHueCategory
@@ -688,6 +689,29 @@ class CushionNoseDetectionTest {
         )
         assertTrue(hanging.rejectedCandidateIds.isEmpty(), "rejected: ${hanging.rejectedCandidateIds}")
         assertEquals(5, hanging.layout.balls.size)
+    }
+
+    @Test
+    fun aBallInAPocketMouthIsKeptWhereItLiesAndOneFartherInPastTheFallEdgeIsDropped() {
+        // Each pocket's fall edge is on its axis, shelf-depth behind the mouth. A centre 5 mm short of it rests on the
+        // shelf; one 5 mm past it has dropped. The ball-height correction moves a centre by about a millimetre here.
+        val onShelf = table.pockets.map { PocketGeometry.fallEdgePoint(it) - it.axisIntoPocket * 0.005 }
+        val kept = rectify(*onShelf.toTypedArray())
+        assertTrue(kept.rejectedCandidateIds.isEmpty(), "rejected: ${kept.rejectedCandidateIds}")
+        assertEquals(table.pockets.size, kept.layout.balls.size)
+        onShelf.forEachIndexed { index, expected ->
+            val ball = kept.identifiedBalls.first { it.candidateId == index + 1 }.ball
+            // Not pulled in to the inset rectangle, a ball radius from the cushions, as a ball on the cloth would be.
+            assertTrue(
+                ball.position.distanceTo(expected) < 0.003,
+                "${table.pockets[index].id}: kept at ${ball.position}, lying at $expected",
+            )
+        }
+
+        val pastEdge = table.pockets.map { PocketGeometry.fallEdgePoint(it) + it.axisIntoPocket * 0.005 }
+        val dropped = rectify(*pastEdge.toTypedArray())
+        assertEquals(table.pockets.indices.map { it + 1 }, dropped.rejectedCandidateIds)
+        assertTrue(dropped.layout.balls.isEmpty())
     }
 
     // -----------------------------------------------------------------------------------------

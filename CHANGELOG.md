@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.8.2] - 2026-12-01
+
+### Fixed
+- **Balls in a Pocket Mouth:** A ball you drag into a pocket's mouth, or one the photo finds there, now stays on the table where you put it, instead of jumping back to the cushion line. A ball dragged tight into a corner is no longer counted as potted; a ball dragged over a hole comes back to its edge.
+
 ## [0.8.1] - 2026-12-01
 
 ### Improved

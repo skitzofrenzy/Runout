@@ -214,6 +214,49 @@ class PlayingSurface(val table: TableSpec) {
         return best
     }
 
+    /**
+     * The centre nearest to [point] where a ball of [radius] can be put down and stay on the table: [point] itself
+     * when the surface [contains] it, else the nearest of the candidates that it does. A centre between the cushions
+     * or the facings is pushed out of them ([constrain]); one past a fall edge, which a ball put there would drop
+     * from, is pulled back out of the hole to the edge. Use it to place a ball by hand or from a photo, where
+     * [constrain] would leave a centre that has dropped where it is.
+     */
+    fun nearestOnSurface(point: Vec2, radius: Double = table.ballRadiusMeters): Vec2 {
+        if (contains(point, radius)) return point
+        val held = constrain(point, radius)
+        var best = clampToInsetRectangle(point, radius)
+        var bestDistanceSq = best.distanceSquaredTo(point)
+        for (candidate in listOf(held, pullOutOfHole(point, radius), pullOutOfHole(held, radius))) {
+            val distanceSq = candidate.distanceSquaredTo(point)
+            if (distanceSq < bestDistanceSq && contains(candidate, radius)) {
+                best = candidate
+                bestDistanceSq = distanceSq
+            }
+        }
+        return best
+    }
+
+    /**
+     * [point] moved straight out of the hole it is past to just outside the fall edge, on the side toward the table
+     * (a centre beyond the middle of the hole comes out on the table side of it, not the far one), then off the walls
+     * beside the edge; repeated, since that can carry it back past the edge. [point] itself when it is past no fall
+     * edge.
+     */
+    private fun pullOutOfHole(point: Vec2, radius: Double): Vec2 {
+        var p = point
+        repeat(PULL_BACK_PASSES) {
+            val mouth = mouths.firstOrNull { it.isPast(p) } ?: return p
+            val axis = mouth.pocket.axisIntoPocket
+            var fromHole = p - mouth.holeCenter
+            val along = fromHole.dot(axis)
+            if (along > 0.0) fromHole -= axis * (2.0 * along)
+            val length = fromHole.length()
+            val outward = if (length > 1e-12) fromHole / length else -axis
+            p = constrain(mouth.holeCenter + outward * (mouth.holeRadius + FIT_TOLERANCE_METERS), radius)
+        }
+        return p
+    }
+
     /** [point] clamped to the inset rectangle `[R, L - R] x [R, W - R]` (to its middle on a table narrower than a ball). */
     fun clampToInsetRectangle(point: Vec2, radius: Double = table.ballRadiusMeters): Vec2 {
         val minX = radius.coerceAtMost(lengthMeters * 0.5)
@@ -238,5 +281,8 @@ class PlayingSurface(val table: TableSpec) {
          * fraction of a micron past a wall.
          */
         const val FIT_TOLERANCE_METERS: Double = 1e-6
+
+        /** How often [nearestOnSurface] alternates between leaving a fall edge and moving off the walls beside it. */
+        private const val PULL_BACK_PASSES: Int = 3
     }
 }

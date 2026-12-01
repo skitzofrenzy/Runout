@@ -4,9 +4,11 @@ import com.runout.engine.math.Vec2
 import com.runout.engine.model.Ball
 import com.runout.engine.model.GameRulesState
 import com.runout.engine.model.GameType
+import com.runout.engine.model.PocketId
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
+import com.runout.engine.physics.PocketGeometry
 import com.runout.engine.planner.RollingRunoutPlanner
 import com.runout.engine.profile.FoulKind
 import com.runout.engine.rules.BallInHandArea
@@ -78,6 +80,31 @@ class BallInHandTest {
         val pastTheCushion = placed.moveCueBall(Vec2(-1.0, 9.0)).layout.cueBall()?.position
         assertEquals(radius, pastTheCushion?.x ?: -1.0, 1e-9)
         assertEquals(table.widthMeters - radius, pastTheCushion?.y ?: -1.0, 1e-9)
+    }
+
+    @Test
+    fun theCueBallCanBePlacedOnAShelfAndNotPastItsFallEdge() {
+        val placement = BallInHandPlacement.start(tableOf(ball(3, 1.6, 0.4)), BallInHandArea.ANYWHERE)
+        for (id in listOf(PocketId.HEAD_LEFT, PocketId.SIDE_RIGHT, PocketId.FOOT_RIGHT)) {
+            val pocket = table.pocketById(id)
+            val onShelf = pocket.mouthCenter + pocket.axisIntoPocket * (0.5 * pocket.shelfDepthMeters)
+            assertEquals(onShelf, placement.moveCueBall(onShelf).layout.cueBall()?.position, "$id: on the shelf")
+
+            val pastEdge = pocket.mouthCenter + pocket.axisIntoPocket * (pocket.shelfDepthMeters + 0.020)
+            val dropped = placement.moveCueBall(pastEdge).layout.cueBall()?.position
+            assertNotNull(dropped)
+            assertTrue(table.playingSurface.contains(dropped, radius), "$id: past the fall edge goes back onto the surface")
+            assertTrue(dropped.distanceTo(PocketGeometry.fallEdgePoint(pocket)) < 1e-5, "$id: back at the fall edge")
+        }
+    }
+
+    @Test
+    fun aCueBallBehindTheHeadStringCanSitOnAHeadEndShelf() {
+        val pocket = table.pocketById(PocketId.HEAD_LEFT)
+        val onShelf = pocket.mouthCenter + pocket.axisIntoPocket * (0.5 * pocket.shelfDepthMeters)
+        val placement = BallInHandPlacement.start(tableOf(ball(3, 1.8, 0.4)), BallInHandArea.BEHIND_HEAD_STRING)
+
+        assertEquals(onShelf, placement.moveCueBall(onShelf).layout.cueBall()?.position)
     }
 
     @Test

@@ -42,7 +42,11 @@ internal data class BallInHandPlacement(
     val layout: TableLayout,
     val area: BallInHandArea,
 ) {
-    /** The cue ball moved to [position]: kept on the cloth and inside [area], and left where it was if it would overlap a ball. */
+    /**
+     * The cue ball moved to [position]: kept on the playing surface (the whole bed, the shelf of a pocket included, but
+     * not past a fall edge, where the ball would be in the pocket) and inside [area], and left where it was if it would
+     * overlap a ball.
+     */
     fun moveCueBall(position: Vec2): BallInHandPlacement {
         val table = layout.table
         val allowed = when (area) {
@@ -70,11 +74,11 @@ internal data class BallInHandPlacement(
             return BallInHandPlacement(layout.copy(balls = layout.balls + Ball(CUE_BALL_NUMBER, spot, radius)), area)
         }
 
-        /** The free point nearest to [target] on [layout]'s cloth (rings of growing radius around it), or `null` when none is free. */
+        /** The free point nearest to [target] on [layout]'s playing surface (rings of growing radius around it), or `null` when none is free. */
         private fun nearestFreeSpot(layout: TableLayout, target: Vec2): Vec2? {
             val table = layout.table
             val radius = table.ballRadiusMeters
-            fun isFree(at: Vec2): Boolean = table.isWithinPlayableBounds(at, radius) &&
+            fun isFree(at: Vec2): Boolean = table.playingSurface.contains(at, radius) &&
                 layout.balls.none { at.distanceTo(it.position) < radius + it.radiusMeters }
             if (isFree(target)) return target
             val step = radius / 2

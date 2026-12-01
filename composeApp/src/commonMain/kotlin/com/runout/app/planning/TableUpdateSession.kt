@@ -111,7 +111,10 @@ internal data class TableUpdateSession(
     val rulesAfter: GameRulesState
         get() = if (made) MultiShotPlanner.rulesAfterPotting(rulesBefore, step.targetBall) else rulesBefore
 
-    /** [layout] with ball [ballNumber] moved to [position], kept on the cloth and clear of the other balls. */
+    /**
+     * [layout] with ball [ballNumber] moved to [position], kept on the table's playing surface (a pocket's mouth
+     * and shelf included, not past its fall edge) and clear of the other balls: see [SampleLayouts.moveBallSafely].
+     */
     fun moveBall(ballNumber: Int, position: Vec2): TableUpdateSession =
         copy(layout = SampleLayouts.moveBallSafely(layout, ballNumber, position))
 

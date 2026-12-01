@@ -176,8 +176,11 @@ object SampleLayouts {
     }
 
     /**
-     * Clamps [desiredPosition] to the playable surface `[r, length - r] x [r, width - r]` and
-     * moves [ballNumber] only if the clamped position does not overlap any other ball
+     * Moves [ballNumber] to [desiredPosition] kept on the table's playing surface
+     * ([com.runout.engine.physics.PlayingSurface]): the cloth between the cushions and each pocket's mouth up to its
+     * fall edge. A position on the surface stays as it is, the shelf of a pocket included; one the ball cannot rest
+     * on (against a cushion or a facing, or past a fall edge, where it would be in the pocket) goes to the nearest
+     * position it can. The ball moves only if that position does not overlap any other ball
      * (`distance >= 2 * r - 1e-4`).
      */
     fun moveBallSafely(
@@ -187,7 +190,7 @@ object SampleLayouts {
     ): TableLayout {
         val targetBall = layout.ballByNumber(ballNumber) ?: return layout
         val r = targetBall.radiusMeters
-        val clamped = clampToPlayableBounds(desiredPosition, layout.table, r)
+        val clamped = layout.table.playingSurface.nearestOnSurface(desiredPosition, r)
         val overlapsOther = layout.balls.any { other ->
             other.number != ballNumber &&
                 clamped.distanceTo(other.position) < (r + other.radiusMeters - MIN_CLEARANCE_TOLERANCE_METERS)
