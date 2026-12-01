@@ -203,7 +203,7 @@ object HeatZoneGenerator {
             obstacles = obstacles,
             clearanceMarginMeters = -OCCLUSION_CLEARANCE_PAD_METERS,
         )
-        val ghostOnTable = table.isWithinPlayableBounds(ghostCenter, cueRadius)
+        val ghostOnTable = table.playingSurface.contains(ghostCenter, cueRadius)
         val ghostClear = obstacles.none {
             it.position.distanceTo(ghostCenter) < cueRadius + it.radiusMeters + OCCLUSION_CLEARANCE_PAD_METERS
         }
@@ -308,7 +308,7 @@ object HeatZoneGenerator {
         windows: PocketEntry.Cache,
     ): Double {
         if (primary == null) return 0.0
-        if (!table.isWithinPlayableBounds(center, cueRadius)) return 0.0
+        if (!table.playingSurface.contains(center, cueRadius)) return 0.0
         val overlaps = objectBalls.any {
             it.position.distanceTo(center) < OVERLAP_FACTOR * maxOf(it.radiusMeters, cueRadius)
         }

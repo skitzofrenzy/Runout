@@ -1,11 +1,13 @@
 package com.runout.engine
 
 import com.runout.engine.math.Vec2
+import com.runout.engine.model.PocketId
 import com.runout.engine.model.PocketPreset
 import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.PocketGeometry
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -14,6 +16,7 @@ import kotlin.test.assertTrue
  * Where a ball can be put down on the playing surface: [com.runout.engine.physics.PlayingSurface.nearestOnSurface] keeps
  * a centre on the slate, shelf included, and pulls one past a fall edge back to the edge. The positions come from the
  * analytic fall-edge point of each pocket ([PocketGeometry.fallEdgePoint]).
+ * [com.runout.engine.physics.PlayingSurface.isPathClear] says whether a straight run between two centres meets a jaw.
  */
 class PlayingSurfaceTest {
     private val tables = PocketPreset.entries.map { TableSpec.nineFootPool(pocketPreset = it) } + TableSpec.fullSizeSnooker()
@@ -98,5 +101,68 @@ class PlayingSurfaceTest {
             assertTrue(surface.contains(placed, r))
             assertNull(surface.pocketAt(placed))
         }
+    }
+
+    @Test
+    fun aBallRunsStraightDownTheAxisOfEveryPocketOntoItsShelf() {
+        for (table in tables) {
+            val surface = table.playingSurface
+            val r = table.ballRadiusMeters
+            for (pocket in table.pockets) {
+                val from = pocket.mouthCenter - pocket.axisIntoPocket * 0.30
+                val onShelf = PocketGeometry.fallEdgePoint(pocket) - pocket.axisIntoPocket * 0.001
+                assertTrue(surface.isPathClear(from, onShelf, r), "${table.pocketPreset} ${pocket.id}")
+            }
+        }
+    }
+
+    @Test
+    fun aLineBetweenTwoCentresInTheInsetRectangleIsClearEvenAlongARailPastAPocket() {
+        for (table in tables) {
+            val surface = table.playingSurface
+            val r = table.ballRadiusMeters
+            val l = table.lengthMeters
+            val w = table.widthMeters
+            // Along the foot rail, a ball radius off the cushion: past a side pocket's tips, touching neither.
+            assertTrue(surface.isPathClear(Vec2(r, r), Vec2(l - r, r), r), "${table.pocketPreset} along the rail")
+            assertTrue(surface.isPathClear(Vec2(r, r), Vec2(l - r, w - r), r), "${table.pocketPreset} across")
+            assertTrue(surface.isPathClear(Vec2(r, r), Vec2(r, w - r), r), "${table.pocketPreset} along the end rail")
+        }
+    }
+
+    @Test
+    fun aLineIntoASideMouthThatClipsAJawTipOrACushionNoseIsNotClear() {
+        val table = TableSpec.nineFootPool()
+        val surface = table.playingSurface
+        val r = table.ballRadiusMeters
+        val pocket = table.pocketById(PocketId.SIDE_LEFT)
+        val ghost = Vec2(pocket.mouthCenter.x + 0.035, 0.012)
+        assertTrue(surface.contains(ghost, r), "the ghost sits in the mouth")
+        // Along the cloth from the table side, a hair above the rail: the ball meets the tip of the near jaw.
+        val shallow = Vec2(pocket.jawTipA.x - 0.35, 0.062)
+        assertFalse(surface.isPathClear(shallow, ghost, r))
+        // From inside the mouth, the line stays between the jaws.
+        val inMouth = Vec2(pocket.jawTipA.x + 0.025, 0.020)
+        assertTrue(surface.contains(inMouth, r))
+        assertTrue(surface.isPathClear(inMouth, ghost, r))
+        // Steeply from the table the line meets no jaw.
+        assertTrue(surface.isPathClear(Vec2(ghost.x - 0.05, 0.30), ghost, r))
+    }
+
+    @Test
+    fun aLineThroughAFacingOrIntoTheHoleIsNotClear() {
+        val table = TableSpec.nineFootPool()
+        val surface = table.playingSurface
+        val r = table.ballRadiusMeters
+        val corner = table.pocketById(PocketId.HEAD_LEFT)
+        // From a spot on the shelf beside the mouth line up past the far jaw tip: the run crosses the tip's reach.
+        val onShelf = Vec2(0.0105, 0.0105)
+        val pastTip = Vec2(0.030, 0.110)
+        assertTrue(surface.contains(onShelf, r) && surface.contains(pastTip, r))
+        assertFalse(surface.isPathClear(onShelf, pastTip, r))
+        // Straight across the fall edge, through the hole.
+        val tableSide = corner.mouthCenter - corner.axisIntoPocket * 0.10
+        val farSide = corner.holeCenter + corner.axisIntoPocket * (corner.holeRadiusMeters * 1.2)
+        assertFalse(surface.isPathClear(tableSide, farSide, r))
     }
 }

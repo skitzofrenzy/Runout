@@ -239,8 +239,8 @@ object FallbackShotAdvisor {
     /**
      * Ghost-ball geometry of playing [first] into [second] into [pocket] from [cuePos], without throw: [second] goes at
      * its aim point, [first] at the ghost position that sends it there, and the cue ball at the ghost position that
-     * sends [first] there. `null` when a cut is beyond the limits or a ghost ball is off the table; clearance is not
-     * checked here.
+     * sends [first] there. `null` when a cut is beyond the limits, a ghost ball is off the table's playing surface, or
+     * a ball's line to its ghost crosses a jaw facing; clearance of other balls is not checked here.
      */
     internal fun combinationGeometry(
         layout: TableLayout,
@@ -265,7 +265,12 @@ object FallbackShotAdvisor {
         if (cueLeg.length() < 1e-6) return null
         val firstCut = cueLeg.normalized().angleTo(firstDir)
         if (abs(firstCut) > MAX_FIRST_CUT_RAD) return null
-        if (!table.isWithinPlayableBounds(firstGhost, first.radiusMeters) || !table.isWithinPlayableBounds(cueGhost, cueRadius)) {
+        val surface = table.playingSurface
+        if (!surface.contains(firstGhost, first.radiusMeters) || !surface.contains(cueGhost, cueRadius)) return null
+        // A ghost in a pocket's mouth can lie behind a facing from the ball that has to reach it.
+        if (!surface.isPathClear(first.position, firstGhost, first.radiusMeters) ||
+            !surface.isPathClear(cuePos, cueGhost, cueRadius)
+        ) {
             return null
         }
         return CombinationGeometry(cueGhost, firstGhost, firstDir, secondDir, aimPoint, firstCut, secondCut)

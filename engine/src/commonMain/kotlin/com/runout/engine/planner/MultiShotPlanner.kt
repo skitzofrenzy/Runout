@@ -675,7 +675,7 @@ object MultiShotPlanner {
     }
 
     private fun canRestAt(layout: TableLayout, point: Vec2, cueRadius: Double): Boolean =
-        layout.table.isWithinPlayableBounds(point, cueRadius) &&
+        layout.table.playingSurface.contains(point, cueRadius) &&
             layout.balls.none { !it.isCueBall && it.position.distanceTo(point) < LANDING_CLEARANCE_FACTOR * cueRadius }
 
     private fun layoutSignature(layout: TableLayout): String =
