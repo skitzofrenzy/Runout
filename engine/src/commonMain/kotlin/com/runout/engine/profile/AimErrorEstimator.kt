@@ -15,6 +15,7 @@ import com.runout.engine.planner.ExecutionErrorModel
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /**
  * The fitted personal aim error: [aimErrorStdRad] is `sigma_aim` (the cue-line spread at
@@ -65,6 +66,9 @@ data class AimErrorFit(
  * counted into the fitted spread; the shots recorded are not selected by their outcome (a player who skips the question
  * after a miss would bias the fit toward steadiness); the table's pockets and cloth are those passed in; shots are
  * independent. With fewer than [MIN_RECORDS] made or missed records it returns `null`.
+ *
+ * **Weights.** The fit of prepared shots can weight each shot's log-likelihood term (see [fitShots]); [RunoutRating] uses
+ * that to let newer shots count more. [fit] itself counts every shot once.
  */
 object AimErrorEstimator {
     const val MIN_RECORDS: Int = 20
@@ -89,6 +93,12 @@ object AimErrorEstimator {
     fun sigmaAt(index: Int): Double =
         SIGMA_MIN_RAD * (SIGMA_MAX_RAD / SIGMA_MIN_RAD).pow(index.toDouble() / (SIGMA_STEPS - 1))
 
+    /** The grid index whose [sigmaAt] is nearest to [sigma] on the log scale, clamped to the grid. */
+    internal fun sigmaIndexOf(sigma: Double): Int {
+        val position = ln(sigma / SIGMA_MIN_RAD) / ln(SIGMA_MAX_RAD / SIGMA_MIN_RAD) * (SIGMA_STEPS - 1)
+        return if (position.isNaN()) 0 else position.roundToInt().coerceIn(0, SIGMA_STEPS - 1)
+    }
+
     /**
      * The fit to [records] (those with a recorded outcome), with `sigma_aim`'s prior centred on
      * [questionnaireAimErrorStdRad] (the profile's value from the quick-start questions). [tableFor] gives each record's
@@ -105,7 +115,18 @@ object AimErrorEstimator {
         return fitShots(shots, questionnaireAimErrorStdRad)
     }
 
-    internal fun fitShots(shots: List<PreparedShot>, questionnaireAimErrorStdRad: Double): AimErrorFit {
+    /**
+     * The fit to [shots] that are already prepared. [weights], when given, holds one non-negative weight per shot (in the
+     * order of [shots]) that multiplies that shot's term of the log-likelihood; the prior is not weighted. Without
+     * weights every shot counts once, which is the fit of [fit]. [AimErrorFit.recordCount] and
+     * [AimErrorFit.madeCount] are always plain counts of the shots.
+     */
+    internal fun fitShots(
+        shots: List<PreparedShot>,
+        questionnaireAimErrorStdRad: Double,
+        weights: DoubleArray? = null,
+    ): AimErrorFit {
+        require(weights == null || weights.size == shots.size) { "one weight per shot" }
         val centre = ln(questionnaireAimErrorStdRad.takeIf { it > 0.0 } ?: PlayerProfile.DEFAULT_AIM_ERROR_STD_RAD)
         val profiles = Array(SIGMA_STEPS) { j ->
             Array(SLOPES.size) { k -> PlayerProfile(aimErrorStdRad = sigmaAt(j), speedAccuracySlope = SLOPES[k]) }
@@ -115,9 +136,10 @@ object AimErrorEstimator {
             val priorSigma = -0.5 * ((ln(sigmaAt(j)) - centre) / PRIOR_LN_SIGMA_SD).let { it * it }
             for (k in SLOPES.indices) {
                 var logLikelihood = 0.0
-                for (shot in shots) {
+                for ((i, shot) in shots.withIndex()) {
                     val p = shot.probability(j, profiles[j][k]).coerceIn(PROBABILITY_FLOOR, 1.0 - PROBABILITY_FLOOR)
-                    logLikelihood += if (shot.made) ln(p) else ln(1.0 - p)
+                    val term = if (shot.made) ln(p) else ln(1.0 - p)
+                    logLikelihood += if (weights == null) term else weights[i] * term
                 }
                 val priorSlope = -0.5 * ((SLOPES[k] - PRIOR_SLOPE_MEAN) / PRIOR_SLOPE_SD).let { it * it }
                 logPosterior[j][k] = logLikelihood + priorSigma + priorSlope
