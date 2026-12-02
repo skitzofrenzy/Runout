@@ -41,8 +41,11 @@ object GhostBallAiming {
      * [AimGeometry.isCutPossible] needs the pocket to be a pot at all ([PocketEntry.canPot]).
      *
      * When [table] is provided, [AimGeometry.isCutPossible] (and therefore [AimGeometry.isShotPlayable])
-     * also requires [AimGeometry.ghostBallCenter] to lie within the playable cushion bounds for
-     * [cueBall]'s radius so rail-frozen shots requiring an off-table cue ball are rejected.
+     * also requires [AimGeometry.ghostBallCenter] to lie on the table's playing surface for [cueBall]'s radius
+     * ([PlayingSurface.contains]: a ghost ball in a pocket's mouth counts, one overlapping a facing or past the fall
+     * edge does not), so rail-frozen shots requiring an off-table cue ball are rejected.
+     * [AimGeometry.isCueToGhostClear] then also needs the cue ball's straight line to the ghost to cross no jaw facing
+     * or tip ([PlayingSurface.isPathClear]), as a ghost on a pocket's shelf can lie behind a facing.
      */
     fun computeAimGeometry(
         cueBall: Ball,
@@ -85,7 +88,7 @@ object GhostBallAiming {
         val aimDirection = cueToGhostVec.normalized()
 
         val cutAngleRadians = aimDirection.angleTo(objectBallDirection)
-        val isGhostOnTable = table?.isWithinPlayableBounds(ghostBallCenter, cueBall.radiusMeters) ?: true
+        val isGhostOnTable = table?.playingSurface?.contains(ghostBallCenter, cueBall.radiusMeters) ?: true
         val isCutPossible = abs(cutAngleRadians) <= maxCutAngleRad &&
             cueToGhostDistance > 1e-6 &&
             objectToPocketDistance > 1e-6 &&
@@ -101,7 +104,7 @@ object GhostBallAiming {
             end = ghostBallCenter,
             movingRadius = cueBall.radiusMeters,
             obstacles = obstacles,
-        )
+        ) && (table?.playingSurface?.isPathClear(cueBall.position, ghostBallCenter, cueBall.radiusMeters) ?: true)
 
         val isObjectToPocketClear = isSegmentClear(
             start = objectBall.position,

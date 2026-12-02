@@ -122,7 +122,7 @@ object HeatZoneGenerator {
         val objectBalls = layout.balls.filter { !it.isCueBall }
         val primary = targetBallNumbers.firstOrNull()?.let { layout.ballByNumber(it) }
         val secondary = targetBallNumbers.getOrNull(1)?.let { layout.ballByNumber(it) }
-        val windows = PocketEntry.Cache(table)
+        val windows = PocketEntry.Cache.shared(table)
 
         val primaryVisibilities = if (primary != null) {
             val pockets = if (preferredPocketId != null) {
@@ -187,7 +187,7 @@ object HeatZoneGenerator {
         targetBall: Ball,
         pocket: PocketSpec,
         cueRadius: Double = layout.table.ballRadiusMeters,
-        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
+        windows: PocketEntry.Cache = PocketEntry.Cache.shared(layout.table),
     ): PocketVisibilityRegion {
         val table = layout.table
         val pocketAim = PocketGeometry.aimPoint(targetBall.position, pocket, targetBall.radiusMeters, windows = windows)
@@ -203,7 +203,7 @@ object HeatZoneGenerator {
             obstacles = obstacles,
             clearanceMarginMeters = -OCCLUSION_CLEARANCE_PAD_METERS,
         )
-        val ghostOnTable = table.isWithinPlayableBounds(ghostCenter, cueRadius)
+        val ghostOnTable = table.playingSurface.contains(ghostCenter, cueRadius)
         val ghostClear = obstacles.none {
             it.position.distanceTo(ghostCenter) < cueRadius + it.radiusMeters + OCCLUSION_CLEARANCE_PAD_METERS
         }
@@ -308,7 +308,7 @@ object HeatZoneGenerator {
         windows: PocketEntry.Cache,
     ): Double {
         if (primary == null) return 0.0
-        if (!table.isWithinPlayableBounds(center, cueRadius)) return 0.0
+        if (!table.playingSurface.contains(center, cueRadius)) return 0.0
         val overlaps = objectBalls.any {
             it.position.distanceTo(center) < OVERLAP_FACTOR * maxOf(it.radiusMeters, cueRadius)
         }

@@ -1,6 +1,7 @@
 # ADR 0006: Jaw-tip pocket geometry and typed table identity on TableSpec
 
 - **Status:** Accepted
+- **Superseded in part by [ADR-0014](0014-pocket-mouth-facings-and-fall-edge.md):** the capture line, the jaw tolerance and the entry window built from them (section 1 below) are replaced by facings as walls, a shelf and a fall edge on the playing surface. The typed table identity and ball contact (section 2) stand.
 - **Date:** 2026-11-25
 
 ## Context

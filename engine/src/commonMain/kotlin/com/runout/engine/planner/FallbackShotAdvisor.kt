@@ -239,8 +239,8 @@ object FallbackShotAdvisor {
     /**
      * Ghost-ball geometry of playing [first] into [second] into [pocket] from [cuePos], without throw: [second] goes at
      * its aim point, [first] at the ghost position that sends it there, and the cue ball at the ghost position that
-     * sends [first] there. `null` when a cut is beyond the limits or a ghost ball is off the table; clearance is not
-     * checked here.
+     * sends [first] there. `null` when a cut is beyond the limits, a ghost ball is off the table's playing surface, or
+     * a ball's line to its ghost crosses a jaw facing; clearance of other balls is not checked here.
      */
     internal fun combinationGeometry(
         layout: TableLayout,
@@ -249,7 +249,7 @@ object FallbackShotAdvisor {
         first: Ball,
         second: Ball,
         pocket: PocketSpec,
-        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
+        windows: PocketEntry.Cache = PocketEntry.Cache.shared(layout.table),
     ): CombinationGeometry? {
         val table = layout.table
         val aimPoint = PocketGeometry.aimPoint(second.position, pocket, second.radiusMeters, windows = windows)
@@ -265,7 +265,12 @@ object FallbackShotAdvisor {
         if (cueLeg.length() < 1e-6) return null
         val firstCut = cueLeg.normalized().angleTo(firstDir)
         if (abs(firstCut) > MAX_FIRST_CUT_RAD) return null
-        if (!table.isWithinPlayableBounds(firstGhost, first.radiusMeters) || !table.isWithinPlayableBounds(cueGhost, cueRadius)) {
+        val surface = table.playingSurface
+        if (!surface.contains(firstGhost, first.radiusMeters) || !surface.contains(cueGhost, cueRadius)) return null
+        // A ghost in a pocket's mouth can lie behind a facing from the ball that has to reach it.
+        if (!surface.isPathClear(first.position, firstGhost, first.radiusMeters) ||
+            !surface.isPathClear(cuePos, cueGhost, cueRadius)
+        ) {
             return null
         }
         return CombinationGeometry(cueGhost, firstGhost, firstDir, secondDir, aimPoint, firstCut, secondCut)
@@ -279,7 +284,7 @@ object FallbackShotAdvisor {
         legal: List<Ball>,
         weakPotPercent: Int?,
     ): FallbackAdvice? {
-        val windows = PocketEntry.Cache(layout.table)
+        val windows = PocketEntry.Cache.shared(layout.table)
         var best: FallbackAdvice? = null
         for (first in legal) {
             for (second in allowedSecondBalls(layout, rules, first)) {
@@ -300,7 +305,7 @@ object FallbackShotAdvisor {
         second: Ball,
         pocket: PocketSpec,
         weakPotPercent: Int?,
-        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
+        windows: PocketEntry.Cache = PocketEntry.Cache.shared(layout.table),
     ): FallbackAdvice? {
         if (first.number == second.number) return null
         val table = layout.table
@@ -408,7 +413,7 @@ object FallbackShotAdvisor {
         val compensated = compensateThrow(layout.table, cue, first, second, geometry, speed) ?: return 0.0
         val sigma = profile.cueLineSpreadAt(speed)
         return combinationProbability(
-            layout.table, profile, cue, first, second, pocket, geometry, compensated, speed, sigma, PocketEntry.Cache(layout.table),
+            layout.table, profile, cue, first, second, pocket, geometry, compensated, speed, sigma, PocketEntry.Cache.shared(layout.table),
         )
     }
 

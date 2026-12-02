@@ -25,6 +25,9 @@ class PlayingSurface(val table: TableSpec) {
     private val lengthMeters = table.lengthMeters
     private val widthMeters = table.widthMeters
 
+    /** How far [isPathClear] follows a cushion nose from its jaw tip: past any line between two points on the table. */
+    private val noseReachMeters = lengthMeters + widthMeters
+
     /** One pocket's walls and fall edge, with what the simulation needs of them worked out once. */
     internal class Mouth(val pocket: PocketSpec) {
         val facingA: PocketGeometry.Facing = PocketGeometry.facing(pocket, pocket.jawTipA)
@@ -107,6 +110,23 @@ class PlayingSurface(val table: TableSpec) {
                 segmentDistanceSq(p, facingB.tip, noseB, Double.POSITIVE_INFINITY) >= limitSq
         }
 
+        /**
+         * Whether a ball of [radius] whose centre runs the straight line from [from] to [to] keeps clear of this
+         * pocket's walls and fall edge: the swept centre stays at least `R` (less [FIT_TOLERANCE_METERS]) from both
+         * facings, both tips and the cushion noses beside the pocket (each followed for [noseReach] from its tip), and
+         * out of the fall-edge circle. Crossing a wall is a distance of zero.
+         */
+        fun pathClear(from: Vec2, to: Vec2, radius: Double, noseReach: Double): Boolean {
+            val limit = radius - FIT_TOLERANCE_METERS
+            val limitSq = limit * limit
+            for (facing in facings) {
+                if (segmentsDistanceSq(from, to, facing.tip, facing.end) < limitSq) return false
+            }
+            if (segmentsDistanceSq(from, to, facingA.tip, facingA.tip + noseA * noseReach) < limitSq) return false
+            if (segmentsDistanceSq(from, to, facingB.tip, facingB.tip + noseB * noseReach) < limitSq) return false
+            return pointSegmentDistanceSq(holeCenter, from, to) > holeRadiusSq
+        }
+
         private fun inOpening(p: Vec2): Boolean =
             (p - facingA.tip).dot(facingA.inwardNormal) >= 0.0 &&
                 (p - facingB.tip).dot(facingB.inwardNormal) >= 0.0 &&
@@ -147,6 +167,29 @@ class PlayingSurface(val table: TableSpec) {
                 return dx * dx + dy * dy
             }
 
+            /** Squared distance from [p] to the segment [a]-[b]. */
+            fun pointSegmentDistanceSq(p: Vec2, a: Vec2, b: Vec2): Double {
+                val ab = b - a
+                val lengthSq = ab.lengthSquared()
+                val s = if (lengthSq < 1e-18) 0.0 else ((p - a).dot(ab) / lengthSq).coerceIn(0.0, 1.0)
+                return p.distanceSquaredTo(a + ab * s)
+            }
+
+            /** Squared distance between the segments [p1]-[p2] and [q1]-[q2]: zero when they cross or touch. */
+            fun segmentsDistanceSq(p1: Vec2, p2: Vec2, q1: Vec2, q2: Vec2): Double {
+                val p = p2 - p1
+                val q = q2 - q1
+                val d1 = p.cross(q1 - p1)
+                val d2 = p.cross(q2 - p1)
+                val d3 = q.cross(p1 - q1)
+                val d4 = q.cross(p2 - q1)
+                if (d1 * d2 < 0.0 && d3 * d4 < 0.0) return 0.0
+                return min(
+                    min(pointSegmentDistanceSq(p1, q1, q2), pointSegmentDistanceSq(p2, q1, q2)),
+                    min(pointSegmentDistanceSq(q1, p1, p2), pointSegmentDistanceSq(q2, p1, p2)),
+                )
+            }
+
             fun pushOffWall(p: Vec2, radius: Double, start: Vec2, direction: Vec2, normal: Vec2, length: Double): Vec2 {
                 val rel = p - start
                 val s = rel.dot(direction)
@@ -185,6 +228,31 @@ class PlayingSurface(val table: TableSpec) {
             if (mouth.near(point, radius) && mouth.fits(point, radius, lengthMeters, widthMeters)) return true
         }
         return false
+    }
+
+    /**
+     * Whether a ball of [radius] can roll the straight line from [from] to [to] without touching a jaw facing, a jaw
+     * tip or the cushion noses beside a pocket, and without entering a fall-edge circle. It tells whether a cue ball's
+     * line to a ghost ball in a pocket mouth is open: a ghost on a shelf can lie behind a facing from where the cue
+     * ball is.
+     *
+     * The line is looked at only where it comes near a pocket's walls (their box, widened by [radius]), since the inset
+     * rectangle is convex and a line between two of its points touches no cushion. A line that starts where a ball does
+     * not [fit] (a centre that overlaps a wall, or is off the table) is not judged and counts as clear: the start is
+     * not a place a ball can rest, so the walls it overlaps say nothing about the way out. A line that crosses the open back of a custom pocket whose facings stop short of its fall
+     * edge is not caught.
+     */
+    fun isPathClear(from: Vec2, to: Vec2, radius: Double = table.ballRadiusMeters): Boolean {
+        if (!fits(from, radius)) return true
+        val x0 = min(from.x, to.x)
+        val x1 = max(from.x, to.x)
+        val y0 = min(from.y, to.y)
+        val y1 = max(from.y, to.y)
+        for (mouth in mouths) {
+            if (!mouth.overlaps(x0, x1, y0, y1, radius)) continue
+            if (!mouth.pathClear(from, to, radius, noseReachMeters)) return false
+        }
+        return true
     }
 
     /** The pocket a centre at [point] has dropped into ([PocketGeometry.containsRestingBall]), or `null`. */

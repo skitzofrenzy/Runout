@@ -1,6 +1,7 @@
 package com.runout.engine.physics
 
 import com.runout.engine.math.Vec2
+import com.runout.engine.model.PocketId
 import com.runout.engine.model.PocketSpec
 import com.runout.engine.model.TableSpec
 import kotlin.math.PI
@@ -425,38 +426,87 @@ object PocketEntry {
         val share = ln(arrivalSpeedMps / knots[k]) / ln(knots[k + 1] / knots[k])
         return Triple(k, k + 1, share.coerceIn(0.0, 1.0))
     }
+    /** What a window is kept under: the ball's centre, the pocket (by its id on the table), the radius and the knot. */
+    internal data class WindowKey(val x: Double, val y: Double, val pocket: Int, val radius: Double, val knot: Int)
 
     /**
      * Windows ([window]) already worked out on [table], by ball position, pocket, ball radius and arrival-speed knot.
      * A window depends on nothing else, so a planner that asks about the same ball many times keeps one cache for the
-     * table it plans on. Not safe to share between threads: give each search its own.
+     * table it plans on.
+     *
+     * A cache made with the constructor keeps its windows to itself, for as long as it is kept: use it when a result
+     * must not depend on what was worked out before (a test of the windows themselves). One made with [shared] also
+     * finds and leaves its windows in a store kept for its table across caches ([SharedEntryWindows]), so a plan made
+     * again after an edit, a ranking or a map of the same table does not work the same windows out again. Either way
+     * every answer is exactly the value [window] or [isOpen] gives: a stored window is one of those values, unchanged,
+     * kept under everything it depends on. The store is safe for several threads at once; a cache's own windows are
+     * not, so give each search its own cache.
      */
-    class Cache(val table: TableSpec) {
-        private data class Key(val x: Double, val y: Double, val pocket: Int, val radius: Double, val knot: Int)
+    class Cache private constructor(val table: TableSpec, private val store: TableEntryWindows?) {
+        /** A cache whose windows are its own. */
+        constructor(table: TableSpec) : this(table, null)
 
-        private val windows = HashMap<Key, EntryWindow>()
-        private val openness = HashMap<Key, Boolean>()
+        private val windows = HashMap<WindowKey, EntryWindow>()
+        private val openness = HashMap<WindowKey, Boolean>()
 
-        /** Whether the window at [knot] is open ([isOpen]), from the window itself when it is already worked out. */
+        /**
+         * [table]'s pockets by [PocketId] ordinal. The store is used only for these: a window is kept under its pocket's
+         * id, and the simulation finds the pocket on the table by that id, so a pocket that is not the table's own (one
+         * moved by a caller) is worked out afresh rather than looked up.
+         */
+        private val tablePockets: Array<PocketSpec?> = arrayOfNulls<PocketSpec>(PocketId.entries.size).also { byId ->
+            if (store != null) for (p in table.pockets) byId[p.id.ordinal] = p
+        }
+
+        /** The store, when there is one and [pocket] is [table]'s own pocket of its id. */
+        private fun storeFor(pocket: PocketSpec): TableEntryWindows? {
+            val shared = store ?: return null
+            val own = tablePockets[pocket.id.ordinal] ?: return null
+            return if (own === pocket || own == pocket) shared else null
+        }
+
+        /**
+         * Whether the window at [knot] is open ([isOpen]), from the window itself when this cache has already worked it
+         * out. The store is asked only for the answer [isOpen] gave, not for a window, so the answer to every call is
+         * the one a cache of its own would give.
+         */
         fun isOpenAt(ballCenter: Vec2, pocket: PocketSpec, ballRadius: Double, knot: Int): Boolean {
-            val key = Key(ballCenter.x, ballCenter.y, pocket.id.ordinal, ballRadius, knot)
+            val key = WindowKey(ballCenter.x, ballCenter.y, pocket.id.ordinal, ballRadius, knot)
             windows[key]?.let { return it.isOpen }
             return openness.getOrPut(key) {
-                isOpen(table, ballCenter, pocket, ballRadius, ARRIVAL_SPEED_KNOTS_MPS[knot])
+                val shared = storeFor(pocket)
+                shared?.openness?.get(key)
+                    ?: isOpen(table, ballCenter, pocket, ballRadius, ARRIVAL_SPEED_KNOTS_MPS[knot]).also {
+                        shared?.openness?.putIfAbsent(key, it)
+                    }
             }
         }
 
         /** [window] of a ball of [ballRadius] at [ballCenter] into [pocket] at the speed of knot [knot]. */
-        fun at(ballCenter: Vec2, pocket: PocketSpec, ballRadius: Double, knot: Int): EntryWindow =
-            windows.getOrPut(Key(ballCenter.x, ballCenter.y, pocket.id.ordinal, ballRadius, knot)) {
-                window(table, ballCenter, pocket, ballRadius, ARRIVAL_SPEED_KNOTS_MPS[knot])
+        fun at(ballCenter: Vec2, pocket: PocketSpec, ballRadius: Double, knot: Int): EntryWindow {
+            val key = WindowKey(ballCenter.x, ballCenter.y, pocket.id.ordinal, ballRadius, knot)
+            return windows.getOrPut(key) {
+                val shared = storeFor(pocket)
+                shared?.windows?.get(key)
+                    ?: window(table, ballCenter, pocket, ballRadius, ARRIVAL_SPEED_KNOTS_MPS[knot]).let { fresh ->
+                        shared?.windows?.putIfAbsent(key, fresh) ?: fresh
+                    }
             }
+        }
 
         /** [window] at the knot nearest [arrivalSpeedMps] (in the logarithm of the speed). */
         fun near(ballCenter: Vec2, pocket: PocketSpec, ballRadius: Double, arrivalSpeedMps: Double): EntryWindow {
             val (lower, upper, share) = knotsFor(arrivalSpeedMps)
             val knot = if (lower < 0 || share >= 0.5) upper else lower
             return at(ballCenter, pocket, ballRadius, knot)
+        }
+
+        companion object {
+            /**
+             * A cache for [table] that shares its windows with every other cache made here for an equal table, now and
+             * later: the planners, rankings and maps of the app use these.
+             */
+            fun shared(table: TableSpec): Cache = Cache(table, SharedEntryWindows.forTable(table))
         }
     }
 }

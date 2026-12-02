@@ -10,6 +10,7 @@ import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.AimGeometry
 import com.runout.engine.physics.CueBallSpinPreset
 import com.runout.engine.physics.CueBallTrajectory
+import com.runout.engine.physics.PlayingSurface
 import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.PocketGeometry
 import com.runout.engine.physics.GhostBallAiming
@@ -264,7 +265,7 @@ object SnookerStrategyPlanner {
         }
 
         val safeHorizon = horizonShots.coerceIn(1, 5)
-        val windows = PocketEntry.Cache(layout.table)
+        val windows = PocketEntry.Cache.shared(layout.table)
         val breakSequence = planBreakSequence(
             initialLayout = layout,
             initialScoreState = scoreState,
@@ -486,7 +487,7 @@ object SnookerStrategyPlanner {
         )
         if (uncertainty.scratchProbability >= MAX_SCRATCH_PROBABILITY) return null
 
-        val cueStop = clampToPlayableBounds(uncertainty.meanLandingPosition, table, cue.radiusMeters)
+        val cueStop = restingSpot(uncertainty.meanLandingPosition, table, cue.radiusMeters)
         val newMakeCumulative = node.cumulativeMakeProbability * uncertainty.makeProbability
         val stepExpectedPoints = newMakeCumulative * ballType.pointValue
 
@@ -723,7 +724,8 @@ object SnookerStrategyPlanner {
             dy += yStep
         }
 
-        return clampToPlayableBounds(ownSpot, table, ballRadius)
+        // A last resort for a ball that has to be put down: the nearest place it can stand.
+        return restingSpot(ownSpot, table, ballRadius)
     }
 
     private fun isPositionClear(
@@ -732,7 +734,7 @@ object SnookerStrategyPlanner {
         occupiedBalls: List<Ball>,
         ballRadius: Double,
     ): Boolean {
-        if (!table.isWithinPlayableBounds(pos, ballRadius)) return false
+        if (!table.playingSurface.contains(pos, ballRadius)) return false
         for (ball in occupiedBalls) {
             val minDist = ball.radiusMeters + ballRadius + RESPOT_CLEARANCE_MARGIN_METERS
             if (pos.distanceTo(ball.position) < minDist) return false
@@ -772,7 +774,7 @@ object SnookerStrategyPlanner {
                 val obDir = baseDir.rotate(angleOffset).normalized()
                 val contactDist = cue.radiusMeters + target.radiusMeters
                 val ghostCenter = target.position - obDir * contactDist
-                if (!table.isWithinPlayableBounds(ghostCenter, cue.radiusMeters)) continue
+                if (!table.playingSurface.contains(ghostCenter, cue.radiusMeters)) continue
 
                 val cueToGhost = ghostCenter - cue.position
                 val cueToGhostDist = cueToGhost.length()
@@ -786,7 +788,7 @@ object SnookerStrategyPlanner {
                     end = ghostCenter,
                     movingRadius = cue.radiusMeters,
                     obstacles = obstacles,
-                )
+                ) && table.playingSurface.isPathClear(cue.position, ghostCenter, cue.radiusMeters)
                 if (!isApproachClear) continue
 
                 val contactPoint = ghostCenter + obDir * cue.radiusMeters
@@ -832,11 +834,7 @@ object SnookerStrategyPlanner {
                             maxBounces = 3,
                         )
                         val scratches = trajectory.hitsScratchPocket != null
-                        val cueFinal = clampToPlayableBounds(
-                            trajectory.points.lastOrNull() ?: ghostCenter,
-                            table,
-                            cue.radiusMeters,
-                        )
+                        val cueFinal = restingSpot(trajectory.points.lastOrNull() ?: ghostCenter, table, cue.radiusMeters)
                         val returnClear = isTrajectoryClearOfBalls(
                             points = trajectory.points,
                             cueRadius = cue.radiusMeters,
@@ -923,21 +921,18 @@ object SnookerStrategyPlanner {
             for ((railIndex, mirrorTarget) in railMirrors.withIndex()) {
                 val bouncePoint = intersectMirrorLineWithRail(cue.position, mirrorTarget, railIndex, minX, maxX, minY, maxY)
                     ?: continue
-                if (!table.isWithinPlayableBounds(bouncePoint, r)) continue
+                if (!table.playingSurface.contains(bouncePoint, r)) continue
                 val approachDir = (target.position - bouncePoint).normalized()
                 if (approachDir.lengthSquared() < 1e-12) continue
                 val ghostCenter = target.position - approachDir * (cue.radiusMeters + target.radiusMeters)
-                if (!table.isWithinPlayableBounds(ghostCenter, r)) continue
+                if (!table.playingSurface.contains(ghostCenter, r)) continue
 
                 val leg1Clear = GhostBallAiming.isSegmentClear(cue.position, bouncePoint, r, layout.objectBalls())
-                val leg2Clear = GhostBallAiming.isSegmentClear(bouncePoint, ghostCenter, r, obstacles)
+                val leg2Clear = GhostBallAiming.isSegmentClear(bouncePoint, ghostCenter, r, obstacles) &&
+                    table.playingSurface.isPathClear(bouncePoint, ghostCenter, r)
                 if (!leg1Clear || !leg2Clear) continue
 
-                val cueFinal = clampToPlayableBounds(
-                    ghostCenter + approachDir.rotate(PI * 0.5) * 0.35,
-                    table,
-                    r,
-                )
+                val cueFinal = restingSpot(ghostCenter + approachDir.rotate(PI * 0.5) * 0.35, table, r)
                 val trajectory = CueBallTrajectory(
                     spin = CueBallSpinPreset.STUN,
                     points = listOf(cue.position, bouncePoint, ghostCenter, cueFinal),
@@ -1059,7 +1054,9 @@ object SnookerStrategyPlanner {
         }
 
         val travel = min(maxFreeDist, railDist)
-        val segEnd = clampToPlayableBounds(target.position + direction * travel, table, r)
+        // The run ends at the inset rectangle (railDist), so this only holds the end of a moving ball on the slate
+        // against rounding, and leaves a ball that starts on a pocket's shelf where it is (constrain, not a placement).
+        val segEnd = table.playingSurface.constrain(target.position + direction * travel, r)
         // The ball drops if its straight line takes its centre over a pocket's fall edge without touching a jaw, before
         // it stops or meets another ball.
         val pocketed = table.pockets.any { pocket ->
@@ -1083,7 +1080,7 @@ object SnookerStrategyPlanner {
             x = if (hitVert) -direction.x else direction.x,
             y = if (hitHoriz) -direction.y else direction.y,
         ).normalized()
-        val afterBounce = clampToPlayableBounds(segEnd + bouncedDir * min(remaining, 0.8), table, r)
+        val afterBounce = restingSpot(segEnd + bouncedDir * min(remaining, 0.8), table, r)
         return TargetPostContact(finalPosition = afterBounce, pocketed = false)
     }
 
@@ -1188,16 +1185,14 @@ object SnookerStrategyPlanner {
     // Utilities
     // ---------------------------------------------------------------------------------------------
 
-    private fun clampToPlayableBounds(pos: Vec2, table: TableSpec, radius: Double): Vec2 {
-        val minX = radius
-        val maxX = (table.lengthMeters - radius).coerceAtLeast(minX)
-        val minY = radius
-        val maxY = (table.widthMeters - radius).coerceAtLeast(minY)
-        return Vec2(
-            x = pos.x.coerceIn(minX, maxX),
-            y = pos.y.coerceIn(minY, maxY),
-        )
-    }
+    /**
+     * Where a ball estimated to stop at [estimate] rests: [estimate] when the table's playing surface holds a ball of
+     * [radius] there (a spot in a pocket's mouth or on its shelf included), else the nearest spot that it does, so an
+     * estimate past a fall edge comes back to the edge. The estimates are rest positions, where a ball is put down on
+     * the table, not the end of a path being followed ([PlayingSurface.constrain]).
+     */
+    internal fun restingSpot(estimate: Vec2, table: TableSpec, radius: Double): Vec2 =
+        table.playingSurface.nearestOnSurface(estimate, radius)
 
     private fun buildSummaryCodes(
         mode: SnookerTacticalMode,

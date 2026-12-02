@@ -68,7 +68,7 @@ object ProblemBallAnalyzer {
             val neighbours: List<Int>,
         )
 
-        val windows = PocketEntry.Cache(table)
+        val windows = PocketEntry.Cache.shared(table)
         val assessments = inspected.map { ball ->
             val obstacles = objectBalls.filter { it.number != ball.number }
             // A pocket counts when the ball has a clean line over its fall edge and that line, to the pocket's aim

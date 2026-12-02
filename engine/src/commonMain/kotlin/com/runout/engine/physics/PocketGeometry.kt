@@ -117,7 +117,8 @@ object PocketGeometry {
      * ([PocketEntry.aimWindow]: the lines that pass both jaw tips by a ball radius, or for a ball close to a rail, on
      * [table] or with [windows], the lines that go in off the jaws) crosses the mouth line. Failing those, the middle
      * of the mouth as seen from the ball ([PocketEntry.mouthSpan]), and [PocketSpec.mouthCenter] when even that is
-     * closed.
+     * closed. A ball already on the shelf, past the mouth line, is aimed at the fall edge along the middle of its
+     * window, which for it is every direction toward the centre of the edge ([PocketEntry.mouthSpan]).
      */
     fun aimPoint(
         ballCenter: Vec2,
@@ -127,11 +128,18 @@ object PocketGeometry {
         windows: PocketEntry.Cache? = null,
     ): Vec2 = aimPointThrough(ballCenter, pocket, PocketEntry.aimWindow(ballCenter, pocket, ballRadius, table, windows))
 
-    /** The point where the middle of [window] (from [ballCenter]) crosses [pocket]'s mouth line; see [aimPoint]. */
+    /**
+     * The point where the middle of [window] (from [ballCenter]) crosses [pocket]'s mouth line, or for a ball on the
+     * shelf its fall edge; see [aimPoint].
+     */
     internal fun aimPointThrough(ballCenter: Vec2, pocket: PocketSpec, window: EntryWindow): Vec2 {
         val through = if (window.isOpen) window else PocketEntry.mouthSpan(ballCenter, pocket)
         if (!through.isOpen) return pocket.mouthCenter
-        return rayLineIntersection(ballCenter, through.bisector, pocket.jawTipA, pocket.jawTipB) ?: pocket.mouthCenter
+        rayLineIntersection(ballCenter, through.bisector, pocket.jawTipA, pocket.jawTipB)?.let { return it }
+        // A ball already past the mouth line, on the shelf, has no mouth line ahead: it is sent straight at the fall
+        // edge, where the middle of its window (toward the centre of the edge) crosses it.
+        val toEdge = PocketEntry.distanceToFallEdge(ballCenter, through.bisector, pocket)
+        return if (toEdge != null) ballCenter + through.bisector * toEdge else pocket.mouthCenter
     }
 
     /**

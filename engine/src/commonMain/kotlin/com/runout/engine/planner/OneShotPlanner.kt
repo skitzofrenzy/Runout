@@ -78,7 +78,7 @@ object OneShotPlanner {
 
         val table = layout.table
         val tableCenter = Vec2(table.lengthMeters * 0.5, table.widthMeters * 0.5)
-        val windows = PocketEntry.Cache(table)
+        val windows = PocketEntry.Cache.shared(table)
         val halfDiagonal = hypot(table.lengthMeters * 0.5, table.widthMeters * 0.5).coerceAtLeast(1e-6)
         val candidateScalesAndSpeeds = resolveCandidateSpeeds(
             defaultCueSpeedMps = defaultCueSpeedMps,

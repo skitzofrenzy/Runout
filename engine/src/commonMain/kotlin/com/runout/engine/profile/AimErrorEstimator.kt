@@ -178,7 +178,7 @@ object AimErrorEstimator {
         )?.geometricAim ?: return null
         if (!geometric.isShotPlayable) return null
 
-        val windows = PocketEntry.Cache(table)
+        val windows = PocketEntry.Cache.shared(table)
         val nodes = Array(SIGMA_STEPS) { j ->
             val speedFraction = ExecutionErrorModel.speedErrorFraction(PlayerProfile(aimErrorStdRad = sigmaAt(j)))
             ExecutionErrorModel.makeSpeedNodes(

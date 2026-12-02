@@ -715,8 +715,14 @@ object SpinPhysics {
         val totalThrow = throwAngles.totalRadians
 
         val rawCompensatedGhost = geometricAim.objectBallPos - lineOfCentres * contactDistance
+        // The compensated ghost is used when the playing surface holds it and the cue ball's line to it is open (a
+        // ghost on a pocket's shelf can be thrown behind a facing); otherwise the geometric one is kept.
+        val surface = table?.playingSurface
         val compensatedGhost = if (
-            table != null && !table.isWithinPlayableBounds(rawCompensatedGhost, cueBallRadiusMeters)
+            surface != null && (
+                !surface.contains(rawCompensatedGhost, cueBallRadiusMeters) ||
+                    !surface.isPathClear(geometricAim.cueBallPos, rawCompensatedGhost, cueBallRadiusMeters)
+                )
         ) {
             geometricAim.ghostBallCenter
         } else {
