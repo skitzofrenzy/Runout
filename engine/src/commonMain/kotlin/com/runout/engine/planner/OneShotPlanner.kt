@@ -12,8 +12,10 @@ import com.runout.engine.physics.CueBallPath
 import com.runout.engine.physics.CueBallSpinPreset
 import com.runout.engine.physics.GhostBallAiming
 import com.runout.engine.physics.PocketEntry
+import com.runout.engine.physics.PostShotTableSimulation
 import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.TableCollisionSimulator
+import com.runout.engine.physics.TipOffset
 import com.runout.engine.physics.TrajectoryPath
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -44,6 +46,12 @@ import kotlin.math.roundToInt
  *
  * A table with a hard-shot limit ([TableSpec.hardShotLimitMps]) drops every stroke whose simulation has a ball meet a
  * cushion faster than the limit, so a pot with no stroke under it is not recommended.
+ *
+ * **Kisses.** The pots are found on straight lines, but an object ball whose line to the pocket touches another ball
+ * ([ExecutionErrorModel.objectPathMeetsBall]) is simulated for each stroke on the whole table: a stroke whose object
+ * ball is kissed ([ExecutionErrorModel.isKissed]) and does not drop in the pocket is not a pot and is dropped, and one
+ * that still drops takes the simulation's make probability ([ExecutionErrorModel.simulatedMakeProbability]) instead of
+ * the closed form's.
  */
 object OneShotPlanner {
     private val SPIN_CANDIDATES: List<CueBallSpinPreset> = listOf(
@@ -71,6 +79,7 @@ object OneShotPlanner {
         playerProfile: PlayerProfile = PlayerProfile(),
         cueSpeedScaleOverride: Int? = null,
         cueSpeedUnitsOverride: Double? = null,
+        simulateRecommendedStroke: Boolean = false,
     ): List<ShotRecommendation> {
         val cueBall = layout.cueBall() ?: return emptyList()
         val legalTargets = rulesState.legalTargetBalls(layout)
@@ -140,6 +149,13 @@ object OneShotPlanner {
                     nextTargetBallNumber = bestCandidate.nextTargetBallNumber,
                     nextTargetPositionLine = bestCandidate.nextTargetPositionLine,
                     makeProbability = bestCandidate.makeProbability,
+                    postShotSimulation = bestCandidate.simulation ?: if (simulateRecommendedStroke) {
+                        TableCollisionSimulator.simulatePostImpact(
+                            layout, targetBall, aim, bestCandidate.speedMps, bestCandidate.tip,
+                        )
+                    } else {
+                        null
+                    },
                 )
             }
         }
@@ -249,6 +265,8 @@ object OneShotPlanner {
     ): CandidateEvaluation? {
         var best: CandidateEvaluation? = null
         val positionWeight = if (isSettingUpFinalBall) FINAL_BALL_POSITION_BONUS_WEIGHT else POSITION_BONUS_WEIGHT
+        // A line that touches another ball may be a kiss: only the simulation says where the object ball then goes.
+        val mayKiss = ExecutionErrorModel.objectPathMeetsBall(aim, pocket, targetBall, layout.balls)
 
         for ((speedUnits, speedMps) in candidateScalesAndSpeeds) {
             val scaleInt = speedUnits.roundToInt().coerceIn(
@@ -273,11 +291,16 @@ object OneShotPlanner {
                     cueToGhostDistanceMeters = aim.cueToGhostDistanceMeters,
                     table = table,
                 ) ?: continue
-                // A table with a hard-shot limit: a stroke that sends any ball into a cushion faster than it is dropped.
-                if (table.hardShotLimitMps != null) {
-                    val simulation = TableCollisionSimulator.simulatePostImpact(layout, targetBall, aim, speedMps, tip)
-                    if (table.ballLeavesTable(simulation)) continue
+                val simulation = if (table.hardShotLimitMps != null || mayKiss) {
+                    TableCollisionSimulator.simulatePostImpact(layout, targetBall, aim, speedMps, tip)
+                } else {
+                    null
                 }
+                // A table with a hard-shot limit: a stroke that sends any ball into a cushion faster than it is dropped.
+                if (simulation != null && table.ballLeavesTable(simulation)) continue
+                // An object ball kissed off its line that then misses the pocket is not a pot.
+                val kissed = simulation != null && ExecutionErrorModel.isKissed(simulation)
+                if (simulation != null && kissed && !ExecutionErrorModel.pottedAsIntended(simulation, pocket)) continue
                 val chosenPath = paths.getValue(spin)
                 val scratches = chosenPath.hitsScratchPocket != null
                 val cueStop = chosenPath.points.lastOrNull() ?: aim.ghostBallCenter
@@ -303,18 +326,24 @@ object OneShotPlanner {
                     null
                 }
 
-                val make = ExecutionErrorModel.makeProbability(
-                    table = table,
-                    targetBall = targetBall,
-                    cueBallRadiusMeters = cueBall.radiusMeters,
-                    pocket = pocket,
-                    aim = aim,
-                    cueSpeedMps = speedMps,
-                    tip = tip,
-                    playerProfile = playerProfile,
-                    otherBalls = layout.balls,
-                    windows = windows,
-                ).coerceAtLeast(MIN_MAKE_PROBABILITY)
+                // A kissed stroke's make probability costs about 70 simulations; it is worked out below, and only when the
+                // stroke can still beat the best one so far.
+                val closedFormMake = if (kissed) {
+                    null
+                } else {
+                    ExecutionErrorModel.makeProbability(
+                        table = table,
+                        targetBall = targetBall,
+                        cueBallRadiusMeters = cueBall.radiusMeters,
+                        pocket = pocket,
+                        aim = aim,
+                        cueSpeedMps = speedMps,
+                        tip = tip,
+                        playerProfile = playerProfile,
+                        otherBalls = layout.balls,
+                        windows = windows,
+                    ).coerceAtLeast(MIN_MAKE_PROBABILITY)
+                }
                 val centreFactor = 0.90 + 0.10 * centerCloseness
                 val positionValue = if (bestNext != null) {
                     if (isSettingUpFinalBall) {
@@ -372,7 +401,17 @@ object OneShotPlanner {
                 } else {
                     1.0
                 }
-                val candidateScore = make * centreFactor * positionFactor * scratchFactor * drawFactor * reachFactor
+                val otherFactors = centreFactor * positionFactor * scratchFactor * drawFactor * reachFactor
+                val leader = best
+                if (closedFormMake == null && leader != null &&
+                    (scratches && !leader.scratches || scratches == leader.scratches && otherFactors < leader.score)
+                ) {
+                    continue
+                }
+                val make = closedFormMake ?: ExecutionErrorModel.simulatedMakeProbability(
+                    layout, targetBall, pocket, aim, speedMps, tip, playerProfile, simulation,
+                ).coerceAtLeast(MIN_MAKE_PROBABILITY)
+                val candidateScore = make * otherFactors
 
                 val candidate = CandidateEvaluation(
                     spin = spin,
@@ -386,6 +425,8 @@ object OneShotPlanner {
                     nextTargetBallNumber = bestNext?.nextBallNumber,
                     nextTargetPositionLine = bestNext?.let { cueStop to it.nextGhostCenter },
                     makeProbability = make,
+                    tip = tip,
+                    simulation = simulation,
                 )
 
                 if (best == null || isBetterCandidate(candidate, best)) {
@@ -428,6 +469,8 @@ object OneShotPlanner {
         val nextTargetBallNumber: Int?,
         val nextTargetPositionLine: Pair<Vec2, Vec2>?,
         val makeProbability: Double,
+        val tip: TipOffset,
+        val simulation: PostShotTableSimulation?,
     )
 }
 

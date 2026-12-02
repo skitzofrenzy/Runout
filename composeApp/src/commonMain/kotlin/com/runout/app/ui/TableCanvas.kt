@@ -107,10 +107,8 @@ import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.CueBallSpinPreset
 import com.runout.engine.physics.DisplacedBallPath
-import com.runout.engine.physics.MotionPhysics
 import com.runout.engine.physics.PathWaypoint
 import com.runout.engine.physics.PathWaypointKind
-import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.ShotPathWaypoints
 import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.TipOffset
@@ -1128,6 +1126,10 @@ fun PoolTableCanvas(
                         visibleSpins = visibleSpins,
                         ballRadiusMeters = table.ballRadiusMeters,
                         pxPerMeter = pxPerMeter,
+                        playLeft = playLeft,
+                        playTop = playTop,
+                        playWidth = playWidth,
+                        playHeight = playHeight,
                         toCanvasOffset = ::toCanvasOffset,
                     )
                 } else if (fallbackAdvice != null) {
@@ -3116,6 +3118,18 @@ fun ShotRecommendation.solvedTip(table: TableSpec): TipOffset? = SpinPhysics.tip
     table = table,
 )
 
+/** An open path through [points] on the canvas. */
+private fun polylinePath(points: List<Vec2>, toCanvasOffset: (Vec2) -> Offset): Path = Path().apply {
+    points.firstOrNull()?.let { first ->
+        val start = toCanvasOffset(first)
+        moveTo(start.x, start.y)
+    }
+    for (index in 1 until points.size) {
+        val point = toCanvasOffset(points[index])
+        lineTo(point.x, point.y)
+    }
+}
+
 /** A faint continuation of a pot line from where the ball crosses the mouth to the middle of the hole. */
 private fun DrawScope.drawIntoPocketLine(
     from: Vec2,
@@ -3201,20 +3215,26 @@ private fun DrawScope.drawSelectedShotOverlay(
     visibleSpins: Set<CueBallSpinPreset>,
     ballRadiusMeters: Double,
     pxPerMeter: Float,
+    playLeft: Float,
+    playTop: Float,
+    playWidth: Float,
+    playHeight: Float,
     toCanvasOffset: (Vec2) -> Offset,
 ) {
     val aim = shot.aim
     val ghostCenter = toCanvasOffset(aim.ghostBallCenter)
     val ballRadiusPx = (ballRadiusMeters * pxPerMeter).toFloat()
-    val preImpact = SpinPhysics.computePreImpactCueState(
-        cueSpeedMps = shot.recommendedCueSpeedMps,
-        // The preset names the state at the object ball; use the tip that produces it, else the nearest fixed tip.
-        tip = shot.solvedTip(table) ?: TipOffset.fromPreset(shot.recommendedSpin),
-        cueToGhostDistanceMeters = aim.cueToGhostDistanceMeters,
-        table = table,
-    )
+    // The object ball's line: the simulated path of the stroke when the shot carries it, so a kiss bends it.
+    val targetLine = objectBallLine(shot, table)
 
-    if (preImpact.state == SpinPhysics.ImpactSpinState.STOPPED_SHORT) {
+    if (targetLine == null) {
+        val preImpact = SpinPhysics.computePreImpactCueState(
+            cueSpeedMps = shot.recommendedCueSpeedMps,
+            // The preset names the state at the object ball; use the tip that produces it, else the nearest fixed tip.
+            tip = shot.solvedTip(table) ?: TipOffset.fromPreset(shot.recommendedSpin),
+            cueToGhostDistanceMeters = aim.cueToGhostDistanceMeters,
+            table = table,
+        )
         val stopMeters = aim.cueBallPos + aim.aimDirection * preImpact.travelledDistanceMeters
         drawGhostBallOutline(
             center = ghostCenter,
@@ -3235,43 +3255,18 @@ private fun DrawScope.drawSelectedShotOverlay(
         return
     }
 
-    val vOb0 = MotionPhysics.transferredObjectBallInitialSpeedMps(
-        cueImpactSpeedMps = preImpact.impactSpeedMps,
-        cutAngleRad = aim.cutAngleRadians,
-    )
-    val obMaxDist = MotionPhysics.objectBallStoppingDistanceMeters(
-        initialObjectSpeedMps = vOb0,
-        muS = table.cloth.slidingFrictionMuS,
-        muR = table.cloth.rollingResistanceMuR,
-    )
-    // The object ball drops once its centre passes the fall edge, the same edge the engine tests.
-    val dropDist = (
-        PocketEntry.distanceToFallEdge(aim.objectBallPos, aim.objectBallDirection, shot.pocket)
-            ?: aim.objectToPocketDistanceMeters
-        ).coerceAtLeast(0.02)
-    val targetStoppedShort = obMaxDist < dropDist
-    val targetEndMeters = if (targetStoppedShort) {
-        val rawStop = aim.objectBallPos + aim.objectBallDirection * obMaxDist
-        Vec2(
-            x = rawStop.x.coerceIn(ballRadiusMeters, (table.lengthMeters - ballRadiusMeters).coerceAtLeast(ballRadiusMeters)),
-            y = rawStop.y.coerceIn(ballRadiusMeters, (table.widthMeters - ballRadiusMeters).coerceAtLeast(ballRadiusMeters)),
-        )
-    } else {
-        aim.pocketAimPos
-    }
-
     // Target object ball pot/roll line in its own solid ball colour
     drawBallSolidTrajectory(
-        points = listOf(aim.objectBallPos, targetEndMeters),
+        points = targetLine.points,
         ballNumber = shot.targetBall.number,
         ballSet = ballSet,
         strokeWidth = max(2.8f, pxPerMeter * 0.0088f),
         ballRadiusPx = ballRadiusPx,
         pxPerMeter = pxPerMeter,
-        showEndStopRing = targetStoppedShort,
+        showEndStopRing = targetLine.stopsShort,
         toCanvasOffset = toCanvasOffset,
     )
-    if (!targetStoppedShort) {
+    if (!targetLine.endsInPocket && !targetLine.stopsShort) {
         drawIntoPocketLine(
             from = aim.pocketAimPos,
             pocket = shot.pocket,
@@ -3296,8 +3291,9 @@ private fun DrawScope.drawSelectedShotOverlay(
     // Post-impact cue-ball trajectory polylines: recommended path uses solid white; optional reference presets stay subtle
     val orderedSpins = visibleSpins.sortedBy { it == shot.recommendedSpin }
     for (spin in orderedSpins) {
-        val trajectory = shot.cueBallPaths[spin] ?: continue
         val isRecommended = spin == shot.recommendedSpin
+        // The recommended stroke's path is the simulated one when the shot carries it: it meets the other balls.
+        val trajectory = (if (isRecommended) recommendedCueBallPath(shot) else shot.cueBallPaths[spin]) ?: continue
         if (isRecommended) {
             drawBallSolidTrajectory(
                 points = trajectory.drawPoints(),
@@ -3319,6 +3315,24 @@ private fun DrawScope.drawSelectedShotOverlay(
                 toCanvasOffset = toCanvasOffset,
             )
         }
+    }
+
+    // Every other ball the stroke moves (by the cue ball or by a kiss off the object ball), in its own colour
+    val moved = movedBalls(shot)
+    if (moved.isNotEmpty()) {
+        drawDisturbedBallsOverlay(
+            clipOutsetPx = requiredRailBandMeters(table).toFloat() * pxPerMeter,
+            disturbedBalls = moved,
+            ballSet = ballSet,
+            ballRadiusPx = ballRadiusPx,
+            pxPerMeter = pxPerMeter,
+            playLeft = playLeft,
+            playTop = playTop,
+            playWidth = playWidth,
+            playHeight = playHeight,
+            alpha = 0.96f,
+            toCanvasOffset = toCanvasOffset,
+        )
     }
 
     // 2-ball position-play line from cue-ball stopping point to next target ghost ball
@@ -3788,25 +3802,22 @@ private fun DrawScope.drawRunoutPlanOverlay(
             toCanvasOffset = toCanvasOffset,
         )
     } else {
-        // 1. Active step target object-ball trajectory in its own solid ball colour (stopping short if underpowered)
-        val simulatedTargetPoints = postSim?.targetBallTrajectory?.let { it.sampledPoints.ifEmpty { it.points } }
-            ?.takeIf { it.size >= 2 }
-        val targetPoints = simulatedTargetPoints
-            ?: listOf(primaryStep.targetBall.position, primaryStep.pocketCenter)
-        val targetStoppedShort = postSim != null && !postSim.targetBallPotted
+        // 1. Active step target object-ball trajectory in its own solid ball colour: the simulated path, bending at every
+        // ball it kisses and cushion it meets (stopping short if underpowered or kissed off its line)
+        val targetLine = objectBallLine(primaryStep)
         val stepPocketSpec = layout.table.pockets.firstOrNull { it.id == primaryStep.pocketId }
         drawBallSolidTrajectory(
-            points = targetPoints,
+            points = targetLine.points,
             ballNumber = primaryStep.targetBall.number,
             ballSet = ballSet,
             strokeWidth = max(2.9f, pxPerMeter * 0.0090f),
             ballRadiusPx = ballRadiusPx,
             pxPerMeter = pxPerMeter,
-            showEndStopRing = targetStoppedShort,
+            showEndStopRing = targetLine.stopsShort,
             toCanvasOffset = toCanvasOffset,
         )
         // A simulated path that drops already ends at the hole; a straight pot line ends at the aim point.
-        if (simulatedTargetPoints == null && !targetStoppedShort && stepPocketSpec != null) {
+        if (!targetLine.endsInPocket && !targetLine.stopsShort && stepPocketSpec != null) {
             drawIntoPocketLine(
                 from = primaryStep.pocketCenter,
                 pocket = stepPocketSpec,
@@ -3901,7 +3912,6 @@ private fun DrawScope.drawRunoutPlanOverlay(
         val stepCueStart = toCanvasOffset(prevLanding)
         val stepGhost = toCanvasOffset(step.compensatedAim.compensatedGhostBallCenter)
         val stepObject = toCanvasOffset(step.targetBall.position)
-        val stepPocket = toCanvasOffset(step.pocketCenter)
 
         // Cue-leave line from previous mean landing position to next compensated ghost ball
         drawLine(
@@ -3920,16 +3930,20 @@ private fun DrawScope.drawRunoutPlanOverlay(
             pxPerMeter = pxPerMeter,
         )
 
-        // Dashed object-to-pocket line for Step 2+
-        drawLine(
+        // Dashed object-ball line for Step 2+: its simulated path, as for step 1
+        val stepLine = objectBallLine(step)
+        drawPath(
+            path = polylinePath(stepLine.points, toCanvasOffset),
             color = stepColor,
-            start = stepObject,
-            end = stepPocket,
-            strokeWidth = max(2.0f, pxPerMeter * 0.006f),
-            cap = StrokeCap.Round,
-            pathEffect = stepEffect,
+            style = Stroke(
+                width = max(2.0f, pxPerMeter * 0.006f),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+                pathEffect = stepEffect,
+            ),
         )
-        layout.table.pockets.firstOrNull { it.id == step.pocketId }?.let { stepPocketSpec ->
+        val stepPocketSpec = layout.table.pockets.firstOrNull { it.id == step.pocketId }
+        if (!stepLine.endsInPocket && !stepLine.stopsShort && stepPocketSpec != null) {
             drawIntoPocketLine(
                 from = step.pocketCenter,
                 pocket = stepPocketSpec,

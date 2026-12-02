@@ -1475,7 +1475,9 @@ object MultiShotPlanner {
      * hard-shot limit ([legalAsPlanned]), and the scratch probability stays
      * below [MAX_SCRATCH_PROBABILITY]; the simulations stop as soon as one of these fails. When [excludesMake] says the
      * stroke's make probability (computed before any simulation) cannot reach the search's bound, the stroke is
-     * returned [ShotEvaluation.pruned] without being simulated. [windows] keeps the entry windows of the make
+     * returned [ShotEvaluation.pruned] without being simulated; a stroke whose object-ball line touches another ball
+     * ([ExecutionErrorModel.objectPathMeetsBall]) is not pruned that way, since its make probability is the
+     * simulation's when the ball is kissed ([ExecutionErrorModel.strokeMakeProbability]). [windows] keeps the entry windows of the make
      * probability for the next stroke on the same table. [legalFirstBallNumbers] and [ruleSet] say how the misses of
      * the stroke's simulations are judged ([ExecutionErrorModel.evaluateShotUncertaintyIf]).
      */
@@ -1497,19 +1499,24 @@ object MultiShotPlanner {
         val setup = setUpStroke(layout, cue, target, aim, speedUnits, tip, profile, allowHighScratch) ?: return null
         val cueSpeed = setup.cueSpeedMps
         val compensated = setup.compensatedAim
-        val make = ExecutionErrorModel.makeProbability(
-            table = layout.table,
-            targetBall = target,
-            cueBallRadiusMeters = cue.radiusMeters,
-            pocket = pocket,
-            aim = compensated.geometricAim,
-            cueSpeedMps = cueSpeed,
-            tip = tip,
-            playerProfile = profile,
-            otherBalls = layout.balls,
-            windows = windows,
-        )
-        if (excludesMake(make)) return ShotEvaluation(compensated, null, cueSpeed, legal = false, pruned = true)
+        // An object ball whose line touches another ball may be kissed: its make probability then comes from the simulation
+        // (ExecutionErrorModel.strokeMakeProbability), so the closed form cannot rule the stroke out beforehand.
+        val mayKiss = ExecutionErrorModel.objectPathMeetsBall(compensated.geometricAim, pocket, target, layout.balls)
+        if (!mayKiss) {
+            val make = ExecutionErrorModel.makeProbability(
+                table = layout.table,
+                targetBall = target,
+                cueBallRadiusMeters = cue.radiusMeters,
+                pocket = pocket,
+                aim = compensated.geometricAim,
+                cueSpeedMps = cueSpeed,
+                tip = tip,
+                playerProfile = profile,
+                otherBalls = layout.balls,
+                windows = windows,
+            )
+            if (excludesMake(make)) return ShotEvaluation(compensated, null, cueSpeed, legal = false, pruned = true)
+        }
         val uncertainty = ExecutionErrorModel.evaluateShotUncertaintyIf(
             layout = layout,
             targetBall = target,

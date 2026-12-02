@@ -19,6 +19,10 @@ import kotlin.math.sqrt
  * [points] has a vertex at the start, at every contact with a ball or cushion, and at the end; between them a ball may
  * curve (a slide with spin), so [sampledPoints] is the path itself, sampled closely enough that every chord stays within
  * 1 mm of the curve. Draw [sampledPoints]; use [points] for the sequence of contacts.
+ *
+ * [ballContactIds] are the [com.runout.engine.model.Ball.id]s of the balls this ball touched during the simulation, in
+ * order (the cue ball's contact that launched an object ball is not one of them): for the object ball of a pot, a kiss
+ * that changed its line.
  */
 data class DisplacedBallPath(
     val ballNumber: Int,
@@ -27,6 +31,7 @@ data class DisplacedBallPath(
     val sampledPoints: List<Vec2> = points,
     /** [com.runout.engine.model.Ball.id] of the ball; tells two balls of one number apart. */
     val ballId: Int = ballNumber,
+    val ballContactIds: List<Int> = emptyList(),
 )
 
 /**
@@ -304,6 +309,7 @@ object TableCollisionSimulator {
     ) {
         val samples: MutableList<Vec2> = mutableListOf(initialPos)
         val vertices: MutableList<Vec2> = mutableListOf(initialPos)
+        val contactIds: MutableList<Int> = mutableListOf()
     }
 
     /**
@@ -554,6 +560,7 @@ object TableCollisionSimulator {
             pocketedIn = targetSim.pocketedIn,
             sampledPoints = targetSim.samples.toList(),
             ballId = targetSim.id,
+            ballContactIds = targetSim.contactIds.toList(),
         )
 
         val disturbed = simBalls.drop(2).mapNotNull { sb ->
@@ -567,6 +574,7 @@ object TableCollisionSimulator {
                     pocketedIn = sb.pocketedIn,
                     sampledPoints = sb.samples.toList(),
                     ballId = sb.id,
+                    ballContactIds = sb.contactIds.toList(),
                 )
             }
         }
@@ -1056,6 +1064,8 @@ object TableCollisionSimulator {
                     ballB.state = outcome.struck
                     ballA.ballCollisions++
                     ballB.ballCollisions++
+                    ballA.contactIds += ballB.id
+                    ballB.contactIds += ballA.id
                     recorder?.event(clock, ShotMotionEventKind.CONTACT, ballA, ballB)
                     if (cueInvolved) {
                         val other = if (event.indexA == 0) ballB else ballA

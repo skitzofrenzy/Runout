@@ -2,6 +2,12 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.15.2] - 2026-12-02
+
+### Fixed
+- **Ball Lines Follow the Collisions:** When the object ball runs into another ball on its way, its drawn line now bends where the two meet and the ball it hits is drawn moving, in the step view, in *All* and on the single suggested shot. Before, some of these lines carried on straight as if nothing were in the way.
+- **No More Pots Through a Kiss:** A pot whose object ball would graze another ball is now judged by how the balls really move: it is no longer offered when the kiss sends the ball off line, and when it still drops, its make chance comes from that motion.
+
 ## [0.15.1] - 2026-12-02
 
 ### Fixed

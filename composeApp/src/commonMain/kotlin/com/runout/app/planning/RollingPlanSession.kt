@@ -750,6 +750,8 @@ internal class RollingPlanSession(
         rulesState = current.focusRules,
         playerProfile = current.profile,
         cueSpeedUnitsOverride = if (current.isFocusEdited) current.focusOverride?.speedUnits else null,
+        // The table draws a shot from this list when there is no plan: its paths are the simulated ones.
+        simulateRecommendedStroke = true,
     )
 
     companion object {

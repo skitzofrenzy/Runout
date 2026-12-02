@@ -13,6 +13,7 @@ import com.runout.engine.physics.BallMotionPhase
 import com.runout.engine.physics.CueBallTrajectory
 import com.runout.engine.physics.EntryWindow
 import com.runout.engine.physics.GhostBallAim
+import com.runout.engine.physics.GhostBallAiming
 import com.runout.engine.physics.MotionPhysics
 import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.PocketGeometry
@@ -1030,16 +1031,15 @@ object ExecutionErrorModel {
             if (kind.isFoul) foulWeight += stencil[i].weight
         }
 
-        val makeProbability = makeProbability(
-            table = table,
+        val makeProbability = strokeMakeProbability(
+            layout = layout,
             targetBall = targetBall,
-            cueBallRadiusMeters = cueBallRadius,
             pocket = pocket,
             aim = aim,
             cueSpeedMps = cueSpeedMps,
             tip = tip,
             playerProfile = playerProfile,
-            otherBalls = layout.balls,
+            nominal = nominal,
             windows = windows,
         )
 
@@ -1078,6 +1078,159 @@ object ExecutionErrorModel {
             (simulation.targetBallTrajectory?.pocketedIn ?: pocket.id) == pocket.id
 
     /**
+     * Whether the object ball of [simulation] touched another ball after the cue ball sent it off (a kiss): another
+     * object ball, or the cue ball again. Its line then is not the straight one [makeProbability] assumes.
+     */
+    fun isKissed(simulation: PostShotTableSimulation): Boolean =
+        simulation.targetBallTrajectory?.ballContactIds?.isNotEmpty() == true
+
+    /**
+     * Whether [objectBall], sent along [aim]'s object-ball line, would touch one of [balls] (other than itself and the
+     * cue ball, which moves away) before its centre reaches [pocket]'s fall edge, or the aim point when that line misses
+     * the edge: the cheap test, before any simulation, for a stroke that may be a kiss. Any overlap counts, unlike
+     * [AimGeometry.isObjectToPocketClear], which allows [GhostBallAiming.DEFAULT_CLEARANCE_MARGIN_METERS] and stops
+     * at the aim point.
+     */
+    fun objectPathMeetsBall(aim: AimGeometry, pocket: PocketSpec, objectBall: Ball, balls: List<Ball>): Boolean {
+        val reach = PocketEntry.distanceToFallEdge(aim.objectBallPos, aim.objectBallDirection, pocket)
+            ?: aim.objectToPocketDistanceMeters
+        val end = aim.objectBallPos + aim.objectBallDirection * reach
+        val others = balls.filter { !it.isCueBall && it.id != objectBall.id }
+        if (others.isEmpty()) return false
+        return !GhostBallAiming.isSegmentClear(aim.objectBallPos, end, objectBall.radiusMeters, others, 0.0)
+    }
+
+    /**
+     * Make probability of the stroke at [cueSpeedMps] with [tip] along [aim] whose nominal simulation is [nominal]:
+     * [simulatedMakeProbability] when the object ball meets another ball in it ([isKissed]), else the closed form
+     * [makeProbability] with the other balls of [layout] narrowing the window.
+     */
+    internal fun strokeMakeProbability(
+        layout: TableLayout,
+        targetBall: Ball,
+        pocket: PocketSpec,
+        aim: GhostBallAim,
+        cueSpeedMps: Double,
+        tip: TipOffset,
+        playerProfile: PlayerProfile,
+        nominal: PostShotTableSimulation?,
+        windows: PocketEntry.Cache = PocketEntry.Cache.shared(layout.table),
+    ): Double = if (nominal != null && isKissed(nominal)) {
+        simulatedMakeProbability(layout, targetBall, pocket, aim, cueSpeedMps, tip, playerProfile, nominal)
+    } else {
+        makeProbability(
+            table = layout.table,
+            targetBall = targetBall,
+            cueBallRadiusMeters = layout.cueBall()?.radiusMeters ?: layout.table.ballRadiusMeters,
+            pocket = pocket,
+            aim = aim,
+            cueSpeedMps = cueSpeedMps,
+            tip = tip,
+            playerProfile = playerProfile,
+            otherBalls = layout.balls,
+            windows = windows,
+        )
+    }
+
+    /** Half-width, in standard deviations of the cue-line error, of the cue lines [simulatedMakeProbability] scans. */
+    private const val KISS_SCAN_HALF_WIDTH_SIGMA: Double = 3.0
+
+    /** Spacing, in standard deviations of the cue-line error, of the cue lines [simulatedMakeProbability] scans. */
+    private const val KISS_SCAN_STEP_SIGMA: Double = 0.5
+
+    /** Halvings that locate each change between a pot and a miss in [simulatedMakeProbability]. */
+    private const val KISS_EDGE_BISECTIONS: Int = 5
+
+    /**
+     * Make probability of a stroke whose object ball meets another ball on its way to [pocket] (a kiss, [isKissed]),
+     * from the table simulation instead of the closed form, which follows the object ball along a straight line: the
+     * same three-point Gauss-Hermite rule over the speed error as [makeProbability], and at each speed the normal mass,
+     * under the cue-line error of [cueLineErrorStdRad], of the cue lines whose simulated object ball drops in [pocket]
+     * ([pottedAsIntended]; a line that misses the object ball is a miss). The lines are scanned every
+     * [KISS_SCAN_STEP_SIGMA] standard deviations over ±[KISS_SCAN_HALF_WIDTH_SIGMA], and each change from a pot to a
+     * miss between two of them is located by [KISS_EDGE_BISECTIONS] halvings (to 1/64 of a standard deviation). A run
+     * of pots that reaches the end of the scan is taken to go on beyond it, and a set of pots narrower than the scan
+     * step that falls between two scanned lines is not seen. [nominal], the simulation of the stroke itself (no error,
+     * the middle speed), is reused. A call costs about 70 table simulations.
+     */
+    internal fun simulatedMakeProbability(
+        layout: TableLayout,
+        targetBall: Ball,
+        pocket: PocketSpec,
+        aim: GhostBallAim,
+        cueSpeedMps: Double,
+        tip: TipOffset,
+        playerProfile: PlayerProfile,
+        nominal: PostShotTableSimulation? = null,
+    ): Double {
+        val table = layout.table
+        val cueRadius = layout.cueBall()?.radiusMeters ?: table.ballRadiusMeters
+        val contactDist = cueRadius + targetBall.radiusMeters
+        val sigma = cueLineErrorStdRad(playerProfile, aim, cueSpeedMps, tip, table).coerceAtLeast(MIN_AIM_ERROR_STD_RAD)
+        val speedError = speedErrorFraction(playerProfile)
+        var total = 0.0
+        for (node in 0 until SPEED_NODE_COUNT) {
+            val speed = speedNodeSpeedMps(cueSpeedMps, node, speedError)
+            val middle = SPEED_NODES[node] == 0.0
+            total += SPEED_WEIGHTS[node] * potMass { offsetSigma ->
+                if (offsetSigma == 0.0 && middle && nominal != null) {
+                    pottedAsIntended(nominal, pocket)
+                } else {
+                    val turned = if (offsetSigma == 0.0) aim else aimForCueLineOffset(aim, offsetSigma * sigma, contactDist)
+                    turned != null && pottedAsIntended(
+                        TableCollisionSimulator.simulatePostImpact(layout, targetBall, turned, speed, tip),
+                        pocket,
+                    )
+                }
+            }
+        }
+        return total.coerceIn(0.0, 1.0)
+    }
+
+    /**
+     * Standard normal mass of the offsets (in standard deviations) at which [pots] is true, scanned and bisected as
+     * [simulatedMakeProbability] describes.
+     */
+    private fun potMass(pots: (Double) -> Boolean): Double {
+        val count = (2.0 * KISS_SCAN_HALF_WIDTH_SIGMA / KISS_SCAN_STEP_SIGMA).toInt() + 1
+        val offsets = DoubleArray(count) { -KISS_SCAN_HALF_WIDTH_SIGMA + KISS_SCAN_STEP_SIGMA * it }
+        val hits = BooleanArray(count) { pots(offsets[it]) }
+        var mass = 0.0
+        var runStart = if (hits[0]) Double.NEGATIVE_INFINITY else Double.NaN
+        for (k in 1 until count) {
+            if (hits[k] == hits[k - 1]) continue
+            var lo = offsets[k - 1]
+            var hi = offsets[k]
+            repeat(KISS_EDGE_BISECTIONS) {
+                val mid = 0.5 * (lo + hi)
+                if (pots(mid) == hits[k - 1]) lo = mid else hi = mid
+            }
+            val edge = 0.5 * (lo + hi)
+            if (hits[k]) {
+                runStart = edge
+            } else {
+                mass += normalCdf(edge) - cdfFrom(runStart)
+            }
+        }
+        if (hits[count - 1]) mass += 1.0 - cdfFrom(runStart)
+        return mass.coerceIn(0.0, 1.0)
+    }
+
+    private fun cdfFrom(x: Double): Double = if (x == Double.NEGATIVE_INFINITY) 0.0 else normalCdf(x)
+
+    /**
+     * [aim] with the cue line turned by [cueLineOffsetRad]: the cue ball meets the object ball where that line first
+     * comes within a contact distance of it, and the object ball leaves along the line of centres there; `null` when
+     * the turned line misses the object ball.
+     */
+    private fun aimForCueLineOffset(aim: GhostBallAim, cueLineOffsetRad: Double, contactDist: Double): GhostBallAim? {
+        val line = aim.aimDirection.rotate(cueLineOffsetRad)
+        val (objectDir, ghost) = objectBallDirectionForCueLine(aim.cueBallPos, aim.objectBallPos, line, contactDist)
+            ?: return null
+        return aimThrough(aim, objectDir, ghost)
+    }
+
+    /**
      * [aim] with the cue line turned by [cueLineOffsetRad]: the cue ball meets the object ball where that line first
      * comes within a contact distance of it, and the object ball leaves along the line of centres there. A line that
      * would miss is held at the grazing cut.
@@ -1094,6 +1247,11 @@ object ExecutionErrorModel {
             objectBallDirectionForCueLine(aim.cueBallPos, aim.objectBallPos, aim.aimDirection.rotate(clamped), contactDist)
                 ?: (aim.objectBallDirection to aim.ghostBallCenter)
         }
+        return aimThrough(aim, objectDir, ghost)
+    }
+
+    /** [aim] with the cue ball meeting the object ball at [ghost] and the object ball leaving along [objectDir]. */
+    private fun aimThrough(aim: GhostBallAim, objectDir: Vec2, ghost: Vec2): GhostBallAim {
         val toGhost = ghost - aim.cueBallPos
         val aimDir = toGhost.normalized()
         return aim.copy(

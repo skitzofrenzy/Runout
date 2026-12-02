@@ -297,17 +297,16 @@ object RestTargetSolver {
                 missMeters = rest.distanceTo(target),
                 route = route,
                 make = lazy(LazyThreadSafetyMode.NONE) {
-                    ExecutionErrorModel.makeProbability(
-                        windows = windows,
-                        table = layout.table,
+                    ExecutionErrorModel.strokeMakeProbability(
+                        layout = layout,
                         targetBall = targetBall,
-                        cueBallRadiusMeters = cue.radiusMeters,
                         pocket = pocket,
                         aim = stroke.setup.compensatedAim.geometricAim,
                         cueSpeedMps = stroke.setup.cueSpeedMps,
                         tip = tip,
                         playerProfile = profile,
-                        otherBalls = layout.balls,
+                        nominal = simulation,
+                        windows = windows,
                     )
                 },
             )
