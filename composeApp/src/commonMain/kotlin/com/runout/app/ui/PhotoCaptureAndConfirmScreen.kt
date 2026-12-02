@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,7 +29,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -70,6 +74,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -255,10 +261,12 @@ internal fun renumberAgainstExpected(
     val assignment = BallIdentificationAndAssignment.assignToExpected(located, expected, ballSet)
 
     val numbers = HashMap<Int, Int>()
+    val ids = HashMap<Int, Int>()
     val confidences = HashMap<Int, Double>()
     val reviews = HashSet<Int>()
     assignment.matches.forEach { match ->
         numbers[match.candidateId] = match.ballNumber
+        ids[match.candidateId] = match.ballId
         confidences[match.candidateId] = match.confidence
         if (match.needsUserReview) reviews.add(match.candidateId)
     }
@@ -289,7 +297,8 @@ internal fun renumberAgainstExpected(
     val identified = rectification.identifiedBalls.map { item ->
         val number = numbers[item.candidateId] ?: return@map item
         item.copy(
-            ball = item.ball.copy(number = number),
+            // A ball matched to an expected ball keeps that ball's id, so a second ball of a number stays itself.
+            ball = item.ball.copy(number = number, id = ids[item.candidateId] ?: number),
             identificationConfidence = confidences[item.candidateId] ?: item.identificationConfidence,
             needsUserReview = item.candidateId in reviews,
         )
@@ -302,23 +311,29 @@ internal fun renumberAgainstExpected(
     )
 }
 
-/** The balls of [expected] that [layout] has no ball numbered like, in ascending order of number. */
+/**
+ * The balls of [expected] that [layout] has no ball of the same id as (ids equal numbers unless a number is on the table
+ * twice), in ascending order of number.
+ */
 internal fun missingExpectedBalls(layout: TableLayout, expected: TableLayout): List<Ball> {
-    val present = layout.balls.map { it.number }.toSet()
-    return expected.balls.filter { it.number !in present }.sortedBy { it.number }
+    val present = layout.balls.map { it.id }.toSet()
+    return expected.balls.filter { it.id !in present }.sortedWith(compareBy({ it.number }, { it.id }))
 }
 
-/** The numbers of the expected balls the photo did not show that [choices] says left the table (`0` is the cue ball). */
+/**
+ * The numbers of the expected balls the photo did not show that [choices] (by ball id) says left the table (`0` is the
+ * cue ball).
+ */
 internal fun ballsAnsweredOffTable(
     layout: TableLayout,
     expected: TableLayout,
     choices: Map<Int, MissingBallChoice>,
 ): Set<Int> =
-    missingExpectedBalls(layout, expected).map { it.number }.filter { choices[it] == MissingBallChoice.OFF_TABLE }.toSet()
+    missingExpectedBalls(layout, expected).filter { choices[it.id] == MissingBallChoice.OFF_TABLE }.map { it.number }.toSet()
 
 /**
- * [layout] with each expected ball the photo did not show settled by [choices]: kept at its expected spot, or left off the
- * table (potted, or off the table). `null` while one of them has no choice yet.
+ * [layout] with each expected ball the photo did not show settled by [choices] (by ball id): kept at its expected spot, or
+ * left off the table (potted, or off the table). `null` while one of them has no choice yet.
  */
 internal fun layoutWithMissingBallsSettled(
     layout: TableLayout,
@@ -326,8 +341,8 @@ internal fun layoutWithMissingBallsSettled(
     choices: Map<Int, MissingBallChoice>,
 ): TableLayout? {
     val missing = missingExpectedBalls(layout, expected)
-    if (missing.any { it.number !in choices }) return null
-    val kept = missing.filter { choices[it.number] == MissingBallChoice.KEEP }
+    if (missing.any { it.id !in choices }) return null
+    val kept = missing.filter { choices[it.id] == MissingBallChoice.KEEP }
     return layout.copy(balls = (layout.balls + kept).sortedBy { it.number })
 }
 
@@ -381,7 +396,7 @@ private data class RawPixelDecodeState(
  * for (`0` is the cue ball).
  * @param onScanCornersUsed The corners and photo size of a scan the player has accepted, for [initialCorners] next time.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun PhotoCaptureAndConfirmScreen(
     ballSet: BallSetProfile,
@@ -484,6 +499,14 @@ fun PhotoCaptureAndConfirmScreen(
 
     // What the player has done to this photo's review. Every part is kept per photo; the history can put each back.
     var candidateNumberOverrides by remember(selectedPhoto.id) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
+    // Swap instead, offered after giving a ball a number another ball has; not part of the history.
+    var swapOffer by remember(selectedPhoto.id) { mutableStateOf<SwapOffer?>(null) }
+    // The duplicates the player chose to keep (Keep and continue): the same set does not ask again.
+    var keptDuplicates by remember(selectedPhoto.id) { mutableStateOf<List<DuplicateGroup>?>(null) }
+    var showKeepDuplicatesDialog by remember(selectedPhoto.id) { mutableStateOf(false) }
+    // Fix on the conflict card: the ball whose list row is brought into view, with a counter so a second Fix repeats it.
+    var fixRequest by remember(selectedPhoto.id) { mutableStateOf<Pair<Int, Int>?>(null) }
+    val conflictCardRequester = remember { BringIntoViewRequester() }
     var movedBallPositions by remember(selectedPhoto.id) { mutableStateOf<Map<Int, Vec2>>(emptyMap()) }
     var detectedBaseline by remember(selectedPhoto.id) { mutableStateOf(selectedPhoto.rawDetections) }
     // The corners the balls in the baseline were found in; a box that differs is searched again.
@@ -543,6 +566,7 @@ fun PhotoCaptureAndConfirmScreen(
                 candidateNumberOverrides = emptyMap()
                 movedBallPositions = emptyMap()
                 selectedCandidateId = null
+                swapOffer = null
                 if (editsDiscarded) statusMessage = PhotoReviewMessages.BOX_CHANGED
             }
             committedCorners = corners
@@ -620,9 +644,19 @@ fun PhotoCaptureAndConfirmScreen(
             }
     }
     val latestDisplayedBalls by rememberUpdatedState(displayedBallsWithIdentity)
-    // Two balls with one number cannot be planned yet: the plan tells balls apart by their numbers.
-    val sharedNumbersReason = remember(displayedBallsWithIdentity) {
-        PhotoReviewMessages.sharedNumbers(displayedBallsWithIdentity.map { (_, number) -> number })
+    // Each ball's id: its number, or for a second ball of a number an id from 100 (in an update, the id the expected
+    // ball had). Balls that share a number are duplicates, listed on the conflict card with an ordinal each.
+    val reviewedBalls = remember(displayedBallsWithIdentity) {
+        displayedBallsWithIdentity.map { (item, number) -> ReviewedBall(item.candidateId, number, item.ball.id) }
+    }
+    val expectedIdsByNumber = remember(expected) { expected?.balls?.groupBy({ it.number }, { it.id }).orEmpty() }
+    val reviewedIds = remember(reviewedBalls, expectedIdsByNumber) {
+        assignReviewedBallIds(reviewedBalls, expectedIdsByNumber)
+    }
+    val duplicates = remember(reviewedBalls, reviewedIds) { duplicateGroups(reviewedBalls, reviewedIds) }
+    // The offer belongs to the ball whose grid it is under: choosing another ball, or closing the panel, ends it.
+    LaunchedEffect(selectedCandidateId) {
+        if (swapOffer?.candidateId != selectedCandidateId) swapOffer = null
     }
     val latestRectified by rememberUpdatedState(lastValidRectified)
 
@@ -641,6 +675,7 @@ fun PhotoCaptureAndConfirmScreen(
         detectedBaseline = snapshot.detectedBaseline
         candidateNumberOverrides = snapshot.numberOverrides
         movedBallPositions = snapshot.movedBallPositions
+        swapOffer = null
         boxEditBefore = null
         if (selectedCandidateId !in snapshot.rawDetections.map { it.id }) selectedCandidateId = null
     }
@@ -715,18 +750,50 @@ fun PhotoCaptureAndConfirmScreen(
         val oldNumber = shown.firstOrNull { (item, _) -> item.candidateId == candidateId }?.second ?: return
         if (oldNumber == newNumber) return
         val before = currentSnapshot()
-        candidateNumberOverrides = reassignWithUniqueSwap(
-            identifiedBalls = baseIdentified,
-            currentOverrides = candidateNumberOverrides,
-            targetCandidateId = candidateId,
-            newNumber = newNumber,
+        // Only this ball changes; a number another ball has is simply used twice, and Swap instead is offered.
+        candidateNumberOverrides = numberOverridesWith(
+            detectedNumbers = baseIdentified.associate { it.candidateId to it.ball.number },
+            overrides = candidateNumberOverrides,
+            candidateId = candidateId,
+            number = newNumber,
         )
-        val sharedNow = shown.any { (item, _) ->
-            item.candidateId != candidateId && (candidateNumberOverrides[item.candidateId] ?: item.ball.number) == newNumber
-        }
+        val other = shown
+            .filter { (item, number) -> item.candidateId != candidateId && number == newNumber }
+            .minByOrNull { (item, _) -> reviewedIds[item.candidateId] ?: Int.MAX_VALUE }
+            ?.first
         recordEdit("changed ${photoBallName(oldNumber)} to ${if (newNumber == 0) "the cue ball" else "#$newNumber"}", before)
-        statusMessage = PhotoReviewMessages.numberChanged(oldNumber, newNumber, sharedNow)
+        statusMessage = PhotoReviewMessages.numberChanged(oldNumber, newNumber, other != null)
+        swapOffer = other?.let { SwapOffer(candidateId, it.candidateId, oldNumber, newNumber) }
     }
+
+    // Swap instead: the other ball takes the number this ball had. One history entry, like any number change.
+    fun handleSwapInstead() {
+        val offer = swapOffer ?: return
+        val baseIdentified = activeRectification?.identifiedBalls ?: return
+        val shown = displayedBallsWithIdentity
+        val otherNow = shown.firstOrNull { (item, _) -> item.candidateId == offer.otherCandidateId }?.second
+        swapOffer = null
+        if (otherNow != offer.newNumber) return
+        val before = currentSnapshot()
+        candidateNumberOverrides = numberOverridesWith(
+            detectedNumbers = baseIdentified.associate { it.candidateId to it.ball.number },
+            overrides = candidateNumberOverrides,
+            candidateId = offer.otherCandidateId,
+            number = offer.oldNumber,
+        )
+        val stillShared = shown.any { (item, number) ->
+            item.candidateId != offer.otherCandidateId && item.candidateId != offer.candidateId && number == offer.oldNumber
+        }
+        recordEdit("swapped ${photoBallName(offer.newNumber)} and ${photoBallName(offer.oldNumber)}", before)
+        statusMessage = PhotoReviewMessages.numberChanged(offer.newNumber, offer.oldNumber, stillShared)
+    }
+
+    val duplicateUi = DuplicateReviewUi(
+        ordinals = duplicateOrdinals(duplicates),
+        numbers = reviewedBalls.associate { it.candidateId to it.number },
+        swapOffer = swapOffer,
+        onSwapInstead = { handleSwapInstead() },
+    )
 
     fun handleCornerDragStart(index: Int) {
         if (boxEditBefore == null) boxEditBefore = currentSnapshot()
@@ -860,14 +927,12 @@ fun PhotoCaptureAndConfirmScreen(
 
     // A ball dragged on the table view: it stays on the playing surface and clear of the other balls. The drag is one
     // history entry, written when it ends.
-    fun handleTableBallMove(ballNumber: Int, newPosition: Vec2) {
+    fun handleTableBallMove(ballId: Int, newPosition: Vec2) {
         val view = latestRectified ?: return
         val shown = displayedBallsWithIdentity
         fun positionOf(item: IdentifiedBallResult) = movedBallPositions[item.candidateId] ?: item.ball.position
-        val candidateId = tableDrag.candidateId ?: shown
-            .filter { (_, number) -> number == ballNumber }
-            .minByOrNull { (item, _) -> positionOf(item).distanceTo(newPosition) }
-            ?.first?.candidateId
+        val candidateId = tableDrag.candidateId
+            ?: reviewedIds.entries.firstOrNull { it.value == ballId }?.key
             ?: return
         if (tableDrag.candidateId == null) {
             tableDrag.candidateId = candidateId
@@ -896,17 +961,18 @@ fun PhotoCaptureAndConfirmScreen(
         recordEdit("moved ${if (number != null) photoBallName(number) else "a ball"}", before)
     }
 
-    val finalLayout = remember(activeRectification, displayedBallsWithIdentity, movedBallPositions) {
+    val finalLayout = remember(activeRectification, displayedBallsWithIdentity, movedBallPositions, reviewedIds) {
         val base = activeRectification
         if (base == null) {
             TableLayout(table = selectedPhoto.tableSpec, balls = emptyList())
         } else {
             val updatedBalls = displayedBallsWithIdentity.map { (item, effectiveNum) ->
                 val position = movedBallPositions[item.candidateId] ?: item.ball.position
-                if (effectiveNum == item.ball.number && position == item.ball.position) {
+                val id = reviewedIds[item.candidateId] ?: effectiveNum
+                if (effectiveNum == item.ball.number && position == item.ball.position && id == item.ball.id) {
                     item.ball
                 } else {
-                    item.ball.copy(number = effectiveNum, position = position)
+                    item.ball.copy(number = effectiveNum, position = position, id = id)
                 }
             }
             base.layout.copy(balls = updatedBalls)
@@ -978,6 +1044,26 @@ fun PhotoCaptureAndConfirmScreen(
             ballSet = activeBallSet,
         )
     }
+
+    // Duplicates: a second cue ball always blocks; in an update the game is known, so a duplicate it cannot plan blocks
+    // here; other duplicates ask once (Keep duplicate numbers?). In a new table the game is judged on Step 3.
+    val cueBallCount = finalLayout.balls.count { it.isCueBall }
+    val objectDuplicates = duplicates.filter { it.number != 0 }
+    val updateBlockingDuplicate = if (isUpdate) gameBlockingDuplicate(duplicates, lastPlayedGameType) else null
+    val duplicateBlockedLine = when {
+        cueBallCount > 1 -> PhotoDuplicateWords.cueBallsLine(cueBallCount)
+        updateBlockingDuplicate != null -> PhotoDuplicateWords.updateBlockedLine(
+            updateBlockingDuplicate.number,
+            updateBlockingDuplicate.count,
+            lastPlayedGameType,
+            activeBallSet,
+        )
+        else -> null
+    }
+    val conflictLines = duplicates.map { group ->
+        group.number to PhotoDuplicateWords.conflictLine(group, lastPlayedGameType.takeIf { isUpdate }, activeBallSet)
+    }
+    val stepThreeDuplicate = gameBlockingDuplicate(duplicates, candidateGameType)
 
     // The photo view is at most 60 % of the height of the screen this fills.
     var viewportHeightPx by remember { mutableIntStateOf(0) }
@@ -1297,6 +1383,7 @@ fun PhotoCaptureAndConfirmScreen(
                     selectedCandidateId = selectedCandidateId,
                     balls = ballMarks,
                     displayedBalls = displayedBallsWithIdentity,
+                    duplicateUi = duplicateUi,
                     ballSet = activeBallSet,
                     qualityReport = qualityReport,
                     isQuadGeometryInvalid = isQuadGeometryInvalid,
@@ -1347,7 +1434,20 @@ fun PhotoCaptureAndConfirmScreen(
                         ballSet = activeBallSet,
                         displayMode = displayMode,
                         isDraggingBall = isTableBallDragging,
-                        onMoveBall = { number, position -> handleTableBallMove(number, position) },
+                        reviewedIds = reviewedIds,
+                        duplicateUi = duplicateUi,
+                        conflictLines = conflictLines,
+                        conflictBlocks = duplicateBlockedLine != null,
+                        conflictCardModifier = Modifier.bringIntoViewRequester(conflictCardRequester),
+                        fixRequest = fixRequest,
+                        onFixDuplicate = { number ->
+                            val later = duplicates.firstOrNull { it.number == number }?.candidateIds?.lastOrNull()
+                            if (later != null) {
+                                selectedCandidateId = later
+                                fixRequest = later to ((fixRequest?.second ?: 0) + 1)
+                            }
+                        },
+                        onMoveBall = { ballId, position -> handleTableBallMove(ballId, position) },
                         onDragStateChanged = { dragging -> handleTableDragStateChanged(dragging) },
                         onToggleReassignCandidate = { candidateId ->
                             selectedCandidateId = if (selectedCandidateId == candidateId) null else candidateId
@@ -1364,7 +1464,7 @@ fun PhotoCaptureAndConfirmScreen(
                     MissingBallsCard(
                         missingBalls = missingBalls,
                         choices = missingBallChoices,
-                        onChoose = { number, choice -> missingBallChoices = missingBallChoices + (number to choice) },
+                        onChoose = { ballId, choice -> missingBallChoices = missingBallChoices + (ballId to choice) },
                     )
                 }
 
@@ -1406,12 +1506,39 @@ fun PhotoCaptureAndConfirmScreen(
                     }
                 }
 
-                sharedNumbersReason?.let { reason ->
-                    Text(
-                        text = "⚠ $reason",
-                        color = RunoutColors.DangerCoral,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.fillMaxWidth(),
+                duplicateBlockedLine?.let { line -> DuplicateBlockedLine(line) }
+                // Going on: straight on without duplicates or with the ones already kept, else ask once.
+                fun goOn() {
+                    if (isUpdate) {
+                        val settled = settledUpdateLayout ?: return
+                        importedRawFrame?.let { frame ->
+                            onScanCornersUsed(ScanCorners(overriddenQuadCornersPx, frame.width, frame.height))
+                        }
+                        val offTable = expected?.let { ballsAnsweredOffTable(finalLayout, it, missingBallChoices) }.orEmpty()
+                        onUpdatedLayout(settled, offTable)
+                    } else {
+                        wizardStep = PhotoWizardStep.CONFIRM_GAME
+                    }
+                }
+                fun next() {
+                    if (objectDuplicates.isNotEmpty() && keptDuplicates != objectDuplicates) {
+                        showKeepDuplicatesDialog = true
+                    } else {
+                        goOn()
+                    }
+                }
+                if (showKeepDuplicatesDialog && objectDuplicates.isNotEmpty()) {
+                    KeepDuplicateNumbersDialog(
+                        groups = objectDuplicates,
+                        onKeep = {
+                            keptDuplicates = objectDuplicates
+                            showKeepDuplicatesDialog = false
+                            goOn()
+                        },
+                        onFix = {
+                            showKeepDuplicatesDialog = false
+                            coroutineScope.launch { conflictCardRequester.bringIntoView() }
+                        },
                     )
                 }
                 Row(
@@ -1428,16 +1555,9 @@ fun PhotoCaptureAndConfirmScreen(
                     }
                     if (isUpdate) {
                         Button(
-                            onClick = {
-                                val settled = settledUpdateLayout ?: return@Button
-                                importedRawFrame?.let { frame ->
-                                    onScanCornersUsed(ScanCorners(overriddenQuadCornersPx, frame.width, frame.height))
-                                }
-                                val offTable = expected?.let { ballsAnsweredOffTable(finalLayout, it, missingBallChoices) }.orEmpty()
-                                onUpdatedLayout(settled, offTable)
-                            },
+                            onClick = { next() },
                             enabled = activeRectification != null && !isQuadGeometryInvalid && settledUpdateLayout != null &&
-                                !isRedetectingBalls && !isRescanningArea && sharedNumbersReason == null,
+                                !isRedetectingBalls && !isRescanningArea && duplicateBlockedLine == null,
                             modifier = Modifier
                                 .weight(2f)
                                 .height(52.dp),
@@ -1446,9 +1566,9 @@ fun PhotoCaptureAndConfirmScreen(
                         }
                     } else {
                         Button(
-                            onClick = { wizardStep = PhotoWizardStep.CONFIRM_GAME },
+                            onClick = { next() },
                             enabled = activeRectification != null && !isQuadGeometryInvalid &&
-                                !isRedetectingBalls && !isRescanningArea && sharedNumbersReason == null,
+                                !isRedetectingBalls && !isRescanningArea && duplicateBlockedLine == null,
                             modifier = Modifier
                                 .weight(2f)
                                 .height(52.dp),
@@ -1466,6 +1586,10 @@ fun PhotoCaptureAndConfirmScreen(
                     selectedEightBallGroup = activeEightBallGroup,
                     ballSet = activeBallSet,
                     planningReadiness = planningReadiness,
+                    duplicateBlock = stepThreeDuplicate?.let { group ->
+                        PhotoDuplicateWords.stepThreeTitle(group.number, group.count) to
+                            PhotoDuplicateWords.stepThreeBody(group.number, candidateGameType, activeBallSet)
+                    },
                     onSelectVariant = { variant ->
                         selectedVariantOverride = variant
                     },
@@ -1473,6 +1597,7 @@ fun PhotoCaptureAndConfirmScreen(
                         confirmedEightBallGroup = group
                     },
                     canConfirm = activeRectification != null && !isQuadGeometryInvalid &&
+                        stepThreeDuplicate == null && cueBallCount <= 1 &&
                         (planningReadiness.isReady || planningReadiness.missingBallNumbers.isNotEmpty()),
                     onConfirm = {
                         importedRawFrame?.let { frame ->
@@ -2105,6 +2230,7 @@ private fun InteractiveFramingGuideCard(
     selectedCandidateId: Int?,
     balls: List<PhotoBallMark>,
     displayedBalls: List<Pair<IdentifiedBallResult, Int>>,
+    duplicateUi: DuplicateReviewUi,
     ballSet: BallSetProfile,
     qualityReport: CaptureQualityReport,
     isQuadGeometryInvalid: Boolean,
@@ -2281,8 +2407,12 @@ private fun InteractiveFramingGuideCard(
                 val rawCand = photo.rawDetections.firstOrNull { it.id == selectedItem.candidateId }
                 PhotoBallPanel(
                     number = effectiveNum,
+                    ordinal = duplicateUi.ordinals[selectedItem.candidateId],
                     colourSeen = rawCand?.dominantColor?.name?.lowercase(),
                     ballSet = ballSet,
+                    takenNumbers = duplicateUi.takenNumbersFor(selectedItem.candidateId),
+                    swapOffer = duplicateUi.swapOfferFor(selectedItem.candidateId),
+                    onSwapInstead = duplicateUi.onSwapInstead,
                     onRemove = { onDeleteBallCandidate(selectedItem.candidateId) },
                     onDone = { onSelectBallCandidate(null) },
                     onSelectNumber = { num -> onReassignBallNumber(selectedItem.candidateId, num) },
@@ -2623,7 +2753,7 @@ private fun DrawScope.drawTableBoxCornerDiagram(textMeasurer: TextMeasurer, labe
 internal fun MissingBallsCard(
     missingBalls: List<Ball>,
     choices: Map<Int, MissingBallChoice>,
-    onChoose: (ballNumber: Int, choice: MissingBallChoice) -> Unit,
+    onChoose: (ballId: Int, choice: MissingBallChoice) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -2639,9 +2769,9 @@ internal fun MissingBallsCard(
             verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Card),
         ) {
             missingBalls.forEach { ball ->
-                key(ball.number) {
+                key(ball.id) {
                     val name = if (ball.isCueBall) "Cue ball" else "Ball #${ball.number}"
-                    val choice = choices[ball.number]
+                    val choice = choices[ball.id]
                     Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
                         Text(
                             text = "$name: $MISSING_BALL_QUESTION",
@@ -2660,7 +2790,7 @@ internal fun MissingBallsCard(
                             ).forEach { (option, label) ->
                                 FilterChip(
                                     selected = choice == option,
-                                    onClick = { onChoose(ball.number, option) },
+                                    onClick = { onChoose(ball.id, option) },
                                     modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
                                     label = { Text(label) },
                                 )
@@ -2669,7 +2799,7 @@ internal fun MissingBallsCard(
                     }
                 }
             }
-            if (missingBalls.any { it.number !in choices }) {
+            if (missingBalls.any { it.id !in choices }) {
                 Text(
                     text = "Choose for each ball before using this table.",
                     style = MaterialTheme.typography.labelSmall,
@@ -2689,6 +2819,7 @@ internal const val POTTED_MISSING_BALL_TEXT: String = "It was potted"
 /** The answer that takes an expected ball the photo did not show off the table because it left the table. */
 internal const val OFF_TABLE_MISSING_BALL_TEXT: String = "Off the table"
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RectificationAndIdentityCard(
     rectification: VisionRectificationResult,
@@ -2699,16 +2830,26 @@ private fun RectificationAndIdentityCard(
     activeReassignCandidateId: Int?,
     ballSet: BallSetProfile,
     isDraggingBall: Boolean,
-    onMoveBall: (ballNumber: Int, newPosition: Vec2) -> Unit,
+    onMoveBall: (ballId: Int, newPosition: Vec2) -> Unit,
     onDragStateChanged: (isDragging: Boolean) -> Unit,
     onToggleReassignCandidate: (Int) -> Unit,
     onReassignBallNumber: (candidateId: Int, newNumber: Int) -> Unit,
     onDeleteBallCandidate: (candidateId: Int) -> Unit,
     displayMode: AppDisplayMode = AppDisplayMode.PRO,
+    reviewedIds: Map<Int, Int> = emptyMap(),
+    duplicateUi: DuplicateReviewUi = DuplicateReviewUi.NONE,
+    conflictLines: List<Pair<Int, String>> = emptyList(),
+    conflictBlocks: Boolean = false,
+    conflictCardModifier: Modifier = Modifier,
+    fixRequest: Pair<Int, Int>? = null,
+    onFixDuplicate: (number: Int) -> Unit = {},
 ) {
     val errorOnTarget = medianErrorMm <= TARGET_MEDIAN_ERROR_MM
-    val sortedDisplayed = remember(displayedBalls) {
-        displayedBalls.sortedBy { (_, num) -> num }
+    // By number, balls that share a number together in id order.
+    val sortedDisplayed = remember(displayedBalls, reviewedIds) {
+        displayedBalls.sortedWith(
+            compareBy<Pair<IdentifiedBallResult, Int>>({ (_, num) -> num }, { (item, _) -> reviewedIds[item.candidateId] ?: 0 }),
+        )
     }
 
     Card(
@@ -2730,6 +2871,15 @@ private fun RectificationAndIdentityCard(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
+
+            if (conflictLines.isNotEmpty()) {
+                DuplicateConflictCard(
+                    lines = conflictLines,
+                    blocking = conflictBlocks,
+                    onFix = onFixDuplicate,
+                    modifier = conflictCardModifier,
+                )
+            }
 
             // The top-down table is where balls move: a drag with the magnifier.
             PoolTableCanvas(
@@ -2810,6 +2960,11 @@ private fun RectificationAndIdentityCard(
                     val isOverridden = effectiveNumber != item.ball.number
                     val isExpanded = activeReassignCandidateId == item.candidateId
                     val confidencePct = (item.identificationConfidence * 100.0).roundToInt()
+                    val ordinal = duplicateUi.ordinals[item.candidateId]
+                    val rowRequester = remember { BringIntoViewRequester() }
+                    LaunchedEffect(fixRequest) {
+                        if (fixRequest?.first == item.candidateId) rowRequester.bringIntoView()
+                    }
 
                     val cardBorder = when {
                         isExpanded -> MaterialTheme.colorScheme.primary
@@ -2826,6 +2981,7 @@ private fun RectificationAndIdentityCard(
                     SwipeToRemoveBallRow(
                         candidateId = item.candidateId,
                         onRemove = { onDeleteBallCandidate(item.candidateId) },
+                        modifier = Modifier.bringIntoViewRequester(rowRequester),
                     ) { isSwipeActive ->
                         Box(
                             modifier = Modifier
@@ -2867,7 +3023,7 @@ private fun RectificationAndIdentityCard(
                                                 ballSet = ballSet,
                                             )
                                             Column {
-                                                val title = photoBallTitle(effectiveNumber)
+                                                val title = photoBallTitle(effectiveNumber, ordinal)
                                                 val overrideNote = if (isOverridden) {
                                                     " · detected as #${item.ball.number}"
                                                 } else {
@@ -2893,6 +3049,21 @@ private fun RectificationAndIdentityCard(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
+                                            if (ordinal != null) {
+                                                val duplicateColour = if (effectiveNumber == 0) RunoutColors.DangerCoral else WarningAmberColor
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = duplicateColour.copy(alpha = 0.22f),
+                                                ) {
+                                                    Text(
+                                                        text = "Duplicate",
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = duplicateColour,
+                                                    )
+                                                }
+                                            }
                                             if (item.needsUserReview) {
                                                 Surface(
                                                     shape = RoundedCornerShape(6.dp),
@@ -2939,7 +3110,7 @@ private fun RectificationAndIdentityCard(
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 Text(
-                                                    text = "Assign number (Cue or 1–15; active numbers swap):",
+                                                    text = PhotoDuplicateWords.GRID_HINT,
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.weight(1f),
@@ -2952,7 +3123,11 @@ private fun RectificationAndIdentityCard(
                                                 selectedNumber = effectiveNumber,
                                                 ballSet = ballSet,
                                                 onSelectNumber = { num -> onReassignBallNumber(item.candidateId, num) },
+                                                takenNumbers = duplicateUi.takenNumbersFor(item.candidateId),
                                             )
+                                            duplicateUi.swapOfferFor(item.candidateId)?.let { offer ->
+                                                SwapInsteadLine(offer = offer, onSwap = duplicateUi.onSwapInstead)
+                                            }
                                         }
                                     }
                                 }
@@ -2998,6 +3173,7 @@ private const val BALL_LIST_HINT = "Drag a ball to move it. Tap a ball to change
 private fun SwipeToRemoveBallRow(
     candidateId: Int,
     onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
     content: @Composable (isSwipeActive: Boolean) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -3040,7 +3216,7 @@ private fun SwipeToRemoveBallRow(
     )
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .onSizeChanged { rowWidthPx = it.width.toFloat() },
@@ -3160,6 +3336,7 @@ internal fun BallNumberSelectionGrid(
     selectedNumber: Int,
     ballSet: BallSetProfile,
     onSelectNumber: (Int) -> Unit,
+    takenNumbers: Set<Int> = emptySet(),
 ) {
     val allNumbers = remember { listOf(0) + (1..15).toList() }
     val centeredLineStyle = remember {
@@ -3176,11 +3353,20 @@ internal fun BallNumberSelectionGrid(
             ) {
                 rowNumbers.forEach { number ->
                     val isCurrent = number == selectedNumber
+                    // A number another ball has: a dot at the top right; choosing it keeps both balls.
+                    val isTaken = !isCurrent && number in takenNumbers
+                    Box(modifier = Modifier.weight(1f)) {
                     Surface(
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { onSelectNumber(number) },
+                            .clickable { onSelectNumber(number) }
+                            .semantics {
+                                when {
+                                    isCurrent -> stateDescription = "selected"
+                                    isTaken -> stateDescription = "already on the table"
+                                }
+                            },
                         shape = RoundedCornerShape(8.dp),
                         color = if (isCurrent) {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
@@ -3222,6 +3408,16 @@ internal fun BallNumberSelectionGrid(
                             )
                         }
                     }
+                    if (isTaken) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(4.dp)
+                                .size(6.dp)
+                                .background(RunoutColors.TextSecondary, CircleShape),
+                        )
+                    }
+                    }
                 }
             }
         }
@@ -3251,6 +3447,7 @@ private fun GameTypeConfirmationCard(
     onSelectEightBallGroup: (EightBallGroup) -> Unit,
     canConfirm: Boolean,
     onConfirm: () -> Unit,
+    duplicateBlock: Pair<String, String>? = null,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -3373,7 +3570,10 @@ private fun GameTypeConfirmationCard(
                 }
             }
 
-            if (!planningReadiness.isReady) {
+            if (duplicateBlock != null) {
+                // The chosen game cannot be planned with a number on two balls; another game may be.
+                StepThreeDuplicateCard(title = duplicateBlock.first, body = duplicateBlock.second)
+            } else if (!planningReadiness.isReady) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
@@ -3402,7 +3602,7 @@ private fun GameTypeConfirmationCard(
             }
 
             val confirmLabel = when {
-                planningReadiness.isReady -> "Confirm & Start Planning"
+                planningReadiness.isReady || duplicateBlock != null -> "Confirm & Start Planning"
                 planningReadiness.missingBallNumbers.isNotEmpty() ->
                     "Open in Table Editor (Planning Paused)"
                 else -> "Select Your 8-Ball Group Above"
@@ -3420,37 +3620,6 @@ private fun GameTypeConfirmationCard(
             }
         }
     }
-}
-
-private fun reassignWithUniqueSwap(
-    identifiedBalls: List<IdentifiedBallResult>,
-    currentOverrides: Map<Int, Int>,
-    targetCandidateId: Int,
-    newNumber: Int,
-): Map<Int, Int> {
-    val targetOriginal = identifiedBalls.firstOrNull { it.candidateId == targetCandidateId }
-        ?: return currentOverrides
-    val currentTargetNumber = currentOverrides[targetCandidateId] ?: targetOriginal.ball.number
-    if (currentTargetNumber == newNumber) return currentOverrides
-
-    val updated = currentOverrides.toMutableMap()
-    val occupant = identifiedBalls.firstOrNull { item ->
-        item.candidateId != targetCandidateId &&
-            (updated[item.candidateId] ?: item.ball.number) == newNumber
-    }
-
-    updated[targetCandidateId] = newNumber
-    if (occupant != null) {
-        updated[occupant.candidateId] = currentTargetNumber
-    }
-
-    // Drop entries that match their original unedited number
-    identifiedBalls.forEach { item ->
-        if (updated[item.candidateId] == item.ball.number) {
-            updated.remove(item.candidateId)
-        }
-    }
-    return updated
 }
 
 private fun formatFrozenBallStatus(status: FrozenBallStatus): String {

@@ -71,7 +71,8 @@ data class HeatZoneCell(
  * Spatial position-value grid over the playing surface for the next one to three target balls.
  *
  * The grid spans `cols x rows` equal cells over `0..lengthMeters` by `0..widthMeters`; [cells] are stored
- * row-major (`index = row * cols + col`).
+ * row-major (`index = row * cols + col`). [targetBallIds] are the target balls' [com.runout.engine.model.Ball.id]s, in
+ * the order of [targetBallNumbers].
  */
 class HeatZoneMap(
     val table: TableSpec,
@@ -79,6 +80,7 @@ class HeatZoneMap(
     val cols: Int,
     val rows: Int,
     val cells: List<HeatZoneCell>,
+    val targetBallIds: List<Int> = targetBallNumbers,
 ) {
     /**
      * Constant-time lookup of the value of the cell containing [positionMeters]. Positions outside the table
@@ -114,14 +116,15 @@ object HeatZoneGenerator {
         cols: Int = 16,
         rows: Int = 8,
         preferredPocketId: PocketId? = null,
+        targetBallIds: List<Int> = targetBallNumbers,
     ): HeatZoneMap {
         val table = layout.table
         val safeCols = cols.coerceAtLeast(1)
         val safeRows = rows.coerceAtLeast(1)
         val cueRadius = layout.cueBall()?.radiusMeters ?: table.ballRadiusMeters
         val objectBalls = layout.balls.filter { !it.isCueBall }
-        val primary = targetBallNumbers.firstOrNull()?.let { layout.ballByNumber(it) }
-        val secondary = targetBallNumbers.getOrNull(1)?.let { layout.ballByNumber(it) }
+        val primary = targetBallIds.firstOrNull()?.let { layout.ballById(it) }
+        val secondary = targetBallIds.getOrNull(1)?.let { layout.ballById(it) }
         val windows = PocketEntry.Cache.shared(table)
 
         val primaryVisibilities = if (primary != null) {
@@ -173,6 +176,7 @@ object HeatZoneGenerator {
             cols = safeCols,
             rows = safeRows,
             cells = cells,
+            targetBallIds = targetBallIds,
         )
     }
 
@@ -194,7 +198,7 @@ object HeatZoneGenerator {
         val objToPocket = (pocketAim - targetBall.position).normalized()
         val contactDist = cueRadius + targetBall.radiusMeters
         val ghostCenter = targetBall.position - objToPocket * contactDist
-        val obstacles = layout.balls.filter { !it.isCueBall && it.number != targetBall.number }
+        val obstacles = layout.balls.filter { !it.isCueBall && it.id != targetBall.id }
 
         val pocketPathClear = GhostBallAiming.isSegmentClear(
             start = targetBall.position,

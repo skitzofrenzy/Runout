@@ -70,7 +70,7 @@ object EffectiveSpeedRatioEstimator {
         val planned = record.planned
         val layout = record.layoutBefore.toLayout(table)
         val cue = layout.cueBall() ?: return null
-        val target = layout.ballByNumber(planned.targetBall) ?: return null
+        val target = layout.ballById(planned.targetBallId) ?: return null
         val pocket = record.plannedPocket(table) ?: return null
         val aim = GhostBallAiming.computeAimGeometry(cue, target, pocket, layout.balls)
         if (!aim.isShotPlayable) return null

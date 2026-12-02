@@ -106,7 +106,7 @@ internal fun FullscreenTableScreen(
     playablePockets: List<PocketId>,
     customPocketOverride: PocketId?,
     onSelectPocketOverride: (PocketId?) -> Unit,
-    onMoveBall: (ballNumber: Int, newPosition: Vec2) -> Unit,
+    onMoveBall: (ballId: Int, newPosition: Vec2) -> Unit,
     onDragStateChanged: (Boolean) -> Unit,
     onPrevStep: () -> Unit,
     onNextStep: () -> Unit,

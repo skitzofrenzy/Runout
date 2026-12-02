@@ -96,7 +96,7 @@ object GhostBallAiming {
             targetReachable
 
         val obstacles = otherBalls.filter {
-            it.number != cueBall.number && it.number != objectBall.number
+            it.id != cueBall.id && it.id != objectBall.id
         }
 
         val isCueToGhostClear = isSegmentClear(

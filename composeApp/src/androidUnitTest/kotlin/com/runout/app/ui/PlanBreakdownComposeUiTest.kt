@@ -185,6 +185,35 @@ class PlanBreakdownComposeUiTest {
     }
 
     @Test
+    fun twoBallsWithOneNumberGetARowEachAndOpenOneAtATime() {
+        // 8-Ball, solids, with a spare 3: both 3s are planned before the 8 and each has its own row.
+        val table = com.runout.engine.model.TableSpec.nineFootPool()
+        val r = table.ballRadiusMeters
+        fun ball(number: Int, x: Double, y: Double, id: Int = number) =
+            com.runout.engine.model.Ball(number, com.runout.engine.math.Vec2(x, y), r, id = id)
+        val layout = com.runout.engine.model.TableLayout(
+            table,
+            listOf(ball(0, 1.27, 0.635), ball(3, 2.30, 0.20), ball(3, 0.25, 1.05, id = 103), ball(8, 1.27, 1.05)),
+        )
+        val rules = com.runout.engine.model.GameRulesState(
+            com.runout.engine.model.GameType.EIGHT_BALL,
+            com.runout.engine.model.EightBallGroup.SOLIDS,
+        )
+        val twinPlan = RollingRunoutPlanner.start(layout, rules, level, horizon = 3)
+        val twinSteps = twinPlan.window!!.steps
+        assertEquals(setOf(3, 103), twinSteps.filter { it.targetBall.number == 3 }.map { it.targetBall.id }.toSet())
+        val request = PlanFiguresRequest(twinPlan, RunoutOdds.estimateWindow(twinPlan), level, null)
+        show(state(figures = PlanFiguresCalculator.initial(request), plan = twinPlan))
+
+        rowNode(3).assertExists()
+        rowNode(103).assertExists()
+        rowNode(3).performClick()
+        composeRule.waitForIdle()
+        assertEquals("Expanded", rowNode(3).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
+        assertEquals("Collapsed", rowNode(103).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
+    }
+
+    @Test
     fun anExpandedSimpleRowShowsAtMostFourLinesAPartInWords() {
         show(state())
         rowNode(steps.first().targetBall.number).performClick()

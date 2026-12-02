@@ -192,22 +192,22 @@ internal data class TableSession(
     }
 
     /**
-     * Ball [ballNumber] moved to [position], kept on the cloth and clear of other balls. [from] is the table the ball
+     * The ball whose id is [ballId] moved to [position], kept on the cloth and clear of other balls. [from] is the table the ball
      * was dragged on (a later shot of a plan, whose balls are where earlier shots left them) and [rulesAtFrom] the
      * rules there, which an accepted 8-ball shot may have changed; both default to the session's own.
      */
     fun moveBall(
-        ballNumber: Int,
+        ballId: Int,
         position: Vec2,
         from: TableLayout = layout,
         rulesAtFrom: GameRulesState = rules,
     ): TableSession = copy(
-        layout = SampleLayouts.moveBallSafely(from.copy(table = table), ballNumber, position),
+        layout = SampleLayouts.moveBallSafely(from.copy(table = table), ballId, position),
         rules = rulesAtFrom,
     )
 
     /**
-     * Ball [ballNumber] dragged to [position] on the table on screen, which becomes the session's table.
+     * The ball whose id is [ballId] dragged to [position] on the table on screen, which becomes the session's table.
      *
      * A drag applies to the table on screen and never brings back an earlier one. That table is this session's own,
      * unless [plan] is the rolling plan of this very table (planned from [layout] under [rules]; see
@@ -216,11 +216,11 @@ internal data class TableSession(
      * (an accepted 8-ball shot may have assigned the groups). A plan of any other table, or one with no accepted shot,
      * is ignored.
      */
-    fun moveBallOnScreen(ballNumber: Int, position: Vec2, plan: RollingPlanState?): TableSession {
+    fun moveBallOnScreen(ballId: Int, position: Vec2, plan: RollingPlanState?): TableSession {
         val focus = plan?.takeIf {
             it.acceptedSteps.isNotEmpty() && it.baseLayout == layout && it.baseRules == rules
-        } ?: return moveBall(ballNumber, position)
-        return moveBall(ballNumber, position, from = focus.focusLayout, rulesAtFrom = focus.focusRules)
+        } ?: return moveBall(ballId, position)
+        return moveBall(ballId, position, from = focus.focusLayout, rulesAtFrom = focus.focusRules)
     }
 
     /**

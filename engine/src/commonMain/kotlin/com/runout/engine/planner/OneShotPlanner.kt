@@ -90,7 +90,7 @@ object OneShotPlanner {
         val recommendations = mutableListOf<ShotRecommendation>()
 
         for (targetBall in legalTargets) {
-            val remainingBalls = layout.balls.filter { it.number != targetBall.number }
+            val remainingBalls = layout.balls.filter { it.id != targetBall.id }
             val remainingLayout = TableLayout(table, remainingBalls)
             val nextTargets = nextLegalTargetsAfterPotting(
                 remainingLayout = remainingLayout,

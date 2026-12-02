@@ -2,6 +2,14 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.13.0] - 2026-12-01
+
+### Added
+- **Two Balls With One Number:** Public tables sometimes have a spare ball from another set. The photo review now lets you keep two balls with the same number: they are listed as *Ball #3 · 1* and *Ball #3 · 2*, a card at the top says which numbers repeat with a **Fix** for each, and Next asks *Keep duplicate numbers?* once. In 8-Ball and Blackball each ball is planned as the number it shows: two 3s are two solids, and the 8 is on only when both are down. 9-Ball and 10-Ball need each number once, and a second cue ball or a second game ball always has to be changed or removed first.
+
+### Changed
+- **Changing a Number Changes One Ball:** Picking a number another ball already has no longer swaps the two balls' numbers; both keep it. **Swap instead**, under the number grid, does the swap when that is what you meant, and Undo takes back either.
+
 ## [0.12.0] - 2026-12-01
 
 ### Changed

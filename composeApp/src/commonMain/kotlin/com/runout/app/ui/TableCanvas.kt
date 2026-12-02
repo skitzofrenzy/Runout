@@ -443,7 +443,7 @@ fun PoolTableCanvas(
     selectedShot: ShotRecommendation?,
     modifier: Modifier = Modifier,
     ballSet: BallSetProfile = BallSetProfile.standardPool(),
-    onMoveBall: ((ballNumber: Int, newPosition: Vec2) -> Unit)? = null,
+    onMoveBall: ((ballId: Int, newPosition: Vec2) -> Unit)? = null,
     onDragStateChanged: ((isDragging: Boolean) -> Unit)? = null,
     visibleSpins: Set<CueBallSpinPreset> = CueBallSpinPreset.entries.toSet(),
     activeRunoutPlan: RunoutPlan? = null,
@@ -557,7 +557,7 @@ fun PoolTableCanvas(
     var zoomScale by remember { mutableStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var lastCanvasSize by remember { mutableStateOf(Size.Zero) }
-    var activeDraggedBallNumber by remember { mutableStateOf<Int?>(null) }
+    var activeDraggedBallId by remember { mutableStateOf<Int?>(null) }
     var activeDragCanvasPos by remember { mutableStateOf<Offset?>(null) }
 
     fun applyStepZoom(targetZoom: Float) {
@@ -667,10 +667,10 @@ fun PoolTableCanvas(
                         }
                         if (isBallDragging && maxSingleMovePx < touchSlop * 2.5f) {
                             if (hitBall != null && initialBallPosMeters != null) {
-                                latestOnMoveBall?.invoke(hitBall.number, initialBallPosMeters)
+                                latestOnMoveBall?.invoke(hitBall.id, initialBallPosMeters)
                             }
                             isBallDragging = false
-                            activeDraggedBallNumber = null
+                            activeDraggedBallId = null
                             activeDragCanvasPos = null
                             latestOnDragStateChanged?.invoke(false)
                         }
@@ -726,7 +726,7 @@ fun PoolTableCanvas(
                             if (isBallDragging || maxSingleMovePx > touchSlop) {
                                 if (!isBallDragging) {
                                     isBallDragging = true
-                                    activeDraggedBallNumber = hitBall.number
+                                    activeDraggedBallId = hitBall.id
                                     latestOnDragStateChanged?.invoke(true)
                                 }
                                 change.consume()
@@ -734,7 +734,7 @@ fun PoolTableCanvas(
                                 val curGeom = geometryFor(cSize.width, cSize.height, latestLayout.table)
                                 val target = ballStartScreen + (change.position - down.position)
                                 val baseOffset = screenToBaseCanvasOffset(target, cSize, zoomScale, panOffset)
-                                latestOnMoveBall?.invoke(hitBall.number, curGeom.toTableMeters(baseOffset))
+                                latestOnMoveBall?.invoke(hitBall.id, curGeom.toTableMeters(baseOffset))
                             }
                         } else if (zoomScale > 1.01f) {
                             if (maxSingleMovePx > touchSlop * 0.6f) {
@@ -752,7 +752,7 @@ fun PoolTableCanvas(
                 if (isBallDragging) {
                     dragWasActive = true
                     isBallDragging = false
-                    activeDraggedBallNumber = null
+                    activeDraggedBallId = null
                     activeDragCanvasPos = null
                     latestOnDragStateChanged?.invoke(false)
                 }
@@ -1098,13 +1098,13 @@ fun PoolTableCanvas(
         }
         val fontSizePx = (ballRadiusPx * 0.80f).coerceAtLeast(6f)
         val fontSizeSp = with(density) { fontSizePx.toSp() }
-        val targetBallNumber = if (!isDraggingBall) {
-            focusedStep?.targetBall?.number ?: selectedShot?.targetBall?.number
+        val targetBallId = if (!isDraggingBall) {
+            focusedStep?.targetBall?.id ?: selectedShot?.targetBall?.id
         } else {
             null
         }
         for (ball in layout.balls) {
-            val isTargetBall = ball.number == targetBallNumber
+            val isTargetBall = ball.id == targetBallId
             val isCueSelected = highlightCueBall && ball.isCueBall
             drawPoolBall(
                 ball = ball,
@@ -1165,10 +1165,10 @@ fun PoolTableCanvas(
             renderZoomedTableScene()
 
             // 9. Floating precision magnifying glass loupe while dragging a ball, or the cue ball stop, on the table
-            val dragNum = activeDraggedBallNumber
+            val dragNum = activeDraggedBallId
             val ghostSpot = stopGhost
             if (dragNum != null || ghostSpot != null) {
-                val draggedBall = layout.balls.firstOrNull { it.number == dragNum }
+                val draggedBall = layout.balls.firstOrNull { it.id == dragNum }
                 val focusPos = if (dragNum == null && ghostSpot != null) {
                     baseToScreenCanvasOffset(toCanvasOffset(ghostSpot), size, zoomScale, panOffset)
                 } else {
@@ -3229,12 +3229,12 @@ private fun resolveStepNextVisibility(
     val primaryStep = steps.getOrNull(activeIdx) ?: return null
     val postShotLayout = primaryStep.resultingLayout ?: TableLayout(
         table = layout.table,
-        balls = layout.balls.filter { it.number != primaryStep.targetBall.number },
+        balls = layout.balls.filter { it.id != primaryStep.targetBall.id },
     )
     val cueRadius = layout.table.ballRadiusMeters
     val nextStep = steps.getOrNull(activeIdx + 1)
     if (nextStep != null) {
-        val nextTarget = postShotLayout.ballByNumber(nextStep.targetBall.number) ?: nextStep.targetBall
+        val nextTarget = postShotLayout.ballById(nextStep.targetBall.id) ?: nextStep.targetBall
         val nextPocket = postShotLayout.table.pockets.firstOrNull { it.id == nextStep.pocketId } ?: return null
         return HeatZoneGenerator.computePocketVisibility(
             layout = postShotLayout,
@@ -3244,8 +3244,8 @@ private fun resolveStepNextVisibility(
         )
     }
 
-    val fallbackTargetNum = plan.nextBallHeatZone?.targetBallNumbers?.firstOrNull() ?: return null
-    val fallbackTarget = postShotLayout.ballByNumber(fallbackTargetNum) ?: return null
+    val fallbackTargetId = plan.nextBallHeatZone?.targetBallIds?.firstOrNull() ?: return null
+    val fallbackTarget = postShotLayout.ballById(fallbackTargetId) ?: return null
     val regions = postShotLayout.table.pockets.map { pocket ->
         HeatZoneGenerator.computePocketVisibility(
             layout = postShotLayout,

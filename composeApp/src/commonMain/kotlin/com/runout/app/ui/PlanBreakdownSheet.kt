@@ -59,8 +59,8 @@ internal const val PLAN_BREAKDOWN_SHEET_TAG: String = "plan-breakdown-sheet"
 internal const val PLAN_BREAKDOWN_LEVEL_TAG: String = "plan-breakdown-level"
 internal const val PLAN_BREAKDOWN_DONE_TAG: String = "plan-breakdown-done"
 
-/** The tag of the row of the shot with ball [ballNumber]. */
-internal fun planBreakdownRowTag(ballNumber: Int): String = "plan-breakdown-row-$ballNumber"
+/** The tag of the row of the shot with the ball whose id is [ballId] (its number, unless two balls share one). */
+internal fun planBreakdownRowTag(ballId: Int): String = "plan-breakdown-row-$ballId"
 
 /**
  * What the breakdown shows: the plan on screen and its figures. [figures] holds the window's steps, which are the rows.
@@ -108,9 +108,10 @@ internal fun PlanBreakdownContent(
     onOpenUnlock: () -> Unit,
 ) {
     val steps = state.figures.steps
-    // The rows that are open, by ball: they stay open while their ball is still in the plan.
+    // The rows that are open, by ball id (two balls can share a printed number): they stay open while their ball is
+    // still in the plan.
     var expanded by remember { mutableStateOf<Set<Int>>(emptySet()) }
-    val stillThere = steps.map { it.targetBall.number }.toSet()
+    val stillThere = steps.map { it.targetBall.id }.toSet()
     val open = expanded.filter { it in stillThere }.toSet()
     val toEndOfRack = state.figures.glance?.coversWholeRack != false
     Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.6f)) {
@@ -162,9 +163,9 @@ internal fun PlanBreakdownContent(
                     }
                 }
             }
-            items(steps, key = { it.targetBall.number }) { step ->
-                val ballNumber = step.targetBall.number
-                val isOpen = ballNumber in open
+            items(steps, key = { it.targetBall.id }) { step ->
+                val ballId = step.targetBall.id
+                val isOpen = ballId in open
                 HorizontalDivider(
                     modifier = Modifier.padding(horizontal = RunoutSpacing.Margin),
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
@@ -174,7 +175,7 @@ internal fun PlanBreakdownContent(
                     step = step,
                     onTable = step === steps.first(),
                     isOpen = isOpen,
-                    onToggle = { expanded = if (isOpen) open - ballNumber else open + ballNumber },
+                    onToggle = { expanded = if (isOpen) open - ballId else open + ballId },
                 )
             }
             if (toEndOfRack.not()) {
@@ -290,7 +291,7 @@ private fun ShotRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag(planBreakdownRowTag(step.targetBall.number))
+                .testTag(planBreakdownRowTag(step.targetBall.id))
                 .clickable(
                     onClickLabel = if (isOpen) "Hide details" else "Show details",
                     role = Role.Button,

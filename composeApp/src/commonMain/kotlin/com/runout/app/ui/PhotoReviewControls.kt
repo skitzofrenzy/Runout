@@ -321,10 +321,13 @@ private fun DrawScope.drawUndoRedoIcon(tint: Color, redo: Boolean) {
 
 /**
  * The panel under the photo strip while a ball is selected: its title, **Remove** and **Done**, one line on where it is
- * moved, and the number grid.
+ * moved, and the number grid, with **Swap instead** under it after a number another ball has was chosen.
  *
  * @param number The ball's number.
+ * @param ordinal The ball's ordinal when another ball has its number (the title reads "Ball #3 · 2"), or null.
  * @param colourSeen The colour the scan saw ("red"), or null.
+ * @param takenNumbers The numbers other balls carry, marked with a dot in the grid.
+ * @param swapOffer The pending **Swap instead** for this ball, or null.
  */
 @Composable
 internal fun PhotoBallPanel(
@@ -335,6 +338,10 @@ internal fun PhotoBallPanel(
     onDone: () -> Unit,
     onSelectNumber: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    ordinal: Int? = null,
+    takenNumbers: Set<Int> = emptySet(),
+    swapOffer: SwapOffer? = null,
+    onSwapInstead: () -> Unit = {},
 ) {
     Surface(
         modifier = modifier
@@ -357,7 +364,7 @@ internal fun PhotoBallPanel(
             ) {
                 MiniBallSwatch(ballNumber = number, ballSet = ballSet)
                 Text(
-                    text = photoBallTitle(number),
+                    text = photoBallTitle(number, ordinal),
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
@@ -382,11 +389,18 @@ internal fun PhotoBallPanel(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Text(
+                text = PhotoDuplicateWords.GRID_HINT,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             BallNumberSelectionGrid(
                 selectedNumber = number,
                 ballSet = ballSet,
                 onSelectNumber = onSelectNumber,
+                takenNumbers = takenNumbers,
             )
+            swapOffer?.let { offer -> SwapInsteadLine(offer = offer, onSwap = onSwapInstead) }
         }
     }
 }

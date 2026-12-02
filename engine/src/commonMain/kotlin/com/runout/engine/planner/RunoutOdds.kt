@@ -329,7 +329,7 @@ object RunoutOdds {
     private fun layoutAfter(step: PlannedShotStep, before: TableLayout): TableLayout =
         step.resultingLayout
             ?: step.uncertainty.postShotSimulation?.resultingLayout
-            ?: TableLayout(before.table, before.balls.filter { it.number != step.targetBall.number })
+            ?: TableLayout(before.table, before.balls.filter { it.id != step.targetBall.id })
 
     /**
      * `E_i` for [step]: the best make probability of the next shot, averaged over the landing cloud of [step]. `null`
@@ -552,7 +552,7 @@ object RunoutOdds {
         if (8 in dropped) {
             return if (legalNumbers == setOf(8)) ShotVerdict(true, true, rules) else stop
         }
-        val balls = dropped.mapNotNull { number -> before.ballByNumber(number) }
+        val balls = outcome.potted.mapNotNull { potted -> before.ballById(potted.ballId) }
         val chosen: Ball = when (rules.eightBallGroup) {
             EightBallGroup.SOLIDS -> balls.firstOrNull { it.isSolid }
             EightBallGroup.STRIPES -> balls.firstOrNull { it.isStripe }
@@ -628,7 +628,7 @@ object RunoutOdds {
      */
     private fun safetyStroke(advice: FallbackAdvice, layout: TableLayout, profile: PlayerProfile): Stroke? {
         val cue = layout.cueBall() ?: return null
-        val target = advice.targetBallNumbers.firstOrNull()?.let { layout.ballByNumber(it) } ?: return null
+        val target = advice.targetBallIds.firstOrNull()?.let { layout.ballById(it) } ?: return null
         val ghost = advice.lines.firstOrNull { it.role == FallbackLineRole.CUE_BALL }?.to ?: return null
         val direction = (target.position - ghost).normalized()
         val aim = GhostBallAiming.computeAimGeometryToPoint(

@@ -146,7 +146,7 @@ object ShotClassifier {
         } else {
             TableSpec.POOL_BALL_RADIUS_METERS
         }
-        val target = record.layoutBefore.spotOf(planned.targetBall)
+        val target = record.layoutBefore.spotById(planned.targetBallId)
         val alongRail = target != null &&
             isAlongRail(target.x, target.y, record.tableLengthMeters, record.tableWidthMeters, radius)
         return ShotType(

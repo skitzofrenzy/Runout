@@ -175,7 +175,7 @@ object RestTargetSolver {
         shouldStop: () -> Boolean = { false },
     ): RestTargetResult {
         val cue = layout.cueBall() ?: return RestTargetResult(emptyList(), reachable = false)
-        val targetBall = layout.ballByNumber(step.targetBall.number)
+        val targetBall = layout.ballById(step.targetBall.id)
             ?: return RestTargetResult(emptyList(), reachable = false)
         if (rules.legalTargetBalls(layout).none { it.number == targetBall.number }) {
             return RestTargetResult(emptyList(), reachable = false)

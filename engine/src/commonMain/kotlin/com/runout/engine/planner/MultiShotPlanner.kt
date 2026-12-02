@@ -340,6 +340,7 @@ object MultiShotPlanner {
         customFirstShotSpeedUnits: Double? = null,
         firstStepNumber: Int = 1,
         ruleSet: RuleSet = RuleSet.WPA,
+        customFirstShotTargetBallId: Int? = null,
         shouldStop: () -> Boolean = { false },
     ): List<RunoutPlan> = planRunoutWithStatus(
         layout = layout,
@@ -350,6 +351,7 @@ object MultiShotPlanner {
         customFirstShotTip = customFirstShotTip,
         customFirstShotSpeedScale = customFirstShotSpeedScale,
         customFirstShotTargetBallNumber = customFirstShotTargetBallNumber,
+        customFirstShotTargetBallId = customFirstShotTargetBallId,
         customFirstShotPocketId = customFirstShotPocketId,
         allowHighScratchFirstShot = allowHighScratchFirstShot,
         customFirstShotSpeedUnits = customFirstShotSpeedUnits,
@@ -362,7 +364,9 @@ object MultiShotPlanner {
      * Searches [horizonShots] shots ahead (`1..5`), or with [deepAnalysis] as many shots as there are object balls,
      * at most six, with a wider beam. The `customFirstShot*` arguments pin the first shot's tip, speed (player units;
      * [customFirstShotSpeedScale] is the older whole-number form, kept for source compatibility, and
-     * [customFirstShotSpeedUnits] wins when both are given), target or pocket. [allowHighScratchFirstShot] also searches
+     * [customFirstShotSpeedUnits] wins when both are given), target or pocket. The target is pinned by
+     * [customFirstShotTargetBallId] ([com.runout.engine.model.Ball.id], one ball even where a number is on the table
+     * twice) or, when that is `null`, by [customFirstShotTargetBallNumber]. [allowHighScratchFirstShot] also searches
      * a first shot that does not pot as planned or scratches (it then ranks below every plan that does).
      * [firstStepNumber] numbers the steps from a later shot. [ruleSet] is the rule set a miss is judged under (a legal
      * miss or a foul, [ShotUncertaintyResult.foulOnMissProbability]).
@@ -388,6 +392,7 @@ object MultiShotPlanner {
         customFirstShotSpeedUnits: Double? = null,
         firstStepNumber: Int = 1,
         ruleSet: RuleSet = RuleSet.WPA,
+        customFirstShotTargetBallId: Int? = null,
         shouldStop: () -> Boolean = { false },
     ): RunoutSearchResult {
         if (layout.cueBall() == null) return RunoutSearchResult(emptyList(), stopped = false)
@@ -412,7 +417,8 @@ object MultiShotPlanner {
             profile = playerProfile,
             customTip = customFirstShotTip,
             customSpeedUnits = resolvedCustomSpeedUnits,
-            customTargetBallNumber = customFirstShotTargetBallNumber,
+            customTargetBallId = customFirstShotTargetBallId,
+            customTargetBallNumber = customFirstShotTargetBallNumber.takeIf { customFirstShotTargetBallId == null },
             customPocketId = customFirstShotPocketId,
             allowHighScratchFirstShot = allowHighScratchFirstShot,
             firstStepNumber = firstStepNumber,
@@ -475,7 +481,7 @@ object MultiShotPlanner {
         val selected = mutableListOf<SearchNode>()
         for (node in ranked) {
             val first = node.steps.first()
-            if (seenFirstShots.add(first.targetBall.number to first.pocketId)) {
+            if (seenFirstShots.add(first.targetBall.id to first.pocketId)) {
                 selected += node
                 if (selected.size >= MAX_RETURNED_PLANS) break
             }
@@ -636,6 +642,7 @@ object MultiShotPlanner {
         val profile: PlayerProfile,
         val customTip: TipOffset?,
         val customSpeedUnits: Double?,
+        val customTargetBallId: Int?,
         val customTargetBallNumber: Int?,
         val customPocketId: PocketId?,
         val allowHighScratchFirstShot: Boolean,
@@ -707,7 +714,7 @@ object MultiShotPlanner {
         ): NextShot {
             if (targets.isEmpty() || !canRestAt(layout, point, cueRadius)) return NextShot.NONE
             val (at, cell) = evaluationPoint(layout, point, cueRadius)
-            val key = signature + "|" + targets.joinToString(",") { it.number.toString() }
+            val key = signature + "|" + targets.joinToString(",") { it.id.toString() }
             val grid = nextShotCache.getOrPut(key) { NextShotGrid() }
             if (cell != null && !grid.probability[cell].isNaN()) return NextShot(grid.probability[cell], grid.ball[cell])
             val value = bestPot(layout, targets, at, cueRadius)
@@ -765,11 +772,11 @@ object MultiShotPlanner {
     private fun layoutSignature(layout: TableLayout): String =
         layout.balls
             .filter { !it.isCueBall }
-            .sortedBy { it.number }
+            .sortedBy { it.id }
             .joinToString(",") { b ->
                 val gx = (b.position.x * 200.0).roundToInt()
                 val gy = (b.position.y * 200.0).roundToInt()
-                "${b.number}@${gx}_$gy"
+                "${b.id}:${b.number}@${gx}_$gy"
             }
 
     /**
@@ -815,13 +822,13 @@ object MultiShotPlanner {
         if (pots.isEmpty()) return LeafResult(0.0, null)
         pots.sortWith(
             compareByDescending<NextPot> { it.probability }
-                .thenBy { it.target.number }
+                .thenBy { it.target.id }
                 .thenBy { it.pocket.id.ordinal },
         )
 
         var best = LeafResult(0.0, null)
         for (pot in pots.take(LEAF_SHOTS_EXPANDED)) {
-            val after = TableLayout(table, layout.balls.filter { it.number != pot.target.number && !it.isCueBall })
+            val after = TableLayout(table, layout.balls.filter { it.id != pot.target.id && !it.isCueBall })
             val ballsAfter = if (isGameOver(rules, pot.target)) {
                 emptyList()
             } else {
@@ -907,7 +914,9 @@ object MultiShotPlanner {
         val legalTargets = node.rules.legalTargetBalls(node.layout)
         val legalFirstBallNumbers = legalTargets.mapTo(HashSet()) { it.number }
         val targets = legalTargets.let { legal ->
-            if (ply == 1 && context.customTargetBallNumber != null) {
+            if (ply == 1 && context.customTargetBallId != null) {
+                legal.filter { it.id == context.customTargetBallId }
+            } else if (ply == 1 && context.customTargetBallNumber != null) {
                 legal.filter { it.number == context.customTargetBallNumber }
             } else {
                 legal
@@ -954,7 +963,7 @@ object MultiShotPlanner {
         }
         pairs.sortWith(
             compareByDescending<PairCandidate> { it.makeBound }
-                .thenBy { it.target.number }
+                .thenBy { it.target.id }
                 .thenBy { it.pocket.id.ordinal },
         )
 
@@ -1035,10 +1044,10 @@ object MultiShotPlanner {
         }
         // Children in the order of the legal targets and the table's pockets, as if the pairs had been expanded in that
         // order: the beam's sort is stable, so this decides between children of exactly equal value.
-        val targetOrder = targets.withIndex().associate { (i, b) -> b.number to i }
+        val targetOrder = targets.withIndex().associate { (i, b) -> b.id to i }
         val pocketOrder = pockets.withIndex().associate { (i, p) -> p.id to i }
         val ordered = children.sortedWith(
-            compareBy<SearchNode> { targetOrder[it.steps.last().targetBall.number] ?: Int.MAX_VALUE }
+            compareBy<SearchNode> { targetOrder[it.steps.last().targetBall.id] ?: Int.MAX_VALUE }
                 .thenBy { pocketOrder[it.steps.last().pocketId] ?: Int.MAX_VALUE },
         )
         return Expansion(ordered, pruned)
@@ -1343,6 +1352,7 @@ object MultiShotPlanner {
             profile = profile,
             customTip = null,
             customSpeedUnits = null,
+            customTargetBallId = null,
             customTargetBallNumber = null,
             customPocketId = null,
             allowHighScratchFirstShot = false,
@@ -1611,6 +1621,8 @@ object MultiShotPlanner {
         val nextTargets: List<Ball>,
     )
 
+    // Correct only with one game ball on the table: a second one is refused before planning
+    // (PlanningReadinessValidator), so potting the game ball always ends the rack.
     private fun isGameOver(rules: GameRulesState, target: Ball): Boolean = when (rules.gameType) {
         GameType.EIGHT_BALL -> target.number == 8
         GameType.NINE_BALL -> target.number == 9
@@ -1661,7 +1673,7 @@ object MultiShotPlanner {
     ): AdvancedState {
         val baseLayout = simulation?.resultingLayout ?: TableLayout(
             table = layout.table,
-            balls = layout.balls.filter { it.number != target.number },
+            balls = layout.balls.filter { it.id != target.id },
         )
         val finalCuePos = settledCuePosition(baseLayout, cue.radiusMeters, landingPosition)
         val nextBalls = baseLayout.balls.map { if (it.isCueBall) it.copy(position = finalCuePos) else it }
@@ -1751,26 +1763,27 @@ object MultiShotPlanner {
         val hypotheticalAfterFirst = if (first.uncertainty.targetBallPotted) {
             first.resultingLayout ?: TableLayout(
                 initialLayout.table,
-                initialLayout.balls.filter { it.number != first.targetBall.number },
+                initialLayout.balls.filter { it.id != first.targetBall.id },
             )
         } else {
             val base = first.resultingLayout ?: initialLayout
-            TableLayout(base.table, base.balls.filter { it.number != first.targetBall.number })
+            TableLayout(base.table, base.balls.filter { it.id != first.targetBall.id })
         }
-        val targetNumbers = if (steps.size >= 2) {
-            steps.drop(1).take(2).map { it.targetBall.number }
+        val nextTargets = if (steps.size >= 2) {
+            steps.drop(1).take(2).map { it.targetBall }
         } else if (isGameOver(initialRules, first.targetBall)) {
             emptyList()
         } else {
             rulesAfterPotting(initialRules, first.targetBall)
                 .legalTargetBalls(hypotheticalAfterFirst)
                 .take(2)
-                .map { it.number }
         }
+        val targetNumbers = nextTargets.map { it.number }
         if (targetNumbers.isEmpty()) return null
         return HeatZoneGenerator.computeForNextBalls(
             layout = hypotheticalAfterFirst,
             targetBallNumbers = targetNumbers,
+            targetBallIds = nextTargets.map { it.id },
             playerProfile = playerProfile,
             cols = 32,
             rows = 16,

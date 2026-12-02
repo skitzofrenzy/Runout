@@ -347,7 +347,7 @@ class PhotoReviewComposeUiTest {
     }
 
     @Test
-    fun twoBallsWithOneNumberDisableNextUntilTheyAreUndone() {
+    fun aSecondCueBallDisablesNextUntilItIsUndone() {
         val photo = PhotoCaptureEvaluator.createCapturedPhotoFromRawFrame(
             id = "review_test",
             title = "t",
@@ -360,19 +360,25 @@ class PhotoReviewComposeUiTest {
         val before = ballCount()
         assertTrue("the photo has balls already", before > 0)
         composeRule.onNodeWithText(NEXT_CONFIRM_GAME_TEXT).performScrollTo().assertIsEnabled()
-        assertTrue(composeRule.onAllNodesWithText("to go on.", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithTag(PHOTO_DUPLICATE_BLOCK_TAG).fetchSemanticsNodes().isEmpty())
 
-        // Sixteen more balls than free numbers: the extra ones have to share numbers.
+        // Sixteen white balls more than there are free numbers: they share numbers, and white ones are cue balls.
         tapPhotoAt(emptyClothPoint(photo), photo)
         composeRule.waitUntil(timeoutMillis = 60_000L) { ballCount() == before + 16 }
         assertTrue(statusText().orEmpty().contains("Another ball is also"))
-        composeRule.onNodeWithText("to go on.", substring = true).performScrollTo()
+        composeRule.waitUntil(timeoutMillis = 30_000L) {
+            composeRule.onAllNodesWithTag(PHOTO_DUPLICATE_BLOCK_TAG).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("cue balls. Change one or remove it to go on.", substring = true).performScrollTo()
         composeRule.onNodeWithText(NEXT_CONFIRM_GAME_TEXT).assertIsNotEnabled()
+        composeRule.onNodeWithTag(PHOTO_CONFLICT_CARD_TAG).performScrollTo().assertExists()
 
         // Undo takes the whole tap back, and Next works again.
         composeRule.onNodeWithTag(PHOTO_UNDO_TAG).performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 30_000L) { ballCount() == before }
-        assertTrue(composeRule.onAllNodesWithText("to go on.", substring = true).fetchSemanticsNodes().isEmpty())
+        composeRule.waitUntil(timeoutMillis = 30_000L) {
+            composeRule.onAllNodesWithTag(PHOTO_DUPLICATE_BLOCK_TAG).fetchSemanticsNodes().isEmpty()
+        }
         composeRule.onNodeWithText(NEXT_CONFIRM_GAME_TEXT).performScrollTo().assertIsEnabled()
     }
 

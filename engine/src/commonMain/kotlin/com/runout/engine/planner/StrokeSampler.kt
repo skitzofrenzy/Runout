@@ -48,8 +48,8 @@ data class StrokeSample(
     val verticalTipError: Double,
 )
 
-/** An object ball that dropped, and the pocket it dropped in. */
-data class PottedBall(val ballNumber: Int, val pocketId: PocketId)
+/** An object ball that dropped, and the pocket it dropped in; [ballId] is its [com.runout.engine.model.Ball.id]. */
+data class PottedBall(val ballNumber: Int, val pocketId: PocketId, val ballId: Int = ballNumber)
 
 /**
  * What an executed stroke did to the table.
@@ -199,10 +199,10 @@ object StrokeSampler {
      */
     fun simulateExecuted(layout: TableLayout, rules: GameRulesState, stroke: Stroke): ExecutedOutcome {
         val cue = layout.cueBall() ?: return noContact(layout, scratched = false, simulation = null)
-        val intended = layout.ballByNumber(stroke.targetBall.number) ?: stroke.targetBall
+        val intended = layout.ballById(stroke.targetBall.id) ?: stroke.targetBall
         val line = stroke.aim.aimDirection
 
-        val first = ballMetFirst(layout, cue, line, intended.number, stroke.aim.cueToGhostDistanceMeters)
+        val first = ballMetFirst(layout, cue, line, intended.id, stroke.aim.cueToGhostDistanceMeters)
         val struck = first?.ball ?: intended
         val aim = first?.let { aimAt(stroke.aim, it.ball.position, it.ghost, it.objectDirection) } ?: stroke.aim
 
@@ -213,8 +213,8 @@ object StrokeSampler {
 
         val table = layout.table
         val potted = ArrayList<PottedBall>(2)
-        simulation.targetBallTrajectory?.pocketedIn?.let { potted += PottedBall(struck.number, it) }
-        for (path in simulation.disturbedBalls) path.pocketedIn?.let { potted += PottedBall(path.ballNumber, it) }
+        simulation.targetBallTrajectory?.pocketedIn?.let { potted += PottedBall(struck.number, it, struck.id) }
+        for (path in simulation.disturbedBalls) path.pocketedIn?.let { potted += PottedBall(path.ballNumber, it, path.ballId) }
         return ExecutedOutcome(
             firstContactBall = struck.number,
             legalFirstContact = rules.legalTargetBalls(layout).any { it.number == struck.number },
@@ -242,7 +242,7 @@ object StrokeSampler {
     internal class FirstBall(val ball: Ball, val ghost: Vec2, val objectDirection: Vec2)
 
     /**
-     * The object ball of [layout] other than ball [intendedNumber] that a cue ball leaving [cue]'s position along [line]
+     * The object ball of [layout] other than the ball whose id is [intendedId] that a cue ball leaving [cue]'s position along [line]
      * meets first, if it meets one before it has travelled [distanceToIntended] (the distance to its contact with the
      * intended ball), with the cue ball's centre at that contact ([FirstBall.ghost]) and the direction the struck ball
      * leaves in; `null` when the line is clear up to the intended ball. Ties within [FIRST_CONTACT_TIE_METERS] go to the
@@ -252,13 +252,13 @@ object StrokeSampler {
         layout: TableLayout,
         cue: Ball,
         line: Vec2,
-        intendedNumber: Int,
+        intendedId: Int,
         distanceToIntended: Double,
     ): FirstBall? {
         var first: FirstBall? = null
         var distance = distanceToIntended
         for (ball in layout.objectBalls()) {
-            if (ball.number == intendedNumber) continue
+            if (ball.id == intendedId) continue
             val (direction, ghost) = ExecutionErrorModel.objectBallDirectionForCueLine(
                 cue.position, ball.position, line, cue.radiusMeters + ball.radiusMeters,
             ) ?: continue

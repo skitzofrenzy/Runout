@@ -111,11 +111,11 @@ internal data class TableUpdateSession(
         get() = if (made) MultiShotPlanner.rulesAfterPotting(rulesBefore, step.targetBall) else rulesBefore
 
     /**
-     * [layout] with ball [ballNumber] moved to [position], kept on the table's playing surface (a pocket's mouth
-     * and shelf included, not past its fall edge) and clear of the other balls: see [SampleLayouts.moveBallSafely].
+     * [layout] with the ball whose id is [ballId] moved to [position], kept on the table's playing surface (a pocket's
+     * mouth and shelf included, not past its fall edge) and clear of the other balls: see [SampleLayouts.moveBallSafely].
      */
-    fun moveBall(ballNumber: Int, position: Vec2): TableUpdateSession =
-        copy(layout = SampleLayouts.moveBallSafely(layout, ballNumber, position))
+    fun moveBall(ballId: Int, position: Vec2): TableUpdateSession =
+        copy(layout = SampleLayouts.moveBallSafely(layout, ballId, position))
 
     /** [layout] changed by [edit] (a ball added or taken off through the Edit Balls tray); the table is kept as it is. */
     fun editBalls(edit: (TableLayout) -> TableLayout): TableUpdateSession =
@@ -170,7 +170,7 @@ internal data class TableUpdateSession(
     private fun ballsStayedAwayFromCushions(): Boolean {
         val table = layoutBefore.table
         return layout.balls.all { after ->
-            val before = layoutBefore.ballByNumber(after.number) ?: return@all true
+            val before = layoutBefore.ballById(after.id) ?: return@all true
             val moved = before.position.distanceTo(after.position)
             val p = before.position
             val gap = minOf(p.x, table.lengthMeters - p.x, p.y, table.widthMeters - p.y) - before.radiusMeters
@@ -291,7 +291,7 @@ internal data class TableUpdateSession(
             val table = layoutBefore.table
             val predicted = if (made) {
                 step.resultingLayout
-                    ?: TableLayout(table, layoutBefore.balls.filter { it.number != step.targetBall.number })
+                    ?: TableLayout(table, layoutBefore.balls.filter { it.id != step.targetBall.id })
             } else {
                 layoutBefore
             }

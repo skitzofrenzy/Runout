@@ -71,6 +71,7 @@ data class LocatedCandidate(
  * One detection matched to a ball of the expected table: [candidateId] is now ball [ballNumber], [distanceMeters] from where
  * that ball was expected. [colourCost] is the colour and white-fraction part of the match cost (`0` for a perfect colour fit),
  * [confidence] the detector's confidence reduced by it, and [needsUserReview] is set when the confidence is low.
+ * [ballId] is the expected ball's [Ball.id], which tells two expected balls of one number apart.
  */
 data class ExpectedBallMatch(
     val candidateId: Int,
@@ -79,6 +80,7 @@ data class ExpectedBallMatch(
     val colourCost: Double,
     val confidence: Double,
     val needsUserReview: Boolean,
+    val ballId: Int = ballNumber,
 )
 
 /**
@@ -87,11 +89,14 @@ data class ExpectedBallMatch(
  * @property matches The detections that took the number of an expected ball, in the order of the candidates given.
  * @property missingBallNumbers Expected balls no detection matched, in ascending order.
  * @property extraCandidateIds Detections that matched no expected ball, in the order given.
+ * @property missingBallIds The [Ball.id]s of the expected balls no detection matched, in the order of
+ *   [missingBallNumbers].
  */
 data class ExpectedAssignment(
     val matches: List<ExpectedBallMatch>,
     val missingBallNumbers: List<Int>,
     val extraCandidateIds: List<Int>,
+    val missingBallIds: List<Int> = missingBallNumbers,
 )
 
 /**
@@ -359,7 +364,7 @@ object BallIdentificationAndAssignment {
         maxMatchDistanceMeters: Double = DEFAULT_MAX_MATCH_DISTANCE_METERS,
     ): ExpectedAssignment {
         require(maxMatchDistanceMeters > 0.0 && maxMatchDistanceMeters.isFinite()) { "The match reach must be positive." }
-        val balls = expected.balls.sortedBy { it.number }
+        val balls = expected.balls.sortedWith(compareBy({ it.number }, { it.id }))
         val unmatchedCost = DISTANCE_COST_PER_METER * maxMatchDistanceMeters + UNMATCHED_MARGIN
 
         // One row per detection; the real columns are the expected balls, then one "unmatched" column per detection.
@@ -384,7 +389,7 @@ object BallIdentificationAndAssignment {
 
         val matches = ArrayList<ExpectedBallMatch>()
         val extra = ArrayList<Int>()
-        val matchedNumbers = HashSet<Int>()
+        val matchedIds = HashSet<Int>()
         for (i in candidates.indices) {
             val column = assignment[i]
             val candidate = candidates[i].candidate
@@ -395,7 +400,7 @@ object BallIdentificationAndAssignment {
             val ball = balls[column]
             val colour = assignmentCost(candidate, ball.number, ballSet)
             val confidence = (candidate.detectorConfidence * exp(-0.45 * colour)).coerceIn(0.05, 0.99)
-            matchedNumbers.add(ball.number)
+            matchedIds.add(ball.id)
             matches.add(
                 ExpectedBallMatch(
                     candidateId = candidate.id,
@@ -404,13 +409,16 @@ object BallIdentificationAndAssignment {
                     colourCost = colour,
                     confidence = confidence,
                     needsUserReview = confidence < LOW_CONFIDENCE_THRESHOLD,
+                    ballId = ball.id,
                 ),
             )
         }
+        val missing = balls.filter { it.id !in matchedIds }
         return ExpectedAssignment(
             matches = matches,
-            missingBallNumbers = balls.map { it.number }.filter { it !in matchedNumbers },
+            missingBallNumbers = missing.map { it.number },
             extraCandidateIds = extra,
+            missingBallIds = missing.map { it.id },
         )
     }
 
@@ -434,7 +442,6 @@ object BallIdentificationAndAssignment {
             val touching = layout.balls
                 .filter { other ->
                     other !== ball &&
-                        other.number != ball.number &&
                         ball.position.distanceTo(other.position) <=
                         (r + other.radiusMeters) + toleranceMeters
                 }

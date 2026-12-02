@@ -966,7 +966,7 @@ object ExecutionErrorModel {
                     null
                 } else {
                     StrokeSampler.ballMetFirst(
-                        layout, cueBall, perturbedAim.aimDirection, targetBall.number, perturbedAim.cueToGhostDistanceMeters,
+                        layout, cueBall, perturbedAim.aimDirection, targetBall.id, perturbedAim.cueToGhostDistanceMeters,
                     )?.ball
                 }
                 val firstLegal = firstBall == null || legalFirstBallNumbers?.contains(firstBall.number) != false

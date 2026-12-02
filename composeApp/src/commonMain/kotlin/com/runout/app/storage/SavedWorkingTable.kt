@@ -39,12 +39,19 @@ internal data class SavedWorkingTable(
 /** The version of the stored working table. A stored value of any other version is dropped, never half read. */
 internal const val SAVED_WORKING_TABLE_VERSION: Int = 1
 
+/**
+ * One stored ball. [id] is the ball's [Ball.id], written only when it differs from [number] (a second ball of a number),
+ * so a table where every number appears once is stored exactly as before ids existed; a payload without it reads with
+ * the id equal to the number.
+ */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 internal data class WorkingBallDto(
     val number: Int,
     val x: Double,
     val y: Double,
     val radiusMeters: Double,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val id: Int? = null,
 )
 
 /**
@@ -65,7 +72,8 @@ internal data class SavedWorkingTableDto(
 ) {
     /**
      * The working table this payload holds, or `null` when it is of another version, names a game, group or plan
-     * length this build does not know, or holds a number that cannot describe a table.
+     * length this build does not know, or holds a number that cannot describe a table: a ball number outside `0..15`,
+     * two balls with one id, or two cue balls. Two object balls may share a printed number when their ids differ.
      */
     fun toDomainOrNull(): SavedWorkingTable? {
         if (v != SAVED_WORKING_TABLE_VERSION) return null
@@ -78,12 +86,13 @@ internal data class SavedWorkingTableDto(
         }
         val spec = table.toDomain()
         if (!spec.hasUsableSize()) return null
-        if (balls.map { it.number }.toSet().size != balls.size) return null
+        if (balls.map { it.id ?: it.number }.toSet().size != balls.size) return null
+        if (balls.count { it.number == 0 } > 1) return null
         val restored = balls.map { ball ->
             if (ball.number !in BALL_NUMBERS) return null
             if (!ball.x.isFinite() || !ball.y.isFinite()) return null
             if (!ball.radiusMeters.isFinite() || ball.radiusMeters <= 0.0) return null
-            Ball(ball.number, Vec2(ball.x, ball.y), radiusMeters = ball.radiusMeters)
+            Ball(ball.number, Vec2(ball.x, ball.y), radiusMeters = ball.radiusMeters, id = ball.id ?: ball.number)
         }
         return SavedWorkingTable(
             layout = TableLayout(spec, restored),
@@ -99,7 +108,9 @@ internal data class SavedWorkingTableDto(
         fun fromDomain(saved: SavedWorkingTable): SavedWorkingTableDto = SavedWorkingTableDto(
             v = SAVED_WORKING_TABLE_VERSION,
             table = TableSpecDto.fromDomain(saved.layout.table),
-            balls = saved.layout.balls.map { WorkingBallDto(it.number, it.position.x, it.position.y, it.radiusMeters) },
+            balls = saved.layout.balls.map {
+                WorkingBallDto(it.number, it.position.x, it.position.y, it.radiusMeters, id = it.id.takeIf { id -> id != it.number })
+            },
             gameType = saved.rules.gameType.name,
             eightBallGroup = saved.rules.eightBallGroup.name,
             activeProfileId = saved.activeProfileId,

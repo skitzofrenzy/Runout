@@ -13,10 +13,11 @@ import com.runout.engine.model.TableSpec
 import com.runout.engine.planner.PlannedShotStep
 
 /**
- * One ball on the table at a moment of a record: its number (`0` is the cue ball) and its centre in metres, in the table
- * coordinate convention. No identifier, image or free text is kept: a record holds positions and numbers only.
+ * One ball on the table at a moment of a record: its number (`0` is the cue ball), its centre in metres, in the table
+ * coordinate convention, and its [Ball.id] ([id] equals [number] unless a number is on the table twice). No image or
+ * free text is kept: a record holds positions and numbers only.
  */
-data class BallSpot(val number: Int, val x: Double, val y: Double) {
+data class BallSpot(val number: Int, val x: Double, val y: Double, val id: Int = number) {
     val position: Vec2 get() = Vec2(x, y)
 }
 
@@ -27,16 +28,43 @@ data class LayoutSnapshot(val balls: List<BallSpot>) {
      */
     fun toLayout(table: TableSpec): TableLayout = TableLayout(
         table = table,
-        balls = balls.map { Ball(number = it.number, position = it.position, radiusMeters = table.ballRadiusMeters) },
+        balls = balls.map {
+            Ball(number = it.number, position = it.position, radiusMeters = table.ballRadiusMeters, id = it.id)
+        },
     )
 
-    /** The spot of ball [number], or `null` when it is not in the snapshot. */
+    /** The spot of the first ball numbered [number], or `null` when it is not in the snapshot. */
     fun spotOf(number: Int): BallSpot? = balls.firstOrNull { it.number == number }
+
+    /** The spot of the ball whose id is [id], or `null` when it is not in the snapshot. */
+    fun spotById(id: Int): BallSpot? = balls.firstOrNull { it.id == id }
+
+    /**
+     * This snapshot with no two balls sharing an id: a ball whose id is already taken gets the next free id from
+     * [Ball.FIRST_DUPLICATE_ID]. Records written before ids existed hold ids equal to numbers, so one with a repeated
+     * number reads with the first ball of that number keeping it.
+     */
+    fun withDistinctIds(): LayoutSnapshot {
+        if (balls.map { it.id }.toSet().size == balls.size) return this
+        val used = HashSet<Int>()
+        var next = Ball.FIRST_DUPLICATE_ID
+        return LayoutSnapshot(
+            balls.map { spot ->
+                if (used.add(spot.id)) {
+                    spot
+                } else {
+                    while (next in used || balls.any { it.id == next }) next++
+                    used += next
+                    spot.copy(id = next)
+                }
+            },
+        )
+    }
 
     companion object {
         /** The snapshot of [layout]: ball numbers and centres only. */
         fun from(layout: TableLayout): LayoutSnapshot =
-            LayoutSnapshot(layout.balls.map { BallSpot(it.number, it.position.x, it.position.y) })
+            LayoutSnapshot(layout.balls.map { BallSpot(it.number, it.position.x, it.position.y, it.id) })
     }
 }
 
@@ -53,6 +81,8 @@ data class LayoutSnapshot(val balls: List<BallSpot>) {
  * - [plannedMakeProbability] is the make probability the planner gave the stroke; [plannedPositionProbability] the chance
  *   that the cue ball does not scratch and the next shot is made, `null` when there is no next shot.
  * - [plannedCueRest] is where the plan left the cue ball (number `0`), `null` when the plan has no cue ball.
+ * - [targetBall] is the target's printed number and [targetBallId] its [Ball.id] in [ShotAttemptRecord.layoutBefore]
+ *   (equal unless the number is on the table twice); readers find the target by id.
  */
 data class PlannedShotSnapshot(
     val targetBall: Int,
@@ -66,6 +96,7 @@ data class PlannedShotSnapshot(
     val plannedMakeProbability: Double,
     val plannedPositionProbability: Double?,
     val plannedCueRest: BallSpot?,
+    val targetBallId: Int = targetBall,
 )
 
 /** Why the player says a shot missed. */
@@ -183,6 +214,7 @@ fun ShotAttemptRecord.Companion.fromPlannedStep(
             plannedMakeProbability = step.uncertainty.makeProbability,
             plannedPositionProbability = step.positionSuccessProbability,
             plannedCueRest = BallSpot(0, rest.x, rest.y),
+            targetBallId = step.targetBall.id,
         ),
         outcome = outcome,
         source = source,

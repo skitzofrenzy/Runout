@@ -919,20 +919,20 @@ internal fun AppContent(
      * the first reference to it that it was given (references to one local function compare equal whatever they
      * captured), so a captured plan would be the plan of whatever table was on screen when the canvas appeared.
      */
-    fun handleMoveBall(ballNumber: Int, newPosition: Vec2) {
+    fun handleMoveBall(ballId: Int, newPosition: Vec2) {
         // With ball in hand only the cue ball moves, on the placement; the table is left alone until Done.
         ballPlacement?.let { placement ->
-            if (ballNumber == 0) ballPlacement = placement.moveCueBall(newPosition)
+            if (ballId == 0) ballPlacement = placement.moveCueBall(newPosition)
             return
         }
         // While the balls are placed after a shot the move belongs to the working table; the plan is left alone.
         tableUpdate?.let { update ->
-            tableUpdate = update.moveBall(ballNumber, newPosition)
+            tableUpdate = update.moveBall(ballId, newPosition)
             return
         }
         // Moving a ball while a later shot is shown makes that table the new start of the plan; the group an
         // accepted 8-ball shot assigned stays with it.
-        tableSession = tableSession.moveBallOnScreen(ballNumber, newPosition, planOnScreen())
+        tableSession = tableSession.moveBallOnScreen(ballId, newPosition, planOnScreen())
         hasActiveSession = true
     }
 
@@ -2804,7 +2804,7 @@ internal fun RunoutPracticeScreen(
     playerProfile: PlayerProfile,
     ballSetProfile: BallSetProfile,
     onAddMissingBall: (Int) -> Unit,
-    onMoveBall: (ballNumber: Int, newPosition: Vec2) -> Unit,
+    onMoveBall: (ballId: Int, newPosition: Vec2) -> Unit,
     isDraggingBall: Boolean,
     onDragStateChanged: (Boolean) -> Unit,
     isPlanning: Boolean,

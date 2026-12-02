@@ -211,13 +211,13 @@ class ShotAnimationTimeline internal constructor(
             t >= totalDurationSeconds - 1e-9 -> ShotAnimationPhase.BALLS_AT_REST
             else -> ShotAnimationPhase.POST_IMPACT_ROLL
         }
-        val states = motion.statesAt(tPost).associateBy { it.ballNumber }
+        val states = motion.statesAt(tPost).associateBy { it.ballId }
         val pocketed = states.values.filter { !it.onTable }.map { it.ballNumber }.toSet()
-        val cue = states[0]
-        val target = states[targetBall.number]
+        val cue = states[initialLayout.cueBall()?.id ?: 0]
+        val target = states[targetBall.id]
 
         val updatedBalls = initialLayout.balls.mapNotNull { ball ->
-            val state = states[ball.number]
+            val state = states[ball.id]
             when {
                 state == null -> ball
                 !state.onTable -> null
@@ -225,9 +225,9 @@ class ShotAnimationTimeline internal constructor(
             }
         }
 
-        fun trail(ballNumber: Int, start: Vec2, state: BallStateAtTime?): List<Vec2> = buildList {
+        fun trail(ballId: Int, start: Vec2, state: BallStateAtTime?): List<Vec2> = buildList {
             add(start)
-            for (point in motion.pathUntil(ballNumber, tPost)) if (last().distanceTo(point) > 1e-9) add(point)
+            for (point in motion.pathUntil(ballId, tPost)) if (last().distanceTo(point) > 1e-9) add(point)
             if (state != null && !state.onTable && last().distanceTo(state.state.position) > 1e-9) add(state.state.position)
         }
 
@@ -245,8 +245,8 @@ class ShotAnimationTimeline internal constructor(
             cueStickVisible = false,
             cueStickTipMeters = defaultTip,
             cueStickButtMeters = defaultButt,
-            traveledCuePathPoints = trail(0, initialCuePos, cue),
-            traveledObjectPathPoints = trail(targetBall.number, targetBall.position, target),
+            traveledCuePathPoints = trail(initialLayout.cueBall()?.id ?: 0, initialCuePos, cue),
+            traveledObjectPathPoints = trail(targetBall.id, targetBall.position, target),
         )
     }
 

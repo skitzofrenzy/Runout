@@ -118,7 +118,7 @@ class SampleLayoutsTest {
         // Out-of-bounds drag gets clamped cleanly to playable surface
         val clampedLayout = SampleLayouts.moveBallSafely(
             layout = layout,
-            ballNumber = 0,
+            ballId = 0,
             desiredPosition = Vec2(-0.5, 5.0),
         )
         val movedCue = requireNotNull(clampedLayout.ballByNumber(0))
@@ -128,7 +128,7 @@ class SampleLayoutsTest {
         // Overlapping drag onto Ball 1 leaves Cue Ball unchanged
         val blockedLayout = SampleLayouts.moveBallSafely(
             layout = layout,
-            ballNumber = 0,
+            ballId = 0,
             desiredPosition = ball1.position + Vec2(r * 0.5, 0.0),
         )
         assertEquals(layout.cueBall()?.position, blockedLayout.cueBall()?.position)

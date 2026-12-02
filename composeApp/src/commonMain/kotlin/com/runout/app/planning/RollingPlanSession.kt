@@ -430,7 +430,11 @@ internal class RollingPlanSession(
     fun edit(transform: (StepOverride) -> StepOverride) {
         val current = state ?: return
         val pick = current.defaultFocusStep ?: current.focusStep
-        val pinned = StepOverride(targetBallNumber = pick?.targetBall?.number, pocketId = pick?.pocketId)
+        val pinned = StepOverride(
+            targetBallNumber = pick?.targetBall?.number,
+            pocketId = pick?.pocketId,
+            targetBallId = pick?.targetBall?.id,
+        )
         val pending = pendingEdit
         val base = if (pending != null) pending.override ?: pinned else current.focusOverride ?: pinned
         submit(PlanCommand.Edit(asEdit(transform(base), current)))
@@ -511,7 +515,11 @@ internal class RollingPlanSession(
         if (override.tip != null || override.speedUnits != null) return override
         val pocket = override.pocketId ?: return null
         val pick = current.defaultFocusStep ?: return override
-        val sameTarget = override.targetBallNumber == null || override.targetBallNumber == pick.targetBall.number
+        val sameTarget = when {
+            override.targetBallId != null -> override.targetBallId == pick.targetBall.id
+            override.targetBallNumber != null -> override.targetBallNumber == pick.targetBall.number
+            else -> true
+        }
         return if (pocket == pick.pocketId && sameTarget) null else override
     }
 

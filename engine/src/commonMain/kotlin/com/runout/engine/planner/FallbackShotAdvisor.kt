@@ -59,7 +59,8 @@ data class FallbackLine(val from: Vec2, val to: Vec2, val role: FallbackLineRole
  *
  * @property kind What kind of shot it is.
  * @property targetBallNumbers The ball the cue ball must hit first, then, for a combination, the ball it drives into
- * the pocket.
+ * the pocket (printed numbers).
+ * @property targetBallIds The same balls by [com.runout.engine.model.Ball.id].
  * @property pocketId The pocket of a combination; `null` for a kick or a safety.
  * @property lines What to draw: the cue ball's path to contact (via the cushion point for a kick) and the object
  * balls' paths.
@@ -87,6 +88,7 @@ data class FallbackAdvice(
     val cueBallRest: Vec2? = null,
     val resultingLayout: TableLayout? = null,
     val safetySuccess: SafetySuccess? = null,
+    val targetBallIds: List<Int> = targetBallNumbers,
 )
 
 /**
@@ -213,7 +215,7 @@ object FallbackShotAdvisor {
 
     /** Balls that [first] may be played into under [rules]: never an opponent's ball, and the 8 only as the target. */
     private fun allowedSecondBalls(layout: TableLayout, rules: GameRulesState, first: Ball): List<Ball> {
-        val others = layout.objectBalls().filter { it.number != first.number }
+        val others = layout.objectBalls().filter { it.id != first.id }
         return when (rules.gameType) {
             GameType.NINE_BALL, GameType.TEN_BALL -> others
             GameType.EIGHT_BALL -> when (rules.eightBallGroup) {
@@ -307,17 +309,17 @@ object FallbackShotAdvisor {
         weakPotPercent: Int?,
         windows: PocketEntry.Cache = PocketEntry.Cache.shared(layout.table),
     ): FallbackAdvice? {
-        if (first.number == second.number) return null
+        if (first.id == second.id) return null
         val table = layout.table
         if (!PocketEntry.canPot(second.position, pocket, second.radiusMeters, windows = windows)) return null
         val geometry = combinationGeometry(layout, cue.position, cue.radiusMeters, first, second, pocket, windows) ?: return null
         val others = layout.objectBalls()
         val clear = GhostBallAiming.isSegmentClear(second.position, geometry.secondAimPoint, second.radiusMeters,
-            others.filter { it.number != second.number && it.number != first.number }) &&
+            others.filter { it.id != second.id && it.id != first.id }) &&
             GhostBallAiming.isSegmentClear(first.position, geometry.firstGhost, first.radiusMeters,
-                others.filter { it.number != first.number && it.number != second.number }) &&
+                others.filter { it.id != first.id && it.id != second.id }) &&
             GhostBallAiming.isSegmentClear(cue.position, geometry.cueGhost, cue.radiusMeters,
-                others.filter { it.number != first.number })
+                others.filter { it.id != first.id })
         if (!clear) return null
 
         val speeds = suggestedSpeeds(COMBINATION_SPEED_UNITS, profile)
@@ -345,6 +347,7 @@ object FallbackShotAdvisor {
         return FallbackAdvice(
             kind = FallbackKind.COMBINATION,
             targetBallNumbers = listOf(first.number, second.number),
+            targetBallIds = listOf(first.id, second.id),
             pocketId = pocket.id,
             lines = listOf(
                 FallbackLine(cue.position, bestAim.cueGhost, FallbackLineRole.CUE_BALL),
@@ -655,7 +658,7 @@ object FallbackShotAdvisor {
         }
         // The cue ball must touch no other ball on the way to the contact.
         val contact = vertices[contactIndex]
-        val others = layout.objectBalls().filter { it.number != target.number }
+        val others = layout.objectBalls().filter { it.id != target.id }
         val samples = path.sampledPoints
         val lastSample = samples.indexOfFirst { it.distanceTo(contact) < 1e-6 }.takeIf { it > 0 } ?: samples.size - 1
         for (i in 1..lastSample) {
@@ -725,6 +728,7 @@ object FallbackShotAdvisor {
                     best = FallbackAdvice(
                         kind = FallbackKind.KICK,
                         targetBallNumbers = listOf(target.number),
+                        targetBallIds = listOf(target.id),
                         pocketId = null,
                         lines = listOf(
                             FallbackLine(cue.position, trace.cushionPoint, FallbackLineRole.CUE_BALL),
@@ -877,7 +881,7 @@ object FallbackShotAdvisor {
         }
         val pick = chosen ?: return null
         val rest = pick.after.cueBall()?.position
-        val targetRest = pick.after.ballByNumber(pick.target.number)?.position
+        val targetRest = pick.after.ballById(pick.target.id)?.position
         val hit = when {
             abs(pick.offset) < 10.0 -> "full"
             abs(pick.offset) < 50.0 -> "half-ball"
@@ -893,6 +897,7 @@ object FallbackShotAdvisor {
         val advice = FallbackAdvice(
             kind = FallbackKind.SAFETY,
             targetBallNumbers = listOf(pick.target.number),
+            targetBallIds = listOf(pick.target.id),
             pocketId = null,
             lines = listOfNotNull(
                 FallbackLine(cue.position, pick.aim.ghostBallCenter, FallbackLineRole.CUE_BALL),

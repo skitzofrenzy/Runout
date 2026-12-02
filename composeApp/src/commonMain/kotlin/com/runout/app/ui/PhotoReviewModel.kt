@@ -145,27 +145,6 @@ internal object PhotoReviewMessages {
 
     fun undone(label: String): String = "Undone: $label."
 
-    /**
-     * Why Next is disabled while balls share a number, or null when every number is used once:
-     * "2 balls numbered 3. Change or remove one to go on.",
-     * "2 cue balls and 2 balls numbered 3. Change or remove one of each to go on." or, when a number is used three
-     * times or more, "3 balls numbered 4. Change or remove the extras to go on."
-     */
-    fun sharedNumbers(numbers: List<Int>): String? {
-        val counts = numbers.groupingBy { it }.eachCount().filterValues { it > 1 }
-        if (counts.isEmpty()) return null
-        val parts = buildList {
-            counts[0]?.let { add("$it cue balls") }
-            counts.filterKeys { it != 0 }.toSortedMap().forEach { (number, count) -> add("$count balls numbered $number") }
-        }
-        val each = when {
-            counts.values.any { it > 2 } -> "the extras"
-            parts.size == 1 -> "one"
-            else -> "one of each"
-        }
-        return "${joinWithAnd(parts)}. Change or remove $each to go on."
-    }
-
     fun redone(label: String): String = "Redone: $label."
 
     private fun listNumbers(numbers: List<Int>): String = joinWithAnd(numbers.map { if (it == 0) "the cue ball" else "#$it" })

@@ -5,6 +5,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import com.runout.engine.math.Vec2
 import com.runout.engine.model.BallPaletteColor
+import com.runout.engine.model.BallSetProfile
+import com.runout.engine.model.GameType
 import com.runout.engine.model.TableSpec
 import com.runout.engine.vision.DetectedBallCandidate
 import kotlin.math.abs
@@ -133,19 +135,45 @@ class PhotoReviewModelTest {
     }
 
     @Test
-    fun sharedNumbersSayWhichNumbersRepeatAndNothingWhenNoneDo() {
-        assertEquals(null, PhotoReviewMessages.sharedNumbers(listOf(0, 1, 2, 3)))
-        assertEquals(null, PhotoReviewMessages.sharedNumbers(emptyList()))
-        assertEquals("2 balls numbered 3. Change or remove one to go on.", PhotoReviewMessages.sharedNumbers(listOf(0, 3, 1, 3)))
-        assertEquals("2 cue balls. Change or remove one to go on.", PhotoReviewMessages.sharedNumbers(listOf(0, 1, 0)))
+    fun duplicateWordsSayWhichNumbersRepeatAndWhatEachBlocks() {
+        fun group(number: Int, count: Int) = DuplicateGroup(number, (1..count).toList())
+        assertEquals("2 balls are numbered 3", PhotoDuplicateWords.conflictLine(group(3, 2)))
+        assertEquals("3 balls are numbered 4", PhotoDuplicateWords.conflictLine(group(4, 3)))
+        assertEquals("2 cue balls: planning needs exactly one", PhotoDuplicateWords.conflictLine(group(0, 2)))
         assertEquals(
-            "2 cue balls and 2 balls numbered 3. Change or remove one of each to go on.",
-            PhotoReviewMessages.sharedNumbers(listOf(3, 0, 3, 0)),
+            "2 balls are numbered 8: 8-Ball and Blackball can't be planned with two 8s",
+            PhotoDuplicateWords.conflictLine(group(8, 2)),
+        )
+        assertEquals("2 balls are numbered 9: 9-Ball can't be planned with two 9s", PhotoDuplicateWords.conflictLine(group(9, 2)))
+        assertEquals("2 balls are numbered 10: 10-Ball can't be planned with two 10s", PhotoDuplicateWords.conflictLine(group(10, 2)))
+        // With the game known (an update), every repeated number in 9-Ball or 10-Ball names it.
+        assertEquals(
+            "2 balls are numbered 3: 9-Ball can't be planned with two 3s",
+            PhotoDuplicateWords.conflictLine(group(3, 2), GameType.NINE_BALL),
+        )
+        assertEquals("2 balls are numbered 3", PhotoDuplicateWords.conflictLine(group(3, 2), GameType.EIGHT_BALL))
+
+        assertEquals(
+            "2 balls are numbered 3. If your table really has two, keep them and Runout plans each one as a 3. " +
+                "Otherwise fix the number first.",
+            PhotoDuplicateWords.dialogBody(listOf(group(3, 2))),
+        )
+        assertTrue(PhotoDuplicateWords.dialogBody(listOf(group(3, 2), group(11, 2))).startsWith("2 balls are numbered 3 and 2 are numbered 11. "))
+        assertEquals("Two cue balls. Change one or remove it to go on.", PhotoDuplicateWords.cueBallsLine(2))
+        assertEquals(
+            "Two 9s. 9-Ball needs one; change one or remove it to go on.",
+            PhotoDuplicateWords.updateBlockedLine(9, 2, GameType.NINE_BALL, BallSetProfile.standardPool()),
         )
         assertEquals(
-            "2 cue balls, 3 balls numbered 4 and 2 balls numbered 11. Change or remove the extras to go on.",
-            PhotoReviewMessages.sharedNumbers(listOf(11, 4, 0, 4, 11, 0, 4, 2)),
+            "Two 3s. 10-Ball needs each number once; change one or remove it to go on.",
+            PhotoDuplicateWords.updateBlockedLine(3, 2, GameType.TEN_BALL, BallSetProfile.standardPool()),
         )
+        assertEquals("Two 9s on the table", PhotoDuplicateWords.stepThreeTitle(9, 2))
+        assertEquals(
+            "9-Ball needs one 9. Go back to change or remove one, or choose another game.",
+            PhotoDuplicateWords.stepThreeBody(9, GameType.NINE_BALL, BallSetProfile.standardPool()),
+        )
+        assertEquals("Swap instead (that ball becomes #3)", swapInsteadLabel(3))
     }
 
     // ---- where a tap lands -----------------------------------------------------------------------------------------
