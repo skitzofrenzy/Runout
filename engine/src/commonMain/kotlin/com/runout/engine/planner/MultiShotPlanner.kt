@@ -56,6 +56,26 @@ enum class ShotDifficultyTier(val label: String) {
  * that ends the rack or has no next shot. [RunoutPlan.cumulativeRunoutProbability] multiplies it in for every step but
  * the last.
  *
+ * [positionChance] is the cue-ball control of the shot: the weighted share ([ExecutionErrorModel.SIGMA_WEIGHTS]) of the
+ * landing cloud where the cue ball does not scratch and the best next pot (the same next-shot make probability as
+ * [positionHoldProbability], over the legal next balls and pockets) keeps at least [MultiShotPlanner.POSITION_KEEP_SHARE]
+ * of its make probability from the nominal landing. It does not depend on how hard that next pot is: an easy and a hard
+ * next ball held equally well give the same value. When the nominal landing leaves no next pot at all it is `0` (there is
+ * no position to hold). It is worked out in the same pass as [positionHoldProbability] and is `null` exactly when
+ * [positionSuccessProbability] is: on the shot that ends the rack and on a shot that does not pot as planned.
+ *
+ * The next-shot figures behind it, `null` on the same shots: [nextBallNumber] is the ball of the best next pot from the
+ * nominal landing, [nominalNextMake] its make probability there, and [expectedNextMake] the best next make probability
+ * averaged over the non-scratching points of the landing cloud (the numerator of [positionHoldProbability]).
+ *
+ * The pot's window at the planned speed, `null` when the planned stroke does not bring the object ball to the pocket's
+ * mouth ([ExecutionErrorModel.potWindowFigures]): [aimMarginLowRad] and [aimMarginHighRad] are the signed cue-line angles
+ * either side of the aim line at which the ball stops dropping (`null` both when the aim line itself is outside every
+ * pocketing interval), [pocketWindowRad] the angular width of the pocket's entry window seen from the object ball at
+ * its arrival speed, [windowShadowShare] the share of that window other balls' shadows cover and
+ * [shadowingBallNumbers] the balls that cast them. They are worked out for the steps of the plans returned, not for every
+ * stroke searched.
+ *
  * [legalAsPlanned] is true when the nominal simulation pots the target in the intended pocket, drops no other ball,
  * does not scratch and has no ball meet a cushion faster than the table's hard-shot limit
  * ([TableSpec.hardShotLimitMps]). The planner only returns such steps unless the caller asked for a first shot that need not be
@@ -83,6 +103,15 @@ data class PlannedShotStep(
     val recommendedSpeedUnits: Double = recommendedSpeedScale.toDouble(),
     val positionHoldProbability: Double = 1.0,
     val legalAsPlanned: Boolean = true,
+    val positionChance: Double? = null,
+    val nextBallNumber: Int? = null,
+    val nominalNextMake: Double? = null,
+    val expectedNextMake: Double? = null,
+    val aimMarginLowRad: Double? = null,
+    val aimMarginHighRad: Double? = null,
+    val pocketWindowRad: Double? = null,
+    val windowShadowShare: Double? = null,
+    val shadowingBallNumbers: List<Int> = emptyList(),
 ) {
     val makeDifficulty: ShotDifficultyTier
         get() = ShotDifficultyTier.fromProbability(uncertainty.makeProbability)
@@ -272,6 +301,14 @@ object MultiShotPlanner {
     const val FOUL_MISS_PENALTY: Double = 0.25
 
     /**
+     * The share of the next pot's make probability from the planned landing that a point of the landing cloud must keep
+     * to count as position held ([PlannedShotStep.positionChance]). A cue ball that stops where the next pot is still
+     * within a fifth of what the plan leaves has the position the plan meant; one that leaves it a good deal harder
+     * does not.
+     */
+    const val POSITION_KEEP_SHARE: Double = 0.80
+
+    /**
      * The factor that lowers a step's value for its foul misses: `1 - f (1 - m) p`, with `m` the step's
      * [makeProbability], `f` its [foulOnMissProbability] (the share of its misses that are fouls; `0` when none of the
      * step's simulations misses, since then nothing says what a miss would do) and `p` [FOUL_MISS_PENALTY]. The value is
@@ -452,6 +489,7 @@ object MultiShotPlanner {
                 playerProfile = playerProfile,
                 problemBalls = initialProblemBalls,
                 stopped = stopped,
+                windows = context.windows,
             )
         }
         return RunoutSearchResult(plans, stopped)
@@ -565,6 +603,33 @@ object MultiShotPlanner {
     /** A leaf's value with the shot behind it, for the explanation of the plan's last step. */
     private class LeafResult(val value: Double, val note: String?)
 
+    /** The best next pot from a cue-ball position: its make probability and its ball (`0` when there is no pot). */
+    private class NextShot(val probability: Double, val ballNumber: Int) {
+        companion object {
+            val NONE = NextShot(0.0, 0)
+        }
+    }
+
+    /** Next-shot values of one table and set of targets, by cache cell; `NaN` where not worked out yet. */
+    private class NextShotGrid {
+        val probability = DoubleArray(CACHE_COLS * CACHE_ROWS) { Double.NaN }
+        val ball = IntArray(CACHE_COLS * CACHE_ROWS)
+    }
+
+    /**
+     * What a shot's landing cloud gives for the next shot: the best next pot from the nominal landing ([nextBallNumber],
+     * `0` when there is none, and [nominalNext]), the best next make probability averaged over the non-scratching points
+     * ([expectedNext]), the share of the nominal value that keeps ([hold], [PlannedShotStep.positionHoldProbability]) and
+     * the cue-ball control ([positionChance], [PlannedShotStep.positionChance]).
+     */
+    internal class PositionFigures(
+        val nextBallNumber: Int,
+        val nominalNext: Double,
+        val expectedNext: Double,
+        val hold: Double,
+        val positionChance: Double,
+    )
+
     private class SearchContext(
         /** Entry windows of the table being planned, shared by every shot of the search. */
         val windows: PocketEntry.Cache,
@@ -588,7 +653,7 @@ object MultiShotPlanner {
         }
 
         private val problemCache = HashMap<String, List<ProblemBallReport>>()
-        private val nextShotCache = HashMap<String, DoubleArray>()
+        private val nextShotCache = HashMap<String, NextShotGrid>()
         private val leafCache = HashMap<String, Array<LeafResult?>>()
 
         fun problemBalls(layout: TableLayout, rules: GameRulesState, signature: String): List<ProblemBallReport> {
@@ -630,35 +695,54 @@ object MultiShotPlanner {
             targets: List<Ball>,
             point: Vec2,
             cueRadius: Double,
-        ): Double {
-            if (targets.isEmpty() || !canRestAt(layout, point, cueRadius)) return 0.0
+        ): Double = nextShot(layout, signature, targets, point, cueRadius).probability
+
+        /** [nextShotProbability] with the ball of that best pot (`0` when there is none). */
+        fun nextShot(
+            layout: TableLayout,
+            signature: String,
+            targets: List<Ball>,
+            point: Vec2,
+            cueRadius: Double,
+        ): NextShot {
+            if (targets.isEmpty() || !canRestAt(layout, point, cueRadius)) return NextShot.NONE
             val (at, cell) = evaluationPoint(layout, point, cueRadius)
             val key = signature + "|" + targets.joinToString(",") { it.number.toString() }
-            val grid = nextShotCache.getOrPut(key) { DoubleArray(CACHE_COLS * CACHE_ROWS) { Double.NaN } }
-            if (cell != null && !grid[cell].isNaN()) return grid[cell]
-            val value = bestPotProbability(layout, targets, at, cueRadius)
-            if (cell != null) grid[cell] = value
+            val grid = nextShotCache.getOrPut(key) { NextShotGrid() }
+            if (cell != null && !grid.probability[cell].isNaN()) return NextShot(grid.probability[cell], grid.ball[cell])
+            val value = bestPot(layout, targets, at, cueRadius)
+            if (cell != null) {
+                grid.probability[cell] = value.probability
+                grid.ball[cell] = value.ballNumber
+            }
             return value
         }
 
-        private fun bestPotProbability(layout: TableLayout, targets: List<Ball>, at: Vec2, cueRadius: Double): Double {
+        private fun bestPot(layout: TableLayout, targets: List<Ball>, at: Vec2, cueRadius: Double): NextShot {
             val cue = Ball(number = 0, position = at, radiusMeters = cueRadius)
             // Only the best pot counts: shots whose bound cannot beat the best so far are not worked out.
-            val candidates = ArrayList<Triple<AimGeometry, PocketSpec, Double>>()
+            class Candidate(val aim: AimGeometry, val pocket: PocketSpec, val bound: Double, val ballNumber: Int)
+            val candidates = ArrayList<Candidate>()
             for (target in targets) {
                 for (pocket in layout.table.pockets) {
                     val aim = playableAim(layout, cue, target, pocket, windows) ?: continue
-                    candidates += Triple(aim, pocket, HeatZoneGenerator.shotQualityUpperBound(aim, pocket, profile.aimErrorStdRad))
+                    candidates += Candidate(
+                        aim, pocket, HeatZoneGenerator.shotQualityUpperBound(aim, pocket, profile.aimErrorStdRad), target.number,
+                    )
                 }
             }
-            candidates.sortByDescending { it.third }
+            candidates.sortByDescending { it.bound }
             var best = 0.0
-            for ((aim, pocket, bound) in candidates) {
-                if (bound <= best) break
-                val p = HeatZoneGenerator.shotQuality(aim, pocket, profile.aimErrorStdRad, layout.balls, windows)
-                if (p > best) best = p
+            var bestBall = 0
+            for (candidate in candidates) {
+                if (candidate.bound <= best) break
+                val p = HeatZoneGenerator.shotQuality(candidate.aim, candidate.pocket, profile.aimErrorStdRad, layout.balls, windows)
+                if (p > best) {
+                    best = p
+                    bestBall = candidate.ballNumber
+                }
             }
-            return best
+            return NextShot(best, bestBall)
         }
 
         /** [leafValue], cached per table signature and cell. */
@@ -1111,20 +1195,20 @@ object MultiShotPlanner {
         var leaveFactor: Double
         var positionProbability: Double? = null
         var hold = 1.0
+        var position: PositionFigures? = null
         val notes = ArrayList<String>()
         when {
             !legal -> leaveFactor = LEAVE_FLOOR
             gameWon -> leaveFactor = 1.0
             else -> {
                 val afterSignature = layoutSignature(advanced.layout)
-                val nominalNext = context.nextShotProbability(
-                    advanced.layout, afterSignature, advanced.nextTargets, landing, cue.radiusMeters,
+                val figures = positionFigures(
+                    uncertainty, advanced.layout, afterSignature, advanced.nextTargets, landing, cue.radiusMeters, context,
                 )
-                val (expectedNext, keptShare) = positionHold(
-                    uncertainty, advanced, afterSignature, nominalNext, cue.radiusMeters, context,
-                )
-                positionProbability = (expectedNext * (1.0 - uncertainty.scratchProbability)).coerceIn(0.0, 1.0)
-                hold = keptShare
+                position = figures
+                val nominalNext = figures.nominalNext
+                positionProbability = (figures.expectedNext * (1.0 - uncertainty.scratchProbability)).coerceIn(0.0, 1.0)
+                hold = figures.hold
                 val leave = if (isLastPly) {
                     val leaf = context.leaf(advanced.layout, advanced.rules, afterSignature, landing, cue.radiusMeters)
                     leaf.note?.let { notes += it }
@@ -1167,6 +1251,10 @@ object MultiShotPlanner {
             recommendedSpeedUnits = speedUnits,
             positionHoldProbability = hold,
             legalAsPlanned = legal,
+            positionChance = position?.positionChance,
+            nextBallNumber = position?.nextBallNumber?.takeIf { it != 0 },
+            nominalNextMake = position?.nominalNext,
+            expectedNextMake = position?.expectedNext,
         )
 
         return StrokeOutcome.Child(
@@ -1194,31 +1282,85 @@ object MultiShotPlanner {
     }
 
     /**
-     * The next shot's make probability averaged over the non-scratching points of the landing cloud, and the share of
-     * the nominal landing's value it keeps (at most 1; 1 when the nominal landing has no shot at all).
+     * The next-shot figures of a shot whose execution error is [uncertainty], played to [after] (the table it leaves,
+     * whose cue ball is ignored) with the cue ball resting at [landing], when [nextTargets] are the legal balls next.
+     *
+     * The best next pot from the landing is the nominal value `q0`. Over the landing cloud (weights
+     * [ExecutionErrorModel.SIGMA_WEIGHTS]), in one pass: the best next make probability averaged over the non-scratching
+     * points (the expected value), its share of `q0` (the hold: at most 1, and 1 when the landing has no shot at all),
+     * and the weight of the points that do not scratch and whose best next pot is at least [POSITION_KEEP_SHARE] of `q0`
+     * (the position chance; `0` when `q0` is `0`). A point's weight counts against the position chance when it
+     * scratches.
      */
-    private fun positionHold(
+    private fun positionFigures(
         uncertainty: ShotUncertaintyResult,
-        advanced: AdvancedState,
+        after: TableLayout,
         signature: String,
-        nominalNext: Double,
+        nextTargets: List<Ball>,
+        landing: Vec2,
         cueRadius: Double,
         context: SearchContext,
-    ): Pair<Double, Double> {
+    ): PositionFigures {
+        val nominal = context.nextShot(after, signature, nextTargets, landing, cueRadius)
+        val nominalNext = nominal.probability
         val cloud = uncertainty.landingCloud
-        if (cloud.isEmpty()) return nominalNext to 1.0
+        val holds = nominalNext > 0.0
+        if (cloud.isEmpty()) {
+            return PositionFigures(nominal.ballNumber, nominalNext, nominalNext, 1.0, if (holds) 1.0 else 0.0)
+        }
+        val keepAt = POSITION_KEEP_SHARE * nominalNext
         val weights = ExecutionErrorModel.SIGMA_WEIGHTS
         var weightSum = 0.0
         var valueSum = 0.0
+        var cloudWeight = 0.0
+        var heldWeight = 0.0
         for (i in cloud.indices) {
-            if (uncertainty.landingCloudScratched.getOrElse(i) { false }) continue
             val w = weights.getOrElse(i) { 1.0 / cloud.size }
+            cloudWeight += w
+            if (uncertainty.landingCloudScratched.getOrElse(i) { false }) continue
             weightSum += w
-            valueSum += w * context.nextShotProbability(advanced.layout, signature, advanced.nextTargets, cloud[i], cueRadius)
+            val value = context.nextShotProbability(after, signature, nextTargets, cloud[i], cueRadius)
+            valueSum += w * value
+            if (holds && value >= keepAt * (1.0 - KEEP_TOLERANCE)) heldWeight += w
         }
         val expected = if (weightSum > 1e-12) valueSum / weightSum else 0.0
         val kept = if (nominalNext > 1e-6) (expected / nominalNext).coerceIn(0.0, 1.0) else 1.0
-        return expected to kept
+        val chance = if (cloudWeight > 1e-12) (heldWeight / cloudWeight).coerceIn(0.0, 1.0) else 0.0
+        return PositionFigures(nominal.ballNumber, nominalNext, expected, kept, chance)
+    }
+
+    /** Relative slack on the position test, so that a point whose value equals the bar up to rounding passes. */
+    private const val KEEP_TOLERANCE: Double = 1e-12
+
+    /**
+     * The next-shot figures ([PositionFigures]) of re-played shots, for one [profile]: the same next-shot values the
+     * search uses for that profile (the same evaluation points and the same make probabilities), so a shot re-played
+     * with the profile it was planned with gets back the figures of its step. Not thread-safe: keep one per caller.
+     */
+    internal class PositionProbe(profile: PlayerProfile, windows: PocketEntry.Cache) {
+        private val context = SearchContext(
+            windows = windows,
+            profile = profile,
+            customTip = null,
+            customSpeedUnits = null,
+            customTargetBallNumber = null,
+            customPocketId = null,
+            allowHighScratchFirstShot = false,
+            firstStepNumber = 1,
+            ruleSet = RuleSet.WPA,
+            shouldStop = { false },
+        )
+
+        /**
+         * The figures of a shot with [uncertainty] that leaves [after] (its cue ball where the cue ball rests) when
+         * [nextTargets] are the legal balls next; `null` when [after] has no cue ball.
+         */
+        fun figures(uncertainty: ShotUncertaintyResult, after: TableLayout, nextTargets: List<Ball>): PositionFigures? {
+            val cue = after.cueBall() ?: return null
+            return positionFigures(
+                uncertainty, after, layoutSignature(after), nextTargets, cue.position, cue.radiusMeters, context,
+            )
+        }
     }
 
     /**
@@ -1545,8 +1687,9 @@ object MultiShotPlanner {
         playerProfile: PlayerProfile,
         problemBalls: List<ProblemBallReport>,
         stopped: Boolean,
+        windows: PocketEntry.Cache,
     ): RunoutPlan {
-        val steps = node.steps
+        val steps = withPotWindows(node.steps, initialLayout, windows)
         // A stopped search returns at once: the heat zone (a grid of make probabilities) is left out.
         val heatZone = if (stopped) null else buildHeatZone(steps, initialLayout, initialRules, playerProfile)
         val explanations = buildExplanations(steps, initialRules, problemBalls, heatZone, node)
@@ -1559,6 +1702,43 @@ object MultiShotPlanner {
             explanationReasons = explanations,
             searchStopped = stopped,
         )
+    }
+
+    /**
+     * [steps] (a plan from [initialLayout]) with each step's pot window figures filled in
+     * ([ExecutionErrorModel.potWindowFigures] at its planned stroke, on the table it is played from). No simulation is
+     * run, so this costs little next to the search and is done only for the plans returned.
+     */
+    private fun withPotWindows(
+        steps: List<PlannedShotStep>,
+        initialLayout: TableLayout,
+        windows: PocketEntry.Cache,
+    ): List<PlannedShotStep> {
+        var before = initialLayout
+        return steps.map { step ->
+            val layout = before
+            before = step.resultingLayout ?: layout
+            val pocket = layout.table.pockets.firstOrNull { it.id == step.pocketId } ?: return@map step
+            val cueRadius = layout.cueBall()?.radiusMeters ?: layout.table.ballRadiusMeters
+            val figures = ExecutionErrorModel.potWindowFigures(
+                table = layout.table,
+                targetBall = step.targetBall,
+                cueBallRadiusMeters = cueRadius,
+                pocket = pocket,
+                aim = step.compensatedAim.geometricAim,
+                cueSpeedMps = step.cueSpeedMps,
+                tip = step.recommendedTip,
+                otherBalls = layout.balls,
+                windows = windows,
+            ) ?: return@map step
+            step.copy(
+                aimMarginLowRad = figures.aimMarginLowRad,
+                aimMarginHighRad = figures.aimMarginHighRad,
+                pocketWindowRad = figures.pocketWindowRad,
+                windowShadowShare = figures.windowShadowShare,
+                shadowingBallNumbers = figures.shadowingBallNumbers,
+            )
+        }
     }
 
     private fun buildHeatZone(

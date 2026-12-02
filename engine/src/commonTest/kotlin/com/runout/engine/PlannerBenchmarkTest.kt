@@ -5,6 +5,7 @@ import com.runout.engine.PlannerScenarios.describe
 import com.runout.engine.math.Vec2
 import com.runout.engine.model.Ball
 import com.runout.engine.model.EightBallGroup
+import com.runout.engine.model.ExperienceLevel
 import com.runout.engine.model.GameRulesState
 import com.runout.engine.model.GameType
 import com.runout.engine.model.PlayerProfile
@@ -12,8 +13,10 @@ import com.runout.engine.model.TableLayout
 import com.runout.engine.planner.FallbackKind
 import com.runout.engine.planner.FallbackShotAdvisor
 import com.runout.engine.planner.MultiShotPlanner
+import com.runout.engine.planner.PlanEvaluator
 import com.runout.engine.planner.RePlanPolicy
 import com.runout.engine.planner.RestTargetSolver
+import com.runout.engine.planner.RollingPlanState
 import com.runout.engine.planner.RollingRunoutPlanner
 import com.runout.engine.planner.RunoutOdds
 import com.runout.engine.planner.RunoutPlan
@@ -432,6 +435,81 @@ class PlannerBenchmarkTest {
                 "lookahead=${"%.3f".format(diffNominalLookahead.average())}; median ms for 100 trials rank=${medianLong(msRank)} " +
                 "lookahead=${medianLong(msLookahead)} (max ${msLookahead.max()}); estimate median ms=${medianLong(msEstimate)} " +
                 "(${"%.1f".format(msPerShotEstimate.average())} ms per shot)",
+        )
+    }
+
+    /**
+     * The cost of the plan summary's slower figures on the ten-ball racks of [reportsTenBallAndFullRackWallTime], for the
+     * 3-shot window from the table and for the whole-rack plan: the level series (the player's setup profile, here the
+     * middle level's), the other two level chances ([RunoutOdds.estimateByLevel] with that series standing in for its
+     * level) and one personal series ([PlanEvaluator.evaluate] with a profile that planned nothing, as a fitted profile
+     * is), next to the plan's own run-out estimate. Also the other shots at the focus
+     * ([RollingRunoutPlanner.candidateShots]) on the 3-shot window, and on two 8-ball tables, where every ball of the
+     * group is on offer. Timings are printed, not asserted.
+     */
+    @Test
+    fun reportsLevelChanceCost() {
+        val profile = PlayerProfile()
+        val fitted = PlayerProfile(aimErrorStdRad = 0.0030, speedAccuracySlope = 0.7)
+        val levelProfile = RunoutOdds.levelProfile(ExperienceLevel.INTERMEDIATE)
+        val window3 = ArrayList<Long>()
+        val window3Estimate = ArrayList<Long>()
+        val whole = ArrayList<Long>()
+        val wholeEstimate = ArrayList<Long>()
+        val wholePerShot = ArrayList<Double>()
+        val candidates = ArrayList<Long>()
+        val candidateCounts = ArrayList<Long>()
+        fun measure(state: RollingPlanState): Pair<Long, Long> {
+            val steps = state.window!!.steps
+            val estimateMs = medianMillis(3, warmUp = 1) { RunoutOdds.estimateWindow(state)!! }
+            val ms = medianMillis(3, warmUp = 1) {
+                val levelSeries = PlanEvaluator.evaluate(steps, state.focusLayout, state.focusRules, levelProfile)!!
+                RunoutOdds.estimateByLevel(steps, state.focusLayout, state.focusRules, ownSeries = levelSeries)!!
+                PlanEvaluator.evaluate(steps, state.focusLayout, state.focusRules, fitted, plannedWith = profile)!!
+            }
+            return ms to estimateMs
+        }
+        for (rackIndex in 1..8) {
+            val layout = tenBallRack(1000 + rackIndex)
+            if (MultiShotPlanner.planRunout(layout, tenBall, profile, horizonShots = 1).isEmpty()) continue
+            val three = RollingRunoutPlanner.start(layout, tenBall, profile, horizon = 3)
+            val (ms3, est3) = measure(three)
+            var full = RollingRunoutPlanner.start(layout, tenBall, profile, fullRack = true)
+            while (!full.windowComplete) full = RollingRunoutPlanner.extendWindow(full, maxNewSteps = 5)
+            val (msWhole, estWhole) = measure(full)
+            val shots = full.window!!.steps.size
+            var listed = 0
+            val candidateMs = medianMillis(3, warmUp = 1) { listed = RollingRunoutPlanner.candidateShots(three)!!.size }
+            window3 += ms3
+            window3Estimate += est3
+            whole += msWhole
+            wholeEstimate += estWhole
+            wholePerShot += msWhole.toDouble() / shots
+            candidates += candidateMs
+            candidateCounts += listed.toLong()
+            println(
+                "benchmark: level chances, ten-ball rack $rackIndex: 3-shot window ${ms3}ms (estimate ${est3}ms); " +
+                    "whole rack ($shots shots) ${msWhole}ms (estimate ${estWhole}ms); other shots $listed in ${candidateMs}ms",
+            )
+        }
+        assertTrue(window3.isNotEmpty(), "At least one 10-ball rack had a direct pot on the 1")
+        for ((name, layout, rules) in listOf(
+            Triple("eight-ball (5 solids left)", PlannerScenarios.keyBall, solids),
+            Triple("open 15-ball table", PlannerScenarios.openFifteen, openEight),
+        )) {
+            val state = RollingRunoutPlanner.start(layout, rules, profile, horizon = 3)
+            var listed = 0
+            val quickMs = medianMillis(5, warmUp = 1) { listed = RollingRunoutPlanner.quickCandidateShots(state).size }
+            var evaluated = 0
+            val fullMs = medianMillis(3, warmUp = 1) { evaluated = RollingRunoutPlanner.candidateShots(state)!!.size }
+            println("benchmark: other shots at the focus, $name: $listed listed in ${quickMs}ms, $evaluated evaluated in ${fullMs}ms")
+        }
+        println(
+            "benchmark: level chances summary (${window3.size}/8 racks): level series + two levels + one personal series, " +
+                "median ms 3-shot window=${medianLong(window3)} (max ${window3.max()}; plan's own estimate " +
+                "${medianLong(window3Estimate)}), whole rack=${medianLong(whole)} (max ${whole.max()}; estimate " +
+                "${medianLong(wholeEstimate)}; ${"%.1f".format(wholePerShot.average())} ms per shot); other shots at the " +
+                "focus median ${medianLong(candidates)}ms (max ${candidates.max()}, median ${medianLong(candidateCounts)} shots)",
         )
     }
 
