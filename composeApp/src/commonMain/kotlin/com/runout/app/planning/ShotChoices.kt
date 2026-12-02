@@ -62,6 +62,9 @@ internal data class ShotChoice(
     val isOnTable: Boolean get() = shot.isOnTable
 }
 
+/** A [choice] with the plan it was worked out from: the plan on screen as choosing the shot would leave it. */
+internal class PinnedShot(val choice: ShotChoice, val plan: RollingPlanState)
+
 /** What the player has asked to see, which decides which shots get their figures worked out. */
 internal sealed interface ChoiceDemand {
     /** How many shots are worked out for this demand, in the stroke-free make chance's order (the plan's own two always are). */
@@ -163,42 +166,89 @@ internal object ShotChoiceCalculator {
         RollingRunoutPlanner.quickCandidateShots(plan, pocketId)
 
     /**
-     * [shot] with the planner's own stroke worked out ([RollingRunoutPlanner.evaluateCandidate]): [ChoiceFigures.WORKED] when
-     * that stroke pots it with a make chance above 0, [ChoiceFigures.UNPLAYABLE] otherwise. `null` when [shouldStop] fired.
+     * [shot] with the figures of the stroke choosing it would play: [WORKED][ChoiceFigures.WORKED] when the plan pinned to it
+     * ([pinnedPlan]) has a first step that pots this ball into this pocket as planned with a make chance above 0,
+     * [UNPLAYABLE][ChoiceFigures.UNPLAYABLE] otherwise. `null` when [shouldStop] fired.
      */
-    fun evaluate(plan: RollingPlanState, shot: CandidateShot, shouldStop: () -> Boolean): ShotChoice? {
-        val full = RollingRunoutPlanner.evaluateCandidate(plan, shot, shouldStop) ?: return null
-        return if (full.step != null && full.makeProbability > 0.0) {
-            ShotChoice(full, ChoiceFigures.WORKED)
-        } else {
-            ShotChoice(shot, ChoiceFigures.UNPLAYABLE)
+    fun evaluate(plan: RollingPlanState, shot: CandidateShot, shouldStop: () -> Boolean): ShotChoice? =
+        evaluatePinned(plan, shot, shouldStop)?.choice
+
+    /**
+     * [evaluate], with the plan pinned to [shot] that its figures were read from (so a run-out chance for it need not plan
+     * it again). The shot's make chance, position chance and step are those of the pinned plan's first step, exactly what
+     * the step shows once the shot is chosen; its score is that of the pinned plan's window, which is how the shots are
+     * ranked. The shot on the table is read from the plan on screen. A shot the pin plays as set but not as planned (the
+     * ball is not potted in that pocket, or a foul is made) is not on offer, unless it is the shot on the table.
+     */
+    fun evaluatePinned(plan: RollingPlanState, shot: CandidateShot, shouldStop: () -> Boolean): PinnedShot? {
+        val pinned = pinnedPlan(plan, shot, shouldStop) ?: return null
+        val step = pinned.focusStep
+        val plays = step != null &&
+            step.targetBall.id == shot.targetBallId &&
+            step.pocketId == shot.pocketId &&
+            (step.legalAsPlanned || shot.isOnTable) &&
+            step.uncertainty.makeProbability > 0.0
+        if (step == null || !plays) return PinnedShot(ShotChoice(shot, ChoiceFigures.UNPLAYABLE), pinned)
+        val full = shot.copy(
+            makeProbability = step.uncertainty.makeProbability,
+            positionChance = step.positionChance,
+            score = pinned.window?.expectedValueScore,
+            step = step,
+        )
+        return PinnedShot(ShotChoice(full, ChoiceFigures.WORKED), pinned)
+    }
+
+    /**
+     * The plan on screen as choosing [shot] leaves it: planned again from the focus with what [chooseActionFor] makes of the
+     * choice (the path the plan session takes when the player chooses), so its first step is the stroke the choice will
+     * play. The shot on the table is the plan itself. `null` when [shouldStop] fired.
+     */
+    fun pinnedPlan(plan: RollingPlanState, shot: CandidateShot, shouldStop: () -> Boolean): RollingPlanState? {
+        val replanned = when (val action = chooseActionFor(plan, shot, toggleSamePocket = false, editedPocket = null)) {
+            ChooseAction.None -> plan
+            ChooseAction.Reset -> RollingRunoutPlanner.setOverride(plan, null, shouldStop)
+            is ChooseAction.Pocket -> RollingRunoutPlanner.setOverride(plan, pocketSwitch(plan, action.pocketId), shouldStop)
+            is ChooseAction.Pin -> RollingRunoutPlanner.setOverride(plan, action.override, shouldStop)
         }
+        return if (shouldStop()) null else replanned
+    }
+
+    /** What a pocket choice asks the plan session for: the step's own choices (or the planner's pick) with [pocketId] and any stroke the player set. */
+    private fun pocketSwitch(plan: RollingPlanState, pocketId: PocketId?): StepOverride {
+        val pick = plan.defaultFocusStep ?: plan.focusStep
+        val own = StepOverride(
+            targetBallNumber = pick?.targetBall?.number,
+            pocketId = pick?.pocketId,
+            targetBallId = pick?.targetBall?.id,
+        )
+        return (plan.focusOverride ?: own).copy(pocketId = pocketId)
     }
 
     /**
      * The run-out chance of the plan that is pinned to [shot]: the plan on screen planned again with the shot as its first
-     * shot ([RollingRunoutPlanner.setOverride], the path a choice takes) and that window's position-aware estimate (the path
-     * of the recommended line). The planner's own pick is planned with no override. `null` when [shouldStop] fired or the
-     * window has no shots.
+     * shot ([pinnedPlan], the path a choice takes), or [pinned] when that plan is already at hand, and that window's
+     * position-aware estimate (the path of the recommended line). The planner's own pick is planned with no override.
+     * `null` when [shouldStop] fired or the window has no shots.
      */
-    fun runout(plan: RollingPlanState, shot: CandidateShot, shouldStop: () -> Boolean): RunoutEstimate? {
-        val override = if (shot.isPlanChoice) {
-            null
-        } else {
-            StepOverride(pocketId = shot.pocketId, targetBallNumber = shot.targetBallNumber, targetBallId = shot.targetBallId)
-        }
-        val replanned = RollingRunoutPlanner.setOverride(plan, override, shouldStop)
-        if (shouldStop()) return null
+    fun runout(
+        plan: RollingPlanState,
+        shot: CandidateShot,
+        pinned: RollingPlanState? = null,
+        shouldStop: () -> Boolean,
+    ): RunoutEstimate? {
+        val replanned = pinned ?: pinnedPlan(plan, shot, shouldStop) ?: return null
         return RunoutOdds.estimateWindow(replanned, shouldStop)
     }
 
     /**
      * The stroke the figures of [shot] depend on besides the table: the focused step's for the shot on the table, the
-     * planner's pick's for the planner's own choice, none for any other shot.
+     * planner's pick's for the planner's own choice, what the player has asked of the step ([RollingPlanState.focusOverride],
+     * which a pocket switch keeps) for another pocket of the focused step's ball, none for any other shot.
      */
     fun strokeTag(plan: RollingPlanState, shot: CandidateShot): StepOverride? = when {
         shot.isOnTable -> plan.focusStep?.let(StepOverride::of)
         shot.isPlanChoice -> plan.defaultFocusStep?.let(StepOverride::of)
+        shot.targetBallId == plan.focusStep?.targetBall?.id -> plan.focusOverride
         else -> null
     }
 }
@@ -278,6 +328,7 @@ internal class ShotChoiceCache {
     private var table: ChoiceTableKey? = null
     private val worked = HashMap<ChoiceKey, Worked>()
     private val runouts = HashMap<ChoiceKey, RunoutEstimate>()
+    private val pinnedPlans = HashMap<ChoiceKey, RollingPlanState>()
 
     /** Forgets everything unless [plan] is on the table the cache holds figures for. */
     fun adopt(plan: RollingPlanState) {
@@ -286,6 +337,7 @@ internal class ShotChoiceCache {
         table = key
         worked.clear()
         runouts.clear()
+        pinnedPlans.clear()
     }
 
     /** The worked-out figures of [shot] on [plan], or `null` when there are none that still hold. */
@@ -300,9 +352,21 @@ internal class ShotChoiceCache {
         return hit.choice.copy(shot = figures)
     }
 
-    fun putWorked(plan: RollingPlanState, shot: CandidateShot, choice: ShotChoice) {
+    /** Keeps [choice] for [shot]; [pinned] is the plan its figures were read from, kept so its run-out chance is not planned again. */
+    fun putWorked(plan: RollingPlanState, shot: CandidateShot, choice: ShotChoice, pinned: RollingPlanState? = null) {
         adopt(plan)
-        worked[ChoiceKey(shot.targetBallId, shot.pocketId)] = Worked(choice, ShotChoiceCalculator.strokeTag(plan, shot))
+        val key = ChoiceKey(shot.targetBallId, shot.pocketId)
+        worked[key] = Worked(choice, ShotChoiceCalculator.strokeTag(plan, shot))
+        if (pinned != null) pinnedPlans[key] = pinned else pinnedPlans.remove(key)
+    }
+
+    /** The plan pinned to [shot] that its worked-out figures were read from, while those figures hold. */
+    fun pinnedPlan(plan: RollingPlanState, shot: CandidateShot): RollingPlanState? {
+        val key = ChoiceTableKey.of(plan)
+        if (table != key) return null
+        val choiceKey = ChoiceKey(shot.targetBallId, shot.pocketId)
+        val hit = worked[choiceKey] ?: return null
+        return if (hit.tag == ShotChoiceCalculator.strokeTag(plan, shot)) pinnedPlans[choiceKey] else null
     }
 
     fun runout(plan: RollingPlanState, key: ChoiceKey): RunoutEstimate? =
@@ -382,9 +446,9 @@ internal fun rememberShotChoices(
             if (cache.worked(current, choice.shot) != null) continue
             val worked = withContext(dispatcher) {
                 val job = coroutineContext.job
-                ShotChoiceCalculator.evaluate(current, choice.shot) { !job.isActive }
+                ShotChoiceCalculator.evaluatePinned(current, choice.shot) { !job.isActive }
             } ?: return@LaunchedEffect
-            cache.putWorked(current, choice.shot, worked)
+            cache.putWorked(current, choice.shot, worked.choice, worked.plan)
             landed++
         }
         if (!wantsRunout || demand == ChoiceDemand.None) return@LaunchedEffect
@@ -395,7 +459,7 @@ internal fun rememberShotChoices(
             if (cache.runout(current, choice.key) != null) continue
             val estimate = withContext(dispatcher) {
                 val job = coroutineContext.job
-                ShotChoiceCalculator.runout(current, choice.shot) { !job.isActive }
+                ShotChoiceCalculator.runout(current, choice.shot, cache.pinnedPlan(current, choice.shot)) { !job.isActive }
             } ?: continue
             cache.putRunout(current, choice.key, estimate)
             landed++

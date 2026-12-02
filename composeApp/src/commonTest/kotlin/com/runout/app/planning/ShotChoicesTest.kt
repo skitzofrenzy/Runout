@@ -16,6 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** The shots on offer at the focus: which pockets light up, the rows of a chooser and of the breakdown, and what choosing does. */
@@ -265,5 +266,39 @@ class ShotChoicesTest {
         assertTrue(estimate.positionAware in 0.0..1.0)
         assertTrue(estimate.shotsCovered in 1..2, "the window of a two-shot plan")
         assertNull(ShotChoiceCalculator.runout(plan, other) { true }, "stopped: nothing partial")
+    }
+
+    @Test
+    fun thePlanAShotsFiguresWereReadFromIsKeptSoItsRunoutNeedNotPlanItAgain() {
+        val plan = plan(sharedPocket, horizon = 2)
+        val cache = ShotChoiceCache()
+        val shot = ShotChoiceCalculator.quick(plan).first { !it.isOnTable && !it.isPlanChoice }
+        val worked = assertNotNull(ShotChoiceCalculator.evaluatePinned(plan, shot) { false })
+        assertNull(cache.pinnedPlan(plan, shot))
+
+        cache.putWorked(plan, shot, worked.choice, worked.plan)
+
+        assertSame(worked.plan, cache.pinnedPlan(plan, shot))
+        val planned = assertNotNull(ShotChoiceCalculator.runout(plan, shot) { false })
+        val reused = assertNotNull(ShotChoiceCalculator.runout(plan, shot, worked.plan) { false })
+        assertEquals(planned.positionAware, reused.positionAware, 1e-12, "the same plan gives the same estimate")
+        cache.putWorked(plan, shot, worked.choice)
+        assertNull(cache.pinnedPlan(plan, shot), "figures put without a plan leave none behind")
+        cache.putWorked(plan, shot, worked.choice, worked.plan)
+        cache.adopt(plan(twins))
+        assertNull(cache.pinnedPlan(plan, shot), "another table forgets it")
+    }
+
+    @Test
+    fun theShotOnTableIsReadFromThePlanOnScreenWithoutPlanningItAgain() {
+        val plan = plan(sharedPocket, horizon = 2)
+        val onTable = ShotChoiceCalculator.quick(plan).single { it.isOnTable }
+
+        val pinned = assertNotNull(ShotChoiceCalculator.evaluatePinned(plan, onTable) { false })
+
+        assertSame(plan, pinned.plan)
+        val step = assertNotNull(plan.focusStep)
+        assertEquals(step.uncertainty.makeProbability, pinned.choice.make, 1e-12)
+        assertEquals(step.positionChance, pinned.choice.position)
     }
 }

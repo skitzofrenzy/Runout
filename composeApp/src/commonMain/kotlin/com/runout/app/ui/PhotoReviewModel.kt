@@ -392,16 +392,21 @@ internal fun cornerLabelRect(corner: Offset, centroid: Offset, labelSize: Size, 
 }
 
 /** The unit vector from [centroid] to [corner]; straight up when they coincide. */
-private fun diagonalAwayFrom(corner: Offset, centroid: Offset): Offset {
-    val dx = corner.x - centroid.x
-    val dy = corner.y - centroid.y
+private fun diagonalAwayFrom(corner: Offset, centroid: Offset): Offset =
+    directionAwayFrom(corner, centroid) ?: Offset(0f, -1f)
+
+/** The unit vector from [from] to [corner], or `null` when they coincide. */
+private fun directionAwayFrom(corner: Offset, from: Offset): Offset? {
+    val dx = corner.x - from.x
+    val dy = corner.y - from.y
     val length = hypot(dx, dy)
-    return if (length < 1e-3f) Offset(0f, -1f) else Offset(dx / length, dy / length)
+    return if (length < 1e-3f) null else Offset(dx / length, dy / length)
 }
 
 /**
- * The pill of a corner's label on the corner's [diagonal]: [direction] `1` is outside the box, `-1` inside it, and the
- * pill's nearest edge is [gapPx] from the handle's centre.
+ * The pill of a corner's label on the ray from the corner along [diagonal] (a unit vector): [direction] `1` is that way,
+ * `-1` the other, and the pill's nearest edge is [gapPx] from the handle's centre. For the corner's own diagonal `1` is
+ * outside the box and `-1` inside it.
  */
 private fun labelRectOnDiagonal(corner: Offset, diagonal: Offset, labelSize: Size, gapPx: Float, direction: Float): Rect {
     val ux = diagonal.x * direction
@@ -419,12 +424,16 @@ private fun labelRectOnDiagonal(corner: Offset, diagonal: Offset, labelSize: Siz
 /** How many times the corner label's gap it may be pushed out, in turn, to get clear of a ball's mark. */
 private val CORNER_LABEL_GAP_STEPS: List<Float> = listOf(1f, 1.6f, 2.2f)
 
+/** The gap, as a share of the usual one, of the spots along a cushion line: the usual gap, then a closer one. */
+private val CORNER_LABEL_SIDE_GAP_STEPS: List<Float> = listOf(1f, 0.7f)
+
 /**
  * The pill of each corner's label ([corners] in order, [labelSizes] the pills' sizes): where [cornerLabelRect] puts it,
  * unless that would cover a mark in [obstacles] (each kept [clearancePx] clear) or an earlier label. The label then moves
- * further out along the corner's diagonal, then inside the box on that diagonal, a step at a time, to the first spot that
- * is inside [view] and clear of both. The diagonal never runs along a side of the box. When no spot is clear the label
- * goes where [cornerLabelRect] puts it.
+ * further out along the corner's diagonal, then inside the box on that diagonal, a step at a time, and then beyond the
+ * corner along each of its two cushion lines (the sides of the box carried on past the corner, outside the box, at the
+ * usual gap and a closer one), to the first spot that is inside [view] and clear of both. The diagonal never runs along a
+ * side of the box. When no spot is clear the label goes where [cornerLabelRect] puts it.
  */
 internal fun placeCornerLabels(
     corners: List<Offset>,
@@ -440,9 +449,16 @@ internal fun placeCornerLabels(
     for ((index, corner) in corners.withIndex()) {
         val size = labelSizes[index]
         val diagonal = diagonalAwayFrom(corner, centroid)
-        val candidates = CORNER_LABEL_GAP_STEPS.flatMap { step ->
+        val onDiagonal = CORNER_LABEL_GAP_STEPS.flatMap { step ->
             listOf(1f, -1f).map { direction -> labelRectOnDiagonal(corner, diagonal, size, gapPx * step, direction) }
         }
+        // Beyond the corner along each cushion line: away from the neighbouring corner, outside the box.
+        val cushionLines = listOf(corners[(index + corners.size - 1) % corners.size], corners[(index + 1) % corners.size])
+            .mapNotNull { neighbour -> directionAwayFrom(corner, neighbour) }
+        val alongCushions = CORNER_LABEL_SIDE_GAP_STEPS.flatMap { step ->
+            cushionLines.map { line -> labelRectOnDiagonal(corner, line, size, gapPx * step, 1f) }
+        }
+        val candidates = onDiagonal + alongCushions
         val free = candidates.firstOrNull { rect ->
             isInside(rect, view) &&
                 placed.none { it.overlaps(rect) } &&

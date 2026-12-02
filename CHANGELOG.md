@@ -2,6 +2,13 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.15.1] - 2026-12-02
+
+### Fixed
+- **The Path Physics Chip Gives Way to the Table:** A tap on a pocket or a drag on a ball just beside the *Path physics* chip now reaches the table; before, the chip's touch area took it and opened the path details or moved the chip.
+- **Other Shots Show the Shot You Will Get:** A row in *Other shots* or the pocket card now shows the make and position chances of the stroke the plan will play once you choose it, so the row and the step agree.
+- **Corner Labels Keep Off the Balls:** On the photo review, a corner label in a crowded end of the table now finds a free spot beside the corner instead of sitting on a ball.
+
 ## [0.15.0] - 2026-12-02
 
 ### Added

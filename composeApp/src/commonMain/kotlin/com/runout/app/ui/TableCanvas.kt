@@ -89,6 +89,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
@@ -1348,6 +1349,23 @@ fun PoolTableCanvas(
             PathPhysicsChip(
                 position = chipPosition,
                 canvasSize = lastCanvasSize,
+                keepClear = if (lastCanvasSize.width > 1f && lastCanvasSize.height > 1f) {
+                    chipKeepClear(
+                        layout = layout,
+                        geometry = geometryFor(lastCanvasSize.width, lastCanvasSize.height, table),
+                        canvasSize = lastCanvasSize,
+                        zoomScale = zoomScale,
+                        panOffset = panOffset,
+                        density = density,
+                        ballsTakePresses = onMoveBall != null || onTapCueBall != null || onTapBall != null,
+                        draggableBallNumbers = draggableBallNumbers,
+                        choosablePockets = if (onSelectPocket != null) availablePockets else emptyList(),
+                        waypoints = pathWaypoints,
+                        stopHandle = stopHandle,
+                    )
+                } else {
+                    emptyList()
+                },
                 onOpen = {
                     val firstTappable = pathWaypoints.indexOfFirst { it.kind != PathWaypointKind.CUE_START }
                     waypointSelection = PathWaypointSelection(
@@ -1573,6 +1591,57 @@ private fun DrawScope.drawBallRings(
 internal const val PATH_WAYPOINT_TAP_RADIUS_DP: Float = 24f
 
 /**
+ * What on the table answers a touch of its own and so must not lie under the Path physics chip's enlarged target (see
+ * [pathChipTouchRect]): the cloth, the pockets in [choosablePockets], the balls when [ballsTakePresses] (all of them, or
+ * those in [draggableBallNumbers]), the path [waypoints] and the cue ball [stopHandle]. Each circle is as wide as the
+ * gesture loop of [PoolTableCanvas] takes a touch for it.
+ */
+private fun chipKeepClear(
+    layout: TableLayout,
+    geometry: TableCanvasGeometry,
+    canvasSize: Size,
+    zoomScale: Float,
+    panOffset: Offset,
+    density: Density,
+    ballsTakePresses: Boolean,
+    draggableBallNumbers: Set<Int>?,
+    choosablePockets: List<PocketId>,
+    waypoints: List<PathWaypoint>,
+    stopHandle: Vec2?,
+): List<Rect> = with(density) {
+    fun onScreen(position: Vec2) =
+        baseToScreenCanvasOffset(geometry.toCanvasOffset(position), canvasSize, zoomScale, panOffset)
+    val circles = buildList {
+        if (ballsTakePresses) {
+            val cueId = layout.cueBall()?.id
+            for (ball in layout.balls) {
+                if (draggableBallNumbers?.contains(ball.number) == false) continue
+                val drawnRadiusPx = (ball.radiusMeters * geometry.pxPerMeter * zoomScale).toFloat()
+                val radiusPx = if (ball.id == cueId) {
+                    max(CUE_BALL_HIT_MIN_RADIUS_DP.dp.toPx(), drawnRadiusPx * 2.3f).coerceAtMost(CUE_BALL_HIT_MAX_RADIUS_DP.dp.toPx())
+                } else {
+                    max(BALL_HIT_MIN_RADIUS_DP.dp.toPx(), drawnRadiusPx * 2f).coerceAtMost(BALL_HIT_MAX_RADIUS_DP.dp.toPx())
+                }
+                add(TouchCircle(onScreen(ball.position), radiusPx))
+            }
+        }
+        for (pocket in layout.table.pockets) {
+            if (pocket.id in choosablePockets) add(TouchCircle(onScreen(pocketTapPoint(pocket)), POCKET_TAP_RADIUS_DP.dp.toPx()))
+        }
+        for (waypoint in waypoints) {
+            if (waypoint.kind != PathWaypointKind.CUE_START) {
+                add(TouchCircle(onScreen(waypoint.position), PATH_WAYPOINT_TAP_RADIUS_DP.dp.toPx()))
+            }
+        }
+        if (stopHandle != null) {
+            val ringRadiusPx = (layout.table.ballRadiusMeters * STOP_RING_RADIUS_FACTOR * geometry.pxPerMeter * zoomScale).toFloat()
+            add(TouchCircle(onScreen(stopHandle), stopHandleTargetRadiusPx(ringRadiusPx, 1.dp.toPx())))
+        }
+    }
+    tableTouchAreas(geometry, canvasSize, zoomScale, panOffset, circles)
+}
+
+/**
  * Where the path-physics chip sits on the table canvas, as fractions of the room it has to move in: the canvas
  * minus the chip itself. `0` is the left or top edge and `1` the right or bottom edge, so any value in `0..1` keeps
  * the chip wholly inside the canvas whatever the canvas size, in portrait, landscape or fullscreen.
@@ -1599,6 +1668,10 @@ data class PathChipPosition(val fractionX: Float, val fractionY: Float) {
 }
 
 internal const val PATH_CHIP_TAG: String = "pathPhysicsChip"
+
+/** Test tags of the chip's visible pill and of the part of its box that takes presses (see [pathChipTouchRect]). */
+internal const val PATH_CHIP_PILL_TAG: String = "pathPhysicsChipPill"
+internal const val PATH_CHIP_TOUCH_TAG: String = "pathPhysicsChipTouch"
 internal const val PATH_CHIP_LABEL: String = "ⓘ Path physics"
 internal const val PATH_CHIP_MOVE_ACTION_LABEL: String = "Move to the other corner"
 
@@ -1610,13 +1683,17 @@ internal const val PATH_CHIP_MOVE_ACTION_LABEL: String = "Move to the other corn
  * A press that stays still until the long-press time shows the chip's hint instead of opening the inspector; a drag shows none.
  * The chip may go anywhere in the canvas, the margin round the rails included.
  *
- * The outer box is the 48 dp touch target; the visible pill stays small so it does not cover the felt. A custom
- * accessibility action moves the chip between two corners for people who cannot drag.
+ * The outer box is 48 dp tall (it is what a screen reader and the hold hint see); the visible pill stays small so it does
+ * not cover the felt. The part of the box that takes presses is the pill and as much of the rest as keeps clear of
+ * [keepClear], the rectangles (in canvas pixels) of what on the table answers a touch of its own, so a tap on a pocket or a
+ * drag on a ball next to the chip reaches the table, see [pathChipTouchRect]. A custom accessibility action moves the chip
+ * between two corners for people who cannot drag.
  */
 @Composable
 internal fun BoxScope.PathPhysicsChip(
     position: PathChipPosition,
     canvasSize: Size,
+    keepClear: List<Rect>,
     onOpen: () -> Unit,
     onMove: (PathChipPosition) -> Unit,
     onMoveEnd: (PathChipPosition) -> Unit,
@@ -1628,6 +1705,11 @@ internal fun BoxScope.PathPhysicsChip(
     val latestOnMoveEnd by rememberUpdatedState(onMoveEnd)
     var chipSize by remember { mutableStateOf(IntSize.Zero) }
     val shown = position.clamped()
+    // Where the box is on the canvas: the alignment below puts it at these fractions of the room left round it.
+    val boxOrigin = Offset(
+        x = max(0f, canvasSize.width - chipSize.width) * shown.fractionX,
+        y = max(0f, canvasSize.height - chipSize.height) * shown.fractionY,
+    )
     // The chip reads its own press, since a drag must not bring the hint up: a press held still shows it.
     val hintState = rememberHoldHintState()
     val hintScope = rememberCoroutineScope()
@@ -1644,6 +1726,7 @@ internal fun BoxScope.PathPhysicsChip(
                 latestCanvasSize = { latestCanvasSize },
                 chipSize = chipSize,
                 onChipSize = { chipSize = it },
+                keepClear = keepClear.map { it.translate(-boxOrigin) },
                 onOpen = { latestOnOpen() },
                 onMove = { latestOnMove(it) },
                 onMoveEnd = { latestOnMoveEnd(it) },
@@ -1653,13 +1736,17 @@ internal fun BoxScope.PathPhysicsChip(
     }
 }
 
-/** The visible chip and its 48 dp target with the press handling; see [PathPhysicsChip]. */
+/**
+ * The visible chip and its 48 dp box with the press handling; see [PathPhysicsChip]. [keepClear] is in the box's own
+ * coordinates here.
+ */
 @Composable
 private fun PathPhysicsChipBody(
     latestPosition: () -> PathChipPosition,
     latestCanvasSize: () -> Size,
     chipSize: IntSize,
     onChipSize: (IntSize) -> Unit,
+    keepClear: List<Rect>,
     onOpen: () -> Unit,
     onMove: (PathChipPosition) -> Unit,
     onMoveEnd: (PathChipPosition) -> Unit,
@@ -1670,6 +1757,15 @@ private fun PathPhysicsChipBody(
     val latestOnMoveEnd by rememberUpdatedState(onMoveEnd)
     val latestOnHold by rememberUpdatedState(onHold)
     val latestChipSize by rememberUpdatedState(chipSize)
+    val density = LocalDensity.current
+    var pillSize by remember { mutableStateOf(IntSize.Zero) }
+    val touchRect = if (pillSize.width > 0 && chipSize.width > 0) {
+        val outer = Rect(0f, 0f, chipSize.width.toFloat(), chipSize.height.toFloat())
+        val pillTopLeft = Offset((chipSize.width - pillSize.width) / 2f, (chipSize.height - pillSize.height) / 2f)
+        pathChipTouchRect(Rect(pillTopLeft, Size(pillSize.width.toFloat(), pillSize.height.toFloat())), outer, keepClear)
+    } else {
+        Rect.Zero
+    }
     Box(
         modifier = Modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -1689,66 +1785,11 @@ private fun PathPhysicsChipBody(
                         true
                     },
                 )
-            }
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val touchSlop = viewConfiguration.touchSlop
-                    val holdMillis = viewConfiguration.longPressTimeoutMillis
-                    var travelled = Offset.Zero
-                    var current = latestPosition().clamped()
-                    var dragging = false
-                    var held = false
-                    var lastUptime = down.uptimeMillis
-                    while (true) {
-                        val event = if (dragging || held) {
-                            awaitPointerEvent()
-                        } else {
-                            // A press that stays still until the long-press time shows the hint, and is not a tap.
-                            withTimeoutOrNull((holdMillis - (lastUptime - down.uptimeMillis)).coerceAtLeast(1L)) {
-                                awaitPointerEvent()
-                            }
-                        }
-                        if (event == null) {
-                            held = true
-                            latestOnHold()
-                            continue
-                        }
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        lastUptime = change.uptimeMillis
-                        // Something else took the touch before it became a drag: leave it be.
-                        if (!dragging && change.isConsumed) break
-                        if (!change.pressed) {
-                            change.consume()
-                            if (dragging) latestOnMoveEnd(current) else if (!held) latestOnOpen()
-                            break
-                        }
-                        val delta = change.positionChange()
-                        travelled += delta
-                        val step = when {
-                            dragging -> delta
-                            travelled.getDistance() > touchSlop -> {
-                                dragging = true
-                                travelled
-                            }
-                            else -> Offset.Zero
-                        }
-                        if (dragging) {
-                            change.consume()
-                            val roomX = latestCanvasSize().width - latestChipSize.width
-                            val roomY = latestCanvasSize().height - latestChipSize.height
-                            current = PathChipPosition(
-                                fractionX = if (roomX > 0f) current.fractionX + step.x / roomX else current.fractionX,
-                                fractionY = if (roomY > 0f) current.fractionY + step.y / roomY else current.fractionY,
-                            ).clamped()
-                            latestOnMove(current)
-                        }
-                    }
-                }
             },
         contentAlignment = Alignment.Center,
     ) {
         Surface(
+            modifier = Modifier.onSizeChanged { pillSize = it }.testTag(PATH_CHIP_PILL_TAG),
             shape = RoundedCornerShape(8.dp),
             color = Color(0xCC0B1218),
             border = BorderStroke(1.dp, RunoutColors.PrimaryCyan.copy(alpha = 0.55f)),
@@ -1761,6 +1802,73 @@ private fun PathPhysicsChipBody(
                 color = RunoutColors.PrimaryCyan,
             )
         }
+        // The part of the box that takes presses: the pill and what of the rest keeps clear of the table's own touch areas.
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .offset { IntOffset(touchRect.left.roundToInt(), touchRect.top.roundToInt()) }
+                .size(
+                    width = with(density) { touchRect.width.toDp() },
+                    height = with(density) { touchRect.height.toDp() },
+                )
+                .testTag(PATH_CHIP_TOUCH_TAG)
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val touchSlop = viewConfiguration.touchSlop
+                        val holdMillis = viewConfiguration.longPressTimeoutMillis
+                        var travelled = Offset.Zero
+                        var current = latestPosition().clamped()
+                        var dragging = false
+                        var held = false
+                        var lastUptime = down.uptimeMillis
+                        while (true) {
+                            val event = if (dragging || held) {
+                                awaitPointerEvent()
+                            } else {
+                                // A press that stays still until the long-press time shows the hint, and is not a tap.
+                                withTimeoutOrNull((holdMillis - (lastUptime - down.uptimeMillis)).coerceAtLeast(1L)) {
+                                    awaitPointerEvent()
+                                }
+                            }
+                            if (event == null) {
+                                held = true
+                                latestOnHold()
+                                continue
+                            }
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            lastUptime = change.uptimeMillis
+                            // Something else took the touch before it became a drag: leave it be.
+                            if (!dragging && change.isConsumed) break
+                            if (!change.pressed) {
+                                change.consume()
+                                if (dragging) latestOnMoveEnd(current) else if (!held) latestOnOpen()
+                                break
+                            }
+                            val delta = change.positionChange()
+                            travelled += delta
+                            val step = when {
+                                dragging -> delta
+                                travelled.getDistance() > touchSlop -> {
+                                    dragging = true
+                                    travelled
+                                }
+                                else -> Offset.Zero
+                            }
+                            if (dragging) {
+                                change.consume()
+                                val roomX = latestCanvasSize().width - latestChipSize.width
+                                val roomY = latestCanvasSize().height - latestChipSize.height
+                                current = PathChipPosition(
+                                    fractionX = if (roomX > 0f) current.fractionX + step.x / roomX else current.fractionX,
+                                    fractionY = if (roomY > 0f) current.fractionY + step.y / roomY else current.fractionY,
+                                ).clamped()
+                                latestOnMove(current)
+                            }
+                        }
+                    }
+                }
+        )
     }
 }
 

@@ -1,13 +1,18 @@
 package com.runout.app.planning
 
 import com.runout.app.planning.ShotChoiceFixtures.footLeft
+import com.runout.app.planning.ShotChoiceFixtures.headRight
 import com.runout.app.planning.ShotChoiceFixtures.profile
+import com.runout.app.planning.ShotChoiceFixtures.sharedPocket
 import com.runout.app.planning.ShotChoiceFixtures.solids
 import com.runout.app.planning.ShotChoiceFixtures.twins
+import com.runout.engine.model.PocketId
 import com.runout.engine.planner.RollingPlanState
+import com.runout.engine.planner.RollingRunoutPlanner
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -95,6 +100,60 @@ class ShotChoiceSessionTest {
         val back = assertNotNull(session.state)
         assertFalse(back.showsFocusEdit)
         assertEquals(picked.targetBall.id, back.focusStep?.targetBall?.id)
+        consumer.cancel()
+    }
+
+    // ---- the row and the step agree -----------------------------------------------------------------------------------
+
+    private fun restart(horizon: Int) = PlanCommand.Restart(sharedPocket, solids, profile, horizon = horizon, deepAnalysis = false)
+
+    @Test
+    fun anotherBallsRowShowsTheMakeAndPositionOfTheStepOnceItIsChosen() = runBlocking {
+        val session = RollingPlanSession()
+        val consumer = launch { session.run() }
+        session.submit(restart(horizon = 3))
+        session.awaitIdle()
+        val plan = assertNotNull(session.state)
+        val shot = ShotChoiceCalculator.quick(plan).single { it.targetBallNumber == 3 && it.pocketId == PocketId.HEAD_LEFT }
+        assertFalse(shot.isOnTable)
+
+        val row = assertNotNull(ShotChoiceCalculator.evaluate(plan, shot) { false })
+
+        val pin = chooseActionFor(plan, shot, toggleSamePocket = false, editedPocket = null) as ChooseAction.Pin
+        session.edit { pin.override }
+        session.awaitIdle()
+
+        val step = assertNotNull(assertNotNull(session.state).focusStep)
+        assertEquals(3, step.targetBall.number)
+        assertEquals(PocketId.HEAD_LEFT, step.pocketId)
+        assertEquals(step.uncertainty.makeProbability, row.make, 1e-12, "the row's make is the step's")
+        assertEquals(step.positionChance, row.position, "and so is its position")
+        assertEquals(ChoiceFigures.WORKED, row.figures)
+        // The fixture is a shot whose one-shot stroke (what the rows used to show) is not the stroke the plan plays.
+        val oneShot = assertNotNull(RollingRunoutPlanner.evaluateCandidate(plan, shot) { false })
+        assertNotEquals(oneShot.makeProbability, step.uncertainty.makeProbability, 1e-6)
+        consumer.cancel()
+    }
+
+    @Test
+    fun anotherPocketForTheBallOnTheTablesRowShowsTheStepAPocketSwitchPlays() = runBlocking {
+        val session = RollingPlanSession()
+        val consumer = launch { session.run() }
+        session.submit(restart(horizon = 2))
+        session.awaitIdle()
+        val plan = assertNotNull(session.state)
+        val onTable = ShotChoiceCalculator.quick(plan).single { it.isOnTable }
+        val shot = ShotChoiceCalculator.quick(plan).single { it.targetBallId == onTable.targetBallId && it.pocketId == headRight }
+        assertEquals(ChooseAction.Pocket(headRight), chooseActionFor(plan, shot, toggleSamePocket = false, editedPocket = null))
+
+        val row = assertNotNull(ShotChoiceCalculator.evaluate(plan, shot) { false })
+        session.edit { it.copy(pocketId = headRight) }
+        session.awaitIdle()
+
+        val step = assertNotNull(assertNotNull(session.state).focusStep)
+        assertEquals(headRight, step.pocketId)
+        assertEquals(step.uncertainty.makeProbability, row.make, 1e-12)
+        assertEquals(step.positionChance, row.position)
         consumer.cancel()
     }
 }

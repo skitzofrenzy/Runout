@@ -3,6 +3,8 @@ package com.runout.app.ui
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import com.runout.app.camera.PhotoCaptureEvaluator
+import com.runout.app.camera.SampleCapturedPhotos
 import com.runout.engine.math.Vec2
 import com.runout.engine.model.BallPaletteColor
 import com.runout.engine.model.BallSetProfile
@@ -549,5 +551,117 @@ class PhotoReviewModelTest {
         val px = projectedBallRadiusImagePx(homography, Vec2(1.0, 0.5), radius)
         assertTrue(abs(px - 500.0 * radius) < 1e-6, "500 px per metre top down, got $px")
         assertEquals(setOf(3), repeatedNumbers(listOf(1, 3, 3, 4)))
+    }
+
+    // ---- the built-in 8-ball sample -------------------------------------------------------------------------------------
+
+    /** What the review screen draws for a sample at `1×` in a view [widthDp] wide at [dpPx] pixels per dp. */
+    private class SampleScreen(val corners: List<Offset>, val labelSizes: List<Size>, val view: Size, val marks: List<LabelObstacle>)
+
+    private fun sampleScreen(widthDp: Float, dpPx: Float): SampleScreen {
+        val photo = SampleCapturedPhotos.angledEightFootEightBallWithFrozenAndWarmLight()
+        val homography = PhotoCaptureEvaluator.homographyFor(photo)
+        val scanned = PhotoCaptureEvaluator.processCapturedPhoto(photo)
+        val inset = 12f * dpPx
+        val widthPx = (widthDp * dpPx).toInt()
+        val heightPx = photoViewHeightPx(widthPx, photo.intrinsics.imageWidthPx, photo.intrinsics.imageHeightPx, inset.toInt(), null)
+        val transform = PhotoViewTransform(
+            imageWidthPx = photo.intrinsics.imageWidthPx.toDouble(),
+            imageHeightPx = photo.intrinsics.imageHeightPx.toDouble(),
+            viewWidthPx = widthPx.toDouble(),
+            viewHeightPx = heightPx.toDouble(),
+            insetPx = inset.toDouble(),
+            zoom = 1.0,
+            focusX = photo.intrinsics.imageWidthPx / 2.0,
+            focusY = photo.intrinsics.imageHeightPx / 2.0,
+        ).clamped()
+        val centres = photo.rawDetections.associate { it.id to it.imageCenterPx }
+        val marks = scanned.identifiedBalls.map { found ->
+            val radius = projectedBallRadiusImagePx(homography, found.ball.position, found.ball.radiusMeters)
+            LabelObstacle(
+                centre = transform.imageToView(centres.getValue(found.candidateId)),
+                radiusPx = ballMarkReachPx(
+                    ballRadiusPx = (radius * transform.scale).toFloat().coerceAtLeast(1f),
+                    dpPx = dpPx,
+                    outlines = false,
+                    flagged = found.needsUserReview,
+                    selected = false,
+                ),
+            )
+        }
+        return SampleScreen(
+            corners = photo.detectedQuadCornersPx.map { transform.imageToView(it) },
+            // The pills of "HL", "FL", "FR" and "HR" in ten-point bold type, with the padding the screen gives them.
+            labelSizes = List(4) { Size(16f * dpPx + 8f * dpPx, 12f * dpPx + 4f * dpPx) },
+            view = Size(widthPx.toFloat(), heightPx.toFloat()),
+            marks = marks,
+        )
+    }
+
+    @Test
+    fun noCornerLabelCoversABallMarkOnTheEightBallSampleAtAnyPhoneWidth() {
+        val dpPx = 2.625f
+        for (widthDp in listOf(320f, 340f, 355f, 380f, 411f, 500f, 600f)) {
+            val screen = sampleScreen(widthDp, dpPx)
+            val placed = placeCornerLabels(
+                corners = screen.corners,
+                labelSizes = screen.labelSizes,
+                view = screen.view,
+                gapPx = 14f * dpPx,
+                obstacles = screen.marks,
+                clearancePx = 4f * dpPx,
+            )
+
+            placed.forEachIndexed { index, rect ->
+                val name = "the ${TABLE_QUAD_CORNER_LABELS[index]} label at $widthDp dp"
+                assertTrue(rect.left >= 0f && rect.top >= 0f && rect.right <= screen.view.width && rect.bottom <= screen.view.height, "$name is inside the view")
+                assertClear(rect, screen.marks, 4f * dpPx)
+                for (other in index + 1 until placed.size) assertFalse(rect.overlaps(placed[other]), "$name covers another label")
+            }
+        }
+    }
+
+    @Test
+    fun aCornerLabelTakesAPlaceBeyondTheCornerAlongACushionLineWhenTheDiagonalHasNone() {
+        // The top right corner of the box: its diagonal leaves the view on the outside and is blocked by balls inside.
+        val tight = Size(370f, 300f)
+        val corner = labelBox[1]
+        val centroid = Offset(200f, 150f)
+        val away = (corner - centroid) / (corner - centroid).getDistance()
+        val inside = listOf(1f, 1.6f, 2.2f).map { step ->
+            val reach = 14f * step + abs(away.x) * cornerPill.width / 2f + abs(away.y) * cornerPill.height / 2f
+            LabelObstacle(corner - away * reach, 9f)
+        }
+
+        val placed = placeCornerLabels(
+            corners = labelBox,
+            labelSizes = List(4) { cornerPill },
+            view = tight,
+            gapPx = 14f,
+            obstacles = inside,
+            clearancePx = labelClearance,
+        )
+
+        val label = placed[1]
+        assertClear(label, inside, labelClearance)
+        assertTrue(label.left >= 0f && label.top >= 0f && label.right <= tight.width && label.bottom <= tight.height)
+        // Straight above the corner: the right side of the box carried on past it, outside the box.
+        assertEquals(corner.x, label.centre().x, 0.5f)
+        assertTrue(label.bottom < corner.y, "beyond the corner, off the box: $label")
+        // The other three corners are where they always were.
+        for (index in listOf(0, 2, 3)) {
+            assertEquals(cornerLabelRect(labelBox[index], centroid, cornerPill, tight, gapPx = 14f), placed[index])
+        }
+    }
+
+    @Test
+    fun whenNoSpotIsFreeTheCornerLabelStaysWhereItAlwaysWas() {
+        val centroid = Offset(200f, 150f)
+        // A ball mark that covers every spot a label could take at the corner: the whole view round it.
+        val everywhere = LabelObstacle(labelBox[2], radiusPx = 400f)
+
+        val placed = cornerLabels(listOf(everywhere))
+
+        assertEquals(cornerLabelRect(labelBox[2], centroid, cornerPill, labelView, gapPx = 14f), placed[2])
     }
 }
