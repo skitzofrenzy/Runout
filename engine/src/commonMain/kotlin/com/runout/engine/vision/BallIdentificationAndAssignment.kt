@@ -241,8 +241,9 @@ object BallIdentificationAndAssignment {
      * that margin outside, is placed on the table's playing surface ([TableSpec.playingSurface]):
      * a ball in a pocket's mouth stays where it lies, and one against a cushion is frozen to it.
      *
-     * Candidates that cannot be matched to any allowed identity (more candidates than identities)
-     * are omitted from the result.
+     * Candidates that cannot be given an identity of their own (more candidates than identities)
+     * are kept: each takes the number it fits best by colour, so two balls can share a number, and is
+     * marked for review. A ball the player added by hand is never dropped for lack of a free number.
      */
     fun rectifyAndIdentifyBalls(
         candidates: List<DetectedBallCandidate>,
@@ -284,12 +285,13 @@ object BallIdentificationAndAssignment {
             val cost: Double,
             val rawCloth: Vec2,
             var position: Vec2,
+            val sharesNumber: Boolean,
         )
 
         val placed = ArrayList<Placed>()
         for (i in onTable.indices) {
-            val col = assignment[i]
-            if (col < 0) continue
+            val sharesNumber = assignment[i] < 0
+            val col = if (sharesNumber) pool.indices.minByOrNull { costMatrix[i][it] } ?: continue else assignment[i]
             val candidate = onTable[i]
             placed.add(
                 Placed(
@@ -298,6 +300,7 @@ object BallIdentificationAndAssignment {
                     cost = costMatrix[i][col],
                     rawCloth = homography.imageToTableCloth(candidate.imageCenterPx),
                     position = clampToPlayable(centres[i], radius, table),
+                    sharesNumber = sharesNumber,
                 ),
             )
         }
@@ -314,7 +317,7 @@ object BallIdentificationAndAssignment {
                 ball = Ball(number = item.number, position = item.position, radiusMeters = radius),
                 rawClothPositionMeters = item.rawCloth,
                 identificationConfidence = confidence,
-                needsUserReview = confidence < LOW_CONFIDENCE_THRESHOLD,
+                needsUserReview = item.sharesNumber || confidence < LOW_CONFIDENCE_THRESHOLD,
             )
         }
         val layout = TableLayout(table = table, balls = identified.map { it.ball })

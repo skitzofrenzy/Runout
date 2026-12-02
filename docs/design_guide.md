@@ -184,22 +184,277 @@ Step 1: Choose Photo Source        Step 2: Frame & Fix Balls         Step 3: Con
 |  [ Camera Icon ]            |    |  [Photo w/ 4 Corner Handles|    | (•) 8-Ball   ( ) 9-Ball    |
 |  ( Take Table Photo )       |    |   + Ball #Badges Overlay]  |    |                            |
 |  Uses camera in memory;     |    +----------------------------+    | Choose Your Group (Req.):  |
-|  no location saved.         |    | Tap any ball to fix number |    | [Solids] [Stripes] [Open]  |
-|                             |    | v Table Speed & Rails      |    |                            |
-|  ( Import From Gallery )    |    |   (Collapsed: Standard)    |    | [! Planning Paused Card    |
-|  Pick PNG/JPG from phone.   |    | v Detection Diagnostics    |    |  if #8/#9/#10/#0 missing]  |
-|                             |    |   (Collapsed - Pro)        |    |                            |
-|  -- Quick Framing Tips --   |    |                            |    | CTA:                       |
-|  • Show all 4 rail corners  |    |                            |    | [ Plan My Run-Out ]        |
+|  no location saved.         |    | Tap cloth: add; ball: fix  |    | [Solids] [Stripes] [Open]  |
+|                             |    | [Undo] [Redo] [Reset]      |    |                            |
+|  ( Import From Gallery )    |    | Your table: drag to move   |    | [! Planning Paused Card    |
+|  Pick PNG/JPG from phone.   |    | v Table Speed & Rails      |    |  if #8/#9/#10/#0 missing]  |
+|                             |    |   (Collapsed: Standard)    |    |                            |
+|  -- Quick Framing Tips --   |    | v Detection Diagnostics    |    | CTA:                       |
+|  • Show all 4 rail corners  |    |   (Collapsed - Pro)        |    | [ Plan My Run-Out ]        |
 |  • Avoid harsh overhead glare    | [ Back ]   [ Next: Confirm ] |    | or [ Edit Table (Paused) ] |
 |                             |    +----------------------------+    +----------------------------+
 |  Try a built-in sample v    |
 +-----------------------------+
 ```
 
+### Step 2 — Check Corners & Balls
+
+The app bar reads `Step 2 of 3 • Check Corners & Balls` (`Step 2 of 2 • Check the table` in update mode). The step shows one table twice, and each view has one job. The **photo** is for detection: the box, and which balls are there. The **table view** under it is for positions: balls are moved there and only there. Both views always show the same balls; a ball moved on the table view is drawn on the photo where it now is.
+
+```
++--------------------------------------+
+| <-  Scan Table Photo                 |  TopAppBar
+| Step 2 of 3 • Check Corners & Balls  |
+| 9-ft 9-Ball (Foot-End Angled) [Good] |  quality pill
++--------------------------------------+
+| Match the box to the playing surface |  card A, titleSmall
+| Each side of the box follows ...     |  box hint, labelSmall
+| Drag a corner to fit the box. Tap    |  ball hint, labelSmall
+| the cloth to add a ball the scan     |
+| missed; tap a ball to fix or remove. |
+| ( Clear balls )   ( Reset corners )  |  48 dp outlined
+| > What is the table box?       Hide  |  guide
+| +----------------------------------+ |
+| |   HL o------------------o HR     | |  photo, 12 dp dark inset at 1x
+| |       (3)    (1)                 | |  markers 0.8 r, numbers 8 sp
+| |          (7)     (5)             | |  pinch 1x to 6x
+| |  FL o----------------------o FR  | |
+| +----------------------------------+ |
+| [-][+]  [Fit]           [o Outlines] |  photo strip, 48 dp
+| Found ball #4 here.            Hide  |  status line, live region
+| +- Ball #3 ---------- Remove  Done + |  only while a ball is selected
+| | [Cue] [1] [2] [3*] ... [15]      | |  * = number already on the table
+| +----------------------------------+ |
++--------------------------------------+
+| [Undo] [Redo]      Reset to detected |  history bar, 48 dp
++--------------------------------------+
+| Your table (8 balls)                 |  card B, titleSmall
+| +- ! Duplicate numbers ------------+ |  only while numbers repeat
+| | 2 balls are numbered 3      Fix  | |
+| +----------------------------------+ |
+| +----------------------------------+ |
+| |  top-down table: drag to move    | |  ball-drag magnifier
+| +----------------------------------+ |
+| Drag a ball to move it. Tap a ball   |
+| to change its number. Swipe left to  |
+| remove it.                           |
+| ( (3) Ball #3 · 1      [Duplicate] ) |
+| ( (3) Ball #3 · 2      [Duplicate] ) |
+| ( ... )                              |
+| Pro: camera height, ball-centre error|
++--------------------------------------+
+| v Table Speed & Rail Bounce          |
+| v Capture Quality & Telemetry (Pro)  |
+| ! Two cue balls. Change or remove... |  only while blocked
+| ( Back )      ( Next: Confirm Game ) |
++--------------------------------------+
+```
+
+**Order on the screen.** Card A (box and photo), the history bar, card B (table view, conflicts and the ball list), then the cloth and telemetry accordions and **Back** / **Next: Confirm Game**. The table view comes straight after the photo, so both can be compared without scrolling past metrics; the Pro tiles (*Est. 3D Camera Height*, *Median Ball-Centre Error*) move to the end of card B. Card B's title is `Your table (n balls)` in both modes (`n` counts every ball, duplicates included); the long Pro title *3D Rectification, Frozen Balls & Identity Review* is gone. Spacing follows §8: `24 dp` between the cards and the history bar, `8 dp` from a card title to its content, `16 dp` screen margins, `12 dp` card padding.
+
+#### The Photo View: Detection Only
+
+Nothing on the photo can be dragged except the four corner handles. A ball is added by tapping where it is, removed or renumbered by tapping it, and moved on the table view (below).
+
+| Gesture | Where it starts | Result |
+|---|---|---|
+| Tap | Empty cloth on the playing surface (see below) | Looks for a ball around the tap. Found: it is added at the centre it was found at. Not found: a ball is added at the tap with the number its colour suggests. One history entry. |
+| Tap | Outside the playing surface | Refused. A `DangerCoral` ✕ ring (`12 dp`, `2 dp` stroke) flashes at the point for `400 ms` (no flash with animations off) and the status line says why. Nothing is added; no history entry. |
+| Tap | A found ball (its target) | Selects it: a `PrimaryCyan` ring on the photo, the table view and the list row, and the ball panel opens under the photo strip. Tapping the selected ball again, or **Done**, deselects. |
+| Press and hold (`400 ms`), then slide | Anywhere on the photo | Precision aim: the corner magnifier appears with its crosshair on the point under the finger and follows the slide; lifting acts like a tap at the crosshair (add, refuse or select). A second finger, or sliding out of the view, cancels. |
+| One-finger drag | A corner handle's target | Moves the corner, with the magnifier (as today). One history entry on release. |
+| One-finger drag | Anywhere else, zoomed in | Pans the photo. |
+| One-finger drag | Anywhere else, at `1×` | Not consumed: the screen scrolls. |
+| Two fingers | Anywhere | Pinch zooms and pans (Zoom and Pan, below). Cancels a tap, a hold or a corner drag in progress; a cancelled corner goes back to where the drag began. |
+| Double tap | — | No meaning of its own: two taps. A tap must answer at once, and a double-tap gesture would hold every tap for about `300 ms` and turn two quick adds into a zoom. |
+
+**The playing surface.** The same surface the physics and ball placement use: inside the cushion noses, plus each pocket's mouth up to its fall edge (§8, Table Rendering), mapped onto the photo through the box. Automatic detection keeps only balls whose centre is on it; a tap is held to the same rule:
+
+- A tap up to one ball radius outside the surface is still searched, because a fingertip on a ball frozen to a cushion often lands on the cushion. The ball that is found must have its centre on the surface, as for automatic detection; if not, nothing is added and the status line says *"No ball found on the cloth there."*
+- A tap further out is refused with *"That's outside the playing surface. Tap the cloth inside the cushions."*
+- A ball added without detection (from its colour) is placed at the tap, moved onto the surface if the tap was just outside it.
+- A ball can be added even when every number is in use: it takes the number its colour suggests and shows as a duplicate (Ball Numbers and Duplicates, below).
+- While the box is twisted (the existing *"The box is twisted…"* warning), taps on the photo are refused with that warning instead, since there is no surface to test.
+
+**A drag on a ball.** Balls do not move on the photo. A one-finger drag that starts on a ball pans (zoomed in) or scrolls (at `1×`) like any drag, and the first time in a session the status line adds *"Balls move on the table view below. Drag them there."*
+
+**Corner handles and balls together.** Handles keep their own target, a `24 dp` radius around the handle in screen space at every zoom. When a handle's target and a ball's target overlap (a ball in a corner pocket's jaws): a touch that moves past the touch slop drags the handle; a tap selects the ball; a tap on a handle with no ball under it does nothing. Changing the box looks for the balls again inside the new box (as today), which replaces the balls on the photo; when that discards any ball edits, the status line says *"The box changed, so the balls were found again. Undo brings back your edits."* Fitting the box before fixing balls is the expected order, and the hint text puts it first.
+
+**Ball panel (a ball is selected).** A `Surface` (`10 dp` corners, `1 dp` `PrimaryCyan` border at 55 %) under the photo strip:
+
+- Title row: the ball swatch, `Ball #3` (`Ball #3 · 2` for a duplicate, `Cue ball` for the cue), and on the right **Remove** (text, `DangerCoral`) and **Done** (text), each a `48 dp` target.
+- One line under the title, `labelSmall`: *"Colour seen: red. To move it, drag it on the table view."*
+- The number grid (Ball Numbers and Duplicates, below).
+
+**Status line.** One `labelMedium` line under the photo strip with **Hide** (text, `48 dp`); it is a polite live region and is replaced by the next message. Exact copy:
+
+| Event | Text |
+|---|---|
+| Looking around a tap (with a `16 dp` spinner) | *"Looking for a ball here…"* |
+| One ball found | *"Found ball #4 here."* |
+| Several found | *"Found 2 balls here (#4 and #12)."* |
+| Added from its colour | *"Added a ball here as #4 from its colour. Tap it if the number is wrong."* |
+| The number given is already used | *"Added a ball here as #3. Another ball is also #3."* |
+| Tap outside the surface | *"That's outside the playing surface. Tap the cloth inside the cushions."* |
+| Tap just outside, no ball on the cloth | *"No ball found on the cloth there."* |
+| Removed | *"Removed ball #3."* |
+| Number changed | *"Ball #3 is now #1."* |
+| Number changed to one in use | *"Ball #3 is now #1. Another ball is also #1."* |
+| Clear balls | *"Cleared 7 balls. Tap the cloth to add balls."* |
+| Box changed and edits discarded | *"The box changed, so the balls were found again. Undo brings back your edits."* |
+| Reset to detected | *"Balls are back to what was detected."* |
+| Undo / Redo | *"Undone: removed ball #3."* / *"Redone: removed ball #3."* |
+
+A tap while a search is still running is ignored (the search takes well under a second); the status line keeps *"Looking for a ball here…"*.
+
+#### Zoom and Pan
+
+| Property | Rule |
+|---|---|
+| Range | `1×` (the whole photo fits the view) to `6×`, the same as the drill guide's photo (§9.D). |
+| Gestures | Pinch zooms around the fingers' midpoint; two fingers pan; one finger pans only when zoomed in (Photo View table). No double-tap zoom. |
+| Visible control | The **photo strip** under the photo: the shared stepper (`RunoutStepper`, §8) with content descriptions *"Zoom out"* / *"Zoom in"*, stepping through `1×`, `1.5×`, `2×`, `3×`, `4×`, `6×` (a pinch can stop anywhere between; the buttons go to the next step). `−` is disabled at `1×`, `+` at `6×`. Then **Fit** (icon button `⤢`, `48 dp`, content description *"Fit whole photo"*), disabled at `1×`. The buttons zoom around the selected ball when it is in view, otherwise around the centre of the view; each change animates over `150 ms` (instant with animations off). |
+| Zoom read-out | While zooming and for `1 s` after, a bubble centred at the top of the view shows the level (`2.5×`), in the slider bubble's look (§8: fill `#0F172A` at 90 %, white `labelLarge`, tabular figures), not in the accessibility tree. The strip carries no permanent read-out, so it fits a narrow screen. |
+| Why under the photo | Nothing is drawn over the photo but its own marks: a control in a corner of the view would sit on a corner handle (the near corners are usually at the bottom of the photo). |
+| Inset | At `1×` the photo is drawn with `12 dp` of the dark viewfinder backdrop on every side, so a handle on the photo's edge is fully visible and its whole target is reachable. Panning stops when that inset reaches the view's edge. |
+| View size | The view keeps the photo's aspect ratio and is at most 60 % of the screen height; a taller (portrait) photo is letterboxed on the dark backdrop. |
+| Targets at zoom | Ball and handle targets are in screen space and do not shrink: a ball's target is a circle of radius `max(24 dp, r + 8 dp)` around its centre (`r` below), the nearest centre wins where targets overlap; a handle's is `24 dp`. Handles, labels and number text stay the same screen size at every zoom; only the photo and the ball rings scale. |
+| Corner drag at zoom | Zoom stays as it is. While the finger is within `24 dp` of the view's edge the view pans toward that edge (up to `300 dp/s`), until the photo's inset reaches it. |
+| Magnifier | The existing corner magnifier (radius `56 dp`, at most a quarter of the view's short side, `42 dp` above the finger, `2.5×` of what the view shows) serves corner drags and press-and-hold aiming at every zoom, since the finger hides the point whatever the zoom. Its badge reads `HL · where cushion edges cross` for a corner and *"Add a ball here"* when aiming (*"Ball #3"* when the crosshair is on a found ball). |
+| Kept | Zoom and pan are not edits: no history entry. They are kept when going to Step 3 and back, and reset to `1×` with a new photo. |
+
+#### Found-Ball Markers and Outlines
+
+Sizes are given against `r`, the ball's projected radius: the table's ball radius mapped through the box at the ball's centre (the mean of the local scale across and along the table), times the zoom, in screen dp. On a phone photo `r` is usually `3`–`6 dp` at `1×`; markers therefore follow the real ball and get larger as the player zooms in. Number text does not scale.
+
+| Element | Filled markers (default) | Outlines only |
+|---|---|---|
+| Ball mark | Disc of radius `0.8 r` (at least `3 dp`) in the ball's colour, stripes with their white band, a `1 dp` rim of `#0F172A` at 67 %. The real ball's edge shows around the disc, which checks that the mark is centred. | Ring of radius `r + 1 dp`, `1.5 dp` stroke in the ball's colour, just outside the real ball; a stripe's ring is dashed colour and white (`3 dp` dashes); a `0.75 dp` halo on each side of the ring in `#0F172A` at 70 % (in `#F1F5F9` at 70 % for the 8 and other balls too dark to see on cloth). Nothing covers the ball. |
+| Number | `8 sp` Bold white with a `1 dp` `#0F172A` outline, centred on the disc. The cue ball has no number. | The same text on a tag (`#0F172A` at 86 %, `6 dp` corners, `3 dp` side padding) set up and to the right of the ring at 45°, `2 dp` clear of it; it moves to up-left, down-right, then down-left when it would leave the view or cover another tag or ring. |
+| Selected | `PrimaryCyan` ring at `r + 4 dp`, `2 dp` stroke | same |
+| Needs review (amber `Review`) | `WarningAmber` ring at `r + 7 dp`, `1.5 dp` stroke | same |
+| Duplicate number | `WarningAmber` dashed ring at `r + 7 dp` (`3 dp` dash, `2 dp` gap), in place of the review ring; the tag (outline mode) gets a `1 dp` amber border | same |
+| Blocking duplicate (a second cue ball) | as Duplicate in `DangerCoral` | same |
+| Moved on the table view | The disc's rim is dashed (`2 dp` dash and gap): the ball is drawn where the player put it, not where the photo shows it | the ring is dashed |
+
+The number stays about the size it had in 0.10.0 (where it shrank with the view) while the ball mark shrinks to the ball; at `8 sp` it is readable over the photo with its outline.
+
+**Outlines only.** A `FilterChip` at the right of the photo strip: label `Outlines`, a leading ring icon, selected = outlines only. Default off (filled). The choice is kept for the app session (in memory, like the table-box guide's *Hide*) and applies to every photo in that session, in Simple and Pro alike. Content description *"Show found balls as outlines"*, state *"On"* / *"Off"*. While a corner is dragged, markers draw as outlines whatever the setting, so the cloth near the corner stays visible.
+
+**Labels on the photo.** No instruction text is drawn on the photo; the card's text above it carries the instructions. The only words on the photo are the corner labels, the side label and the number tags:
+
+- *"FRAME ALL 4 TABLE CORNERS"* is no longer drawn at the top of the view (with the built-in samples it sat under the `HL` and `HR` labels).
+- Corner labels (`HL`, `FL`, `FR`, `HR`, `10 sp` Bold) sit outside the box on the corner's diagonal, away from the box's centre, `14 dp` from the handle's centre, on a `#0F172A` pill at 72 %; when that would leave the view they move inside the box on the same diagonal. They never sit on a side of the box.
+- The side label (*"along the cushion's front edge"*, shown until the first corner drag) sits inside the box, centred on the middle of the longest side and `24 dp` in from it, and wraps onto two lines when it is wider than 60 % of that side. It is not drawn when its pill would come within `8 dp` of a corner label or a handle's target (with the built-in samples it covered `FL`).
+- Visible handles: a `6 dp` dot (`8 dp` while dragged) inside a `14 dp` halo (`18 dp` while dragged), in `PrimaryCyan` (`WarningAmber` while dragged or when the corner was only estimated).
+
+#### Edit History: Undo, Redo, Reset to Detected
+
+One history for the whole review of this photo, shared by the photo, the table view and the list.
+
+| In the history (one entry each) | Not in the history |
+|---|---|
+| A ball added by a tap or a press-and-hold | Zoom, pan and the outline setting |
+| A ball removed (ball panel, list row **Remove**, swipe left) | Selecting a ball, opening a panel or a list row |
+| A number changed, including **Swap instead** | **Keep and continue** (the duplicate confirm) |
+| A ball moved on the table view (one entry per drag, on release) | The cloth and table-speed choices |
+| **Clear balls** | Update mode: the *Not found — still on the table?* answers |
+| A corner dragged (on release, with the balls found again in the new box) and **Reset corners** | |
+| **Reset to detected** | |
+
+- **Undo** puts back exactly the state before the entry: the corners, the balls, their numbers and moves. **Redo** reapplies the last undone entry; any new edit clears what can be redone. Up to 50 entries; the oldest drops off.
+- The history belongs to the photo: going to Step 3 and back keeps it; a new photo, or leaving the scan, ends it. The 8-second *"Removed … · Undo"* banner is gone; Undo is always there.
+- While a tap's search or the box's search is running, Undo and Redo are disabled; the entry is written when the search returns.
+- **Reset to detected** puts the balls back to what the scan found in the current box: added balls go, removed balls return, numbers and moves are cleared. It keeps the corners (**Reset corners** does those). It is enabled only when the balls differ from that. It is one history entry, so it needs no dialog: Undo brings everything back (§10, check 11).
+- It replaces **Reset IDs**. Undo, a single number change and Reset to detected cover what Reset IDs did, and the button's place beside the card title (where the long Pro title squeezed it into a one-letter column) is gone.
+
+**History bar.** A row between card A and card B, `48 dp` high, at the screen margins, so it sits next to both views: **Undo** and **Redo** (`IconButton`s with `↶` / `↷`, `48 × 48 dp`, `8 dp` apart) on the left; **Reset to detected** (`TextButton`, one line) on the right. Content descriptions name what will happen: *"Undo removed ball #3"*, *"Redo removed ball #3"*; disabled they read *"Undo, nothing to undo"*. The row wraps (`FlowRow`): on a screen too narrow for one line, **Reset to detected** moves to its own line, right-aligned; its label is never shortened.
+
+**Header actions in general.** A text action never shares a row with a title that cannot shrink: the title takes the remaining width (`weight(1f)`, up to two lines, ellipsis after) and the action keeps its natural one-line width; if both do not fit, the action goes on the line under the title.
+
+#### The Table View: Where Balls Move
+
+Card B's top-down table (the shared `PoolTableCanvas`) is the only place a ball moves.
+
+- **Drag** a ball with one finger past the touch slop: the ball-drag magnifier shows (§9.B; badge `Ball #3`, `Ball #3 · 2` for a duplicate), the ball stays on the playing surface and cannot overlap another ball (the same rule as placing balls on the Plan table). One history entry on release. Nothing is planned here.
+- **Tap** a ball: selects it on all three (photo, table view, list) and opens its list row's number grid, which is just below the table view. **Tap** empty cloth: deselects. Balls are not added on the table view: detection is the photo's job.
+- The canvas keeps its own zoom pill (`−  1.0x  +`) for precise drags.
+- A moved ball keeps its new place when a number changes. Its position is kept as a point on the photo (mapped back through the box), so the photo marker follows it (with the dashed rim) and both views agree. Changing the box looks for the balls again, which drops moves; Undo brings them back.
+- Duplicates have a `WarningAmber` ring (`2 dp` outside the ball) on the table view; a second cue ball has a `DangerCoral` one.
+
+**Ball list.** Under the table view, with the line *"Drag a ball to move it. Tap a ball to change its number. Swipe left to remove it."* (`labelLarge`, `TextSecondary`). Rows are sorted by number, duplicates together in id order. A row shows the swatch, `Ball #3` (`Ball #3 · 1`, `Ball #3 · 2` for duplicates; `Cue ball` for the cue), *"detected as #5"* after the title when the number was changed (replacing *"(was #5)"*), and at most two badges in this order: `Duplicate` (amber; `DangerCoral` for a second cue ball), `Review` (amber), `Updated` (cyan). Pro adds the confidence (`93%`) and the position in metres; Simple shows neither (§7, no raw units in Simple). Tapping a row expands its number grid with **Remove**, as today.
+
+#### Ball Numbers and Duplicates
+
+Choosing a number never changes another ball. A number already held by another ball is simply used twice, and the two balls are flagged as duplicates until the player changes one or keeps both. Some public tables really do have two balls with one number (a spare from another set in place of a lost ball), and the scan cannot tell a real duplicate from a misread, so the player decides.
+
+**Number grid** (ball panel and list rows). The 4 × 4 grid of `Cue`, `1`–`15` as today (each cell at least `48 dp` high). Above it, `labelSmall`: *"Choose its number. Numbers marked • are already on the table; choosing one keeps both."* A number held by another ball shows a `6 dp` `TextSecondary` dot at the cell's top right (content description *"3, already on the table"*); the ball's own number has the `PrimaryCyan` border. A tap applies the number at once (one history entry) and keeps the panel open.
+
+**Swap instead (secondary).** After choosing a number another ball has, a line appears under the grid: *"Another ball is also #1."* (`bodySmall`, `WarningAmber` with a ⚠ icon) and the text button **Swap instead (that ball becomes #3)**, where `#3` is the number this ball had. It gives the other ball this ball's old number. It stays until another number is chosen or the panel closes, and Undo reverses it like any change. There is no other way to swap, and nothing swaps by default.
+
+**Conflict card.** At the top of card B, only while some number is held twice or more: a `Surface` with `WarningAmber` at 12 % and a `1 dp` amber border (`DangerCoral` when anything blocks), `12 dp` padding.
+
+- Title: ⚠ *"Duplicate numbers"* (`titleSmall`).
+- One line per repeated number, `bodyMedium`, each with **Fix** (text, `48 dp`) on the right:
+  - *"2 balls are numbered 3"*
+  - For the 8, 9 and 10, the game it blocks is added: *"2 balls are numbered 9: 9-Ball can't be planned with two 9s"*, *"…8: 8-Ball and Blackball can't be planned with two 8s"*, *"…10: 10-Ball can't be planned with two 10s"*.
+  - In `DangerCoral`: *"2 cue balls: planning needs exactly one"*.
+- Footer, `bodySmall`, `TextSecondary`: *"Keep them if your table really has two. Runout plans each ball as the number it shows."*
+- **Fix** selects the later ball of that number (the higher ordinal) on all three views, scrolls its list row into view and expands its number grid.
+
+**Moving on with duplicates.** **Next: Confirm Game** (or **Use this table** in update mode):
+
+| State | What Next does |
+|---|---|
+| No repeated numbers | Goes on, as today. |
+| Repeated object-ball numbers not yet kept | Opens the dialog below. |
+| The same duplicates were already kept (e.g. Back from Step 3 with nothing changed) | Goes on. A change to the set of duplicates asks again. |
+| Two or more cue balls | Disabled. Directly above the buttons, a `DangerCoral` line with ⚠: *"Two cue balls. Change one or remove it to go on."* |
+| Update mode, a second game ball for the game being played | Disabled, with *"Two 9s. 9-Ball needs one; change one or remove it to go on."* (the game is known in update mode, so this blocks here rather than on Step 3). |
+
+**Until the stable ball identity ships.** The plan still tells balls apart by their numbers, so for now every repeated number blocks: **Next: Confirm Game** and **Use this table** are disabled, and directly above the buttons a `DangerCoral` line with ⚠ names the shared numbers, *"2 balls numbered 3. Change or remove one to go on."* (several: *"2 cue balls and 2 balls numbered 3. Change or remove one of each to go on."*; a number used three times or more: *"3 balls numbered 4. Change or remove the extras to go on."*). The conflict card, **Keep duplicate numbers?** and the rows above replace it when each ball keeps its own identity.
+
+The dialog is a center `AlertDialog` (§7):
+
+- Title: **Keep duplicate numbers?**
+- Body: *"2 balls are numbered 3. If your table really has two, keep them and Runout plans each one as a 3. Otherwise fix the number first."* With several: *"2 balls are numbered 3 and 2 are numbered 11. …"*
+- Buttons: **Keep and continue** (confirm, goes on) and **Fix numbers** (dismiss; closes the dialog and scrolls to the conflict card). Tapping outside or Back is **Fix numbers**.
+- Kept duplicates carry into planning: each ball plays as the number it shows (in 8-Ball and Blackball a duplicate counts in its own group, so two 3s are two solids; in 9-Ball and 10-Ball both 3s are on before the 4).
+
+**Step 3 with duplicates.** A second game ball blocks only for the game that uses it, so it is judged on Step 3 for the chosen game: choosing 9-Ball with two 9s shows a `DangerCoral` card in place of the Planning Paused card, title *"Two 9s on the table"*, body *"9-Ball needs one 9. Go back to change or remove one, or choose another game."*, and **Confirm & Start Planning** is disabled while **Back to Corners & Balls** stays. Choosing 8-Ball with the same table plans it (the two 9s are two stripes).
+
+#### Simple and Pro
+
+| | Simple | Pro |
+|---|---|---|
+| Photo view, taps, zoom, outlines, history, table view, duplicates | Same | Same |
+| Ball list rows | Number, ordinal and badges | Also confidence `%` and position in metres |
+| *Est. 3D Camera Height*, *Median Ball-Centre Error* | Hidden | Tiles at the end of card B |
+| *Detection Diagnostics* | Hidden | Collapsed accordion, as today |
+
+#### Accessibility (TalkBack)
+
+- **Photo view.** One node: *"Table photo, 8 balls found"*, state *"Zoom 2.5 times"*, with custom actions *Zoom in*, *Zoom out*, *Fit whole photo* and *Show found balls as outlines* / *Show found balls filled*.
+- **Found balls** are focusable nodes over the photo (invisible `48 dp` boxes at each marker, in list order): *"Ball 3, duplicate, needs review"*; double-tap selects; custom action *Remove*.
+- **Adding by tap** has no TalkBack equivalent, because TalkBack clicks a node at its centre, not at a chosen point. Detection, the list and the table view cover the rest of the review; this limit is known.
+- **Corner handles** work by touch as today.
+- **Status line** is a polite live region (every message in the status table is read, also *"Removed ball #3."* and the Undo/Redo results).
+- **List rows** carry custom actions *Change number* and *Remove* (the swipe has no TalkBack equivalent). The number grid's cells read *"3"*, *"3, already on the table"*, *"3, selected"*.
+- **Conflict card** title is a heading; each line and its **Fix** merge into one node, *"2 balls are numbered 3. Fix, button"*.
+- **Disabled Next** is read with its reason: the reason line is announced when it appears and is the button's state description.
+- **Dialog** is announced with its title by the system.
+- Every control here is at least `48 × 48 dp` with `8 dp` between neighbours (§8).
+
+#### Narrow and Wide Screens
+
+- **360 dp wide** (the reference phone): card A's content is `304 dp` wide; the photo strip (stepper `104 dp`, **Fit** `48 dp`, `Outlines` chip about `100 dp`, gaps) fits on one line.
+- **Below 340 dp:** the `Outlines` chip drops its leading icon; if the strip still does not fit, the chip moves to its own line, right-aligned. The history bar wraps as above. The grid stays 4 × 4 with cells shrinking to no less than `48 dp`; conflict lines wrap, with **Fix** on the right of the first line.
+- **Font scale up to 200 %:** the status line, hints and conflict lines wrap; nothing is cut; buttons keep one line by letting their row wrap.
+- **Wide screens (`≥ 840 dp`):** card A and card B sit side by side (each half the width, `24 dp` apart), with the history bar centred under both, so photo and table view are compared at a glance.
+
 ### Photo Update Mode (after a played shot)
 
-Opened from **Take a photo** on the `Played` sheet (§9.B); the app bar reads `Update the Table`. The same screen runs in two steps, `Step 1 of 2` **Choose a Table Photo** and `Step 2 of 2` **Check the table**, with no game or group step and no cloth card. The detected balls are matched to the balls the table is expected to hold, so each keeps the number it has on the table, also two balls of one colour family; a ball that moved further than expected, or whose colour disagrees, carries the amber **Review** badge. Each expected ball the photo did not show gets *"Ball #n: Not found — still on the table?"* (or *"Cue ball: …"*) with the chips **Keep at last position**, **It was potted** and **Off the table** (each at least 48 dp, wrapping on a narrow screen). **Off the table** removes the ball like **It was potted**; the two answers differ only in what the foul check fills in (§9.B, Recording a Foul and Ball in Hand). **Use this table** stays disabled until every one is answered, then continues exactly like **Done** after dragging the balls. Back, a tab or the drawer cancels the update and records nothing. A photo of the same size as the last accepted scan starts with that scan's corners (kept in memory only).
+Opened from **Take a photo** on the `Played` sheet (§9.B); the app bar reads `Update the Table`. The same screen runs in two steps, `Step 1 of 2` **Choose a Table Photo** and `Step 2 of 2` **Check the table**, with no game or group step and no cloth card. The detected balls are matched to the balls the table is expected to hold, so each keeps the number it has on the table, also two balls of one colour family; a ball that moved further than expected, or whose colour disagrees, carries the amber **Review** badge. Each expected ball the photo did not show gets *"Ball #n: Not found — still on the table?"* (or *"Cue ball: …"*) with the chips **Keep at last position**, **It was potted** and **Off the table** (each at least 48 dp, wrapping on a narrow screen). **Off the table** removes the ball like **It was potted**; the two answers differ only in what the foul check fills in (§9.B, Recording a Foul and Ball in Hand). **Use this table** stays disabled until every one is answered, then continues exactly like **Done** after dragging the balls. Back, a tab or the drawer cancels the update and records nothing. A photo of the same size as the last accepted scan starts with that scan's corners (kept in memory only). The photo view, zoom, outlines, edit history, table view and duplicate rules of Step 2 (above) apply unchanged; **Reset to detected** returns to the balls as matched to the expected table. With the game known, a second cue ball or a second game ball disables **Use this table** on this step, and other duplicates ask **Keep duplicate numbers?** before it continues.
 
 ### Photo Shared to Runout (Android)
 
@@ -226,6 +481,7 @@ The drill guide (§9.D) can show its guide over the camera instead of a photo. T
 4. **Hard Readiness Guardrail on Step 3 (`PlanningReadinessValidator`):**
    - Never silently assume **Solids** or **Stripes** (or **Yellows**/**Reds** in UK Blackball) when 8-Ball is detected; require an explicit tap.
    - If the required winning ball (`#8` for 8-Ball, `#9` for 9-Ball, `#10` for 10-Ball) or cue ball (`#0`) wasn't detected in the photo, display the amber **"Planning Paused"** warning card and change the primary button to **`Open in Table Editor (Paused)`** so the user can drop the missing ball onto the felt rather than getting bogus shots.
+   - If the table holds two of the chosen game's winning ball (two `#9` in 9-Ball), show the `DangerCoral` card *"Two 9s on the table"* in place of the Planning Paused card and disable **Confirm & Start Planning**; the player goes back to Step 2 or picks another game (Step 2, Ball Numbers and Duplicates). Two cue balls never reach Step 3: they block **Next** on Step 2. Other duplicates the player kept are planned as the numbers they show.
 
 ---
 
@@ -1188,7 +1444,7 @@ The core shell, edge-to-edge layout, real photo entry, `Simple` / `Pro` planner 
 7. Simple Mode cards show **<= 3 primary metrics** with plain-English wording (no unexplained `μr`, `ec`, `EV`, `φ`).
 8. All `ⓘ` tooltips open on tap (`TooltipBox`), dismiss on outside tap, and stay under ~25 words.
 9. Real `Take Photo` and `Import from Gallery` are reachable within **1 tap** from `Home` and `Plan`.
-10. Photo Step 3 + `Plan` obey `PlanningReadinessValidator` (pause when `#8`/`#9`/`#10`/`#0` missing or 8-Ball group unset).
+10. Photo Step 3 + `Plan` obey `PlanningReadinessValidator` (pause when `#8`/`#9`/`#10`/`#0` missing or 8-Ball group unset; block when the cue ball or the chosen game's winning ball is there twice).
 11. `Reset Rack` or discarding unsaved work requires confirmation (and/or Undo) and never fires accidentally.
 12. All `commonMain` Compose primitives compile for both Android and iOS targets cleanly.
 13. Every `−` / `+` stepper and every slider uses the shared `RunoutStepper` / `RunoutSlider` (§8): buttons without a step value, and a value magnifier above the thumb while dragging.

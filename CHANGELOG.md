@@ -2,6 +2,20 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.12.0] - 2026-12-01
+
+### Changed
+- **The Photo Is for Finding Balls:** On *Check Corners & Balls* the photo is now only for finding balls: tap the cloth to add a ball (only inside the cushions), tap a found ball to remove it or change its number. Balls no longer move on the photo; drag them on the table view below it.
+- **Zoom In to Tap Precisely:** Pinch or use the zoom buttons to zoom into the photo and pan around it, so a tap lands on the ball you mean.
+- **See the Photo Under the Marks:** The found balls are drawn smaller, with numbers as easy to read as before, and an **Outlines** switch leaves only a ring around each ball so you can see the photo beneath.
+
+### Added
+- **Undo, Redo and Reset to Detected:** Every add, removal, number change, move and corner drag on the photo review can be undone and redone, and **Reset to detected** brings back the balls exactly as they were found.
+
+### Fixed
+- **Reset IDs Is Gone:** The cramped Reset IDs button and the removal banner are replaced by Undo.
+- **No Ball Lost in the Scan:** A ball the photo finds but cannot give a number of its own is now kept, marked for review, instead of being left out. While two balls share a number, the review says which and waits for you to change or remove one.
+
 ## [0.11.0] - 2026-12-01
 
 ### Added
