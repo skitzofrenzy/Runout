@@ -1,5 +1,8 @@
 package com.runout.app.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -31,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +71,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -127,6 +133,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val RailWoodOuterColor = Color(0xFF3E2415)
@@ -436,6 +443,11 @@ internal const val POOL_TABLE_CANVAS_TAG: String = "poolTableCanvas"
  * With a [tableMargin] the table keeps that much free room outside its rails (cut back so the table loses at most a tenth of
  * its size, see [tableMarginPx]); only the Path physics chip and the zoom control sit there. The canvas itself, and so the
  * chip's room, spans the margin.
+ *
+ * A tap on a ball that may be moved selects it for a short window (see [BALL_SELECTION_WINDOW_MS]), and a one-finger drag
+ * that starts near it in that window moves it even when the finger lands on a neighbour. [ballMarks] draws the caller's own
+ * rings (a selected ball, duplicate numbers) and names a held ball's twin on the magnifier; [onTapBall] and [onTapCloth]
+ * tell the caller about a tap on a ball and on bare cloth.
  */
 @Composable
 fun PoolTableCanvas(
@@ -471,6 +483,9 @@ fun PoolTableCanvas(
     draggableBallNumbers: Set<Int>? = null,
     cueBallDescription: String? = null,
     tableMargin: Dp = 0.dp,
+    ballMarks: TableBallMarks = TableBallMarks(),
+    onTapBall: ((ballId: Int) -> Unit)? = null,
+    onTapCloth: (() -> Unit)? = null,
 ) {
     val table = layout.table
     val tableAspectRatio = (table.lengthMeters / table.widthMeters).toFloat()
@@ -496,6 +511,8 @@ fun PoolTableCanvas(
     val latestAvailablePockets by rememberUpdatedState(availablePockets)
     val latestOnSelectPocket by rememberUpdatedState(onSelectPocket)
     val latestOnTapCueBall by rememberUpdatedState(onTapCueBall)
+    val latestOnTapBall by rememberUpdatedState(onTapBall)
+    val latestOnTapCloth by rememberUpdatedState(onTapCloth)
     val latestOnPathChipMoved by rememberUpdatedState(onPathChipMoved)
     // The chip follows the finger from here; the stored position is only told when the move ends.
     var chipPosition by remember(pathChipPosition) { mutableStateOf(pathChipPosition) }
@@ -560,6 +577,27 @@ fun PoolTableCanvas(
     var activeDraggedBallId by remember { mutableStateOf<Int?>(null) }
     var activeDragCanvasPos by remember { mutableStateOf<Offset?>(null) }
 
+    // The ball a tap picked for a drag that follows soon (tap, then drag). The window runs from the release of the tap; the
+    // ring fades over its last stretch. A re-plan or another table drops it, as does a tap on bare cloth, a pinch or any drag.
+    var selectedBallId by remember { mutableStateOf<Int?>(null) }
+    var selectionSerial by remember { mutableStateOf(0) }
+    val selectionAlpha = remember { Animatable(1f) }
+    val reducedMotion = rememberReducedMotion()
+    val screenReaderOn = rememberScreenReaderOn()
+    LaunchedEffect(selectedBallId, selectionSerial) {
+        if (selectedBallId == null) return@LaunchedEffect
+        selectionAlpha.snapTo(1f)
+        val windowMs = if (screenReaderOn) BALL_SELECTION_SCREEN_READER_WINDOW_MS else BALL_SELECTION_WINDOW_MS
+        if (reducedMotion) {
+            delay(windowMs)
+        } else {
+            delay(windowMs - BALL_SELECTION_FADE_MS)
+            selectionAlpha.animateTo(0f, tween(durationMillis = BALL_SELECTION_FADE_MS.toInt(), easing = LinearEasing))
+        }
+        selectedBallId = null
+    }
+    LaunchedEffect(activeRunoutPlan, table) { selectedBallId = null }
+
     fun applyStepZoom(targetZoom: Float) {
         val clamped = targetZoom.coerceIn(MIN_TABLE_ZOOM, MAX_TABLE_ZOOM)
         if (clamped <= 1.001f || lastCanvasSize.width <= 1f || lastCanvasSize.height <= 1f) {
@@ -589,7 +627,7 @@ fun PoolTableCanvas(
             val startLayout = latestLayout
             val startGeom = geometryFor(cSize.width, cSize.height, startLayout.table)
 
-            val ballUnderTouch = if (latestOnMoveBall != null || latestOnTapCueBall != null) {
+            val ballUnderTouch = if (latestOnMoveBall != null || latestOnTapCueBall != null || latestOnTapBall != null) {
                 // With ball in hand only the cue ball can be picked up; a touch on any other ball is a touch on the cloth.
                 startLayout.balls
                     .filter { latestDraggableBalls?.contains(it.number) != false }
@@ -629,10 +667,22 @@ fun PoolTableCanvas(
                 !onBallDisc && isOnStopHandle(down.position, handleScreen, targetRadiusPx)
             }
             val hitBall = if (touchedHandle) null else ballUnderTouch
-            val initialBallPosMeters = hitBall?.position
+            // Tap, then drag: a press near the ball a recent tap selected belongs to that ball, even when the finger landed on a
+            // neighbour in a cluster, and it comes ahead of the stop handle. Anywhere else the press is as it always was.
+            val selectedBall = selectedBallId
+                ?.let { startLayout.ballById(it) }
+                ?.takeIf { latestOnMoveBall != null && latestDraggableBalls?.contains(it.number) != false }
+            val selectedOwnsPress = selectedBall != null && run {
+                val ballScreen = baseToScreenCanvasOffset(startGeom.toCanvasOffset(selectedBall.position), cSize, zoomScale, panOffset)
+                val ballRadiusScreenPx = (selectedBall.radiusMeters * startGeom.pxPerMeter * zoomScale).toFloat()
+                hypot(down.position.x - ballScreen.x, down.position.y - ballScreen.y) <=
+                    ballSelectionRadiusPx(BALL_SELECTION_MIN_RADIUS_DP.dp.toPx(), ballRadiusScreenPx)
+            }
+            val dragBall = if (selectedOwnsPress) selectedBall else hitBall
+            val initialBallPosMeters = dragBall?.position
             val touchSlop = viewConfiguration.touchSlop
-            // Screen position of the pressed ball; a drag moves it by the finger's displacement from the press.
-            val ballStartScreen = hitBall?.let { ball ->
+            // Screen position of the ball to move; a drag keeps the ball where it is from the finger as it was at the press.
+            val ballStartScreen = dragBall?.let { ball ->
                 baseToScreenCanvasOffset(startGeom.toCanvasOffset(ball.position), cSize, zoomScale, panOffset)
             }
             var isBallDragging = false
@@ -648,6 +698,10 @@ fun PoolTableCanvas(
             try {
                 while (true) {
                     val event = awaitPointerEvent()
+                    // The table is mapped with the canvas as it is now: a screen whose room round the canvas changes while
+                    // a ball is held (the fullscreen bar loses lines when the plan steps aside) fits the table again, and
+                    // the ball must go where the finger is on what is drawn, not where it was on what was drawn at the press.
+                    val nowSize = Size(size.width.toFloat(), size.height.toFloat())
                     val pressed = event.changes.filter { it.pressed }
                     if (pressed.isEmpty()) {
                         if (stopDragging) {
@@ -665,9 +719,10 @@ fun PoolTableCanvas(
                             stopGhostFinger = null
                             latestOnChooseStopCancelled?.invoke()
                         }
+                        selectedBallId = null
                         if (isBallDragging && maxSingleMovePx < touchSlop * 2.5f) {
-                            if (hitBall != null && initialBallPosMeters != null) {
-                                latestOnMoveBall?.invoke(hitBall.id, initialBallPosMeters)
+                            if (dragBall != null && initialBallPosMeters != null) {
+                                latestOnMoveBall?.invoke(dragBall.id, initialBallPosMeters)
                             }
                             isBallDragging = false
                             activeDraggedBallId = null
@@ -681,12 +736,12 @@ fun PoolTableCanvas(
                             val centroid = event.calculateCentroid(useCurrent = false)
                             val oldZoom = zoomScale
                             val newZoom = (oldZoom * zoomChange).coerceIn(MIN_TABLE_ZOOM, MAX_TABLE_ZOOM)
-                            val center = Offset(cSize.width * 0.5f, cSize.height * 0.5f)
+                            val center = Offset(nowSize.width * 0.5f, nowSize.height * 0.5f)
                             val focal = if (centroid != Offset.Unspecified) centroid else center
                             val rel = focal - center
                             val rawPan = rel + panChange - (rel - panOffset) * (newZoom / oldZoom.coerceAtLeast(1f))
                             zoomScale = newZoom
-                            panOffset = clampTablePanOffset(rawPan, newZoom, cSize.width, cSize.height)
+                            panOffset = clampTablePanOffset(rawPan, newZoom, nowSize.width, nowSize.height)
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                         }
                     } else if (!enteredPinch) {
@@ -695,7 +750,7 @@ fun PoolTableCanvas(
                         val totalMove = (change.position - down.position).getDistance()
                         if (totalMove > maxSingleMovePx) maxSingleMovePx = totalMove
 
-                        if (touchedHandle && handleScreen != null) {
+                        if (touchedHandle && handleScreen != null && !selectedOwnsPress) {
                             // The handle owns the touch from the first move on, so no ball, pan or side menu acts on it.
                             if (stopDragEnded) {
                                 change.consume()
@@ -711,37 +766,40 @@ fun PoolTableCanvas(
                                 if (!stopDragging) {
                                     stopDragging = true
                                     waypointSelection = null
+                                    selectedBallId = null
                                 }
                                 change.consume()
-                                val curGeom = geometryFor(cSize.width, cSize.height, latestLayout.table)
+                                val curGeom = geometryFor(nowSize.width, nowSize.height, latestLayout.table)
                                 val fingerTarget = handleScreen + (change.position - down.position)
-                                val baseOffset = screenToBaseCanvasOffset(fingerTarget, cSize, zoomScale, panOffset)
+                                val baseOffset = screenToBaseCanvasOffset(fingerTarget, nowSize, zoomScale, panOffset)
                                 val spot = clampStopSpot(curGeom.toTableMeters(baseOffset), latestLayout.table)
                                 stopGhost = spot
                                 stopGhostFinger = fingerTarget
                                 latestOnChooseStopDrag?.invoke(spot)
                             }
-                        } else if (hitBall != null && latestOnMoveBall != null && ballStartScreen != null) {
+                        } else if (dragBall != null && latestOnMoveBall != null && ballStartScreen != null) {
                             // The same threshold separates a tap from a drag, so a wobbling tap never moves a ball.
                             if (isBallDragging || maxSingleMovePx > touchSlop) {
                                 if (!isBallDragging) {
                                     isBallDragging = true
-                                    activeDraggedBallId = hitBall.id
+                                    activeDraggedBallId = dragBall.id
+                                    selectedBallId = null
                                     latestOnDragStateChanged?.invoke(true)
                                 }
                                 change.consume()
                                 activeDragCanvasPos = change.position
-                                val curGeom = geometryFor(cSize.width, cSize.height, latestLayout.table)
+                                val curGeom = geometryFor(nowSize.width, nowSize.height, latestLayout.table)
                                 val target = ballStartScreen + (change.position - down.position)
-                                val baseOffset = screenToBaseCanvasOffset(target, cSize, zoomScale, panOffset)
-                                latestOnMoveBall?.invoke(hitBall.id, curGeom.toTableMeters(baseOffset))
+                                val baseOffset = screenToBaseCanvasOffset(target, nowSize, zoomScale, panOffset)
+                                latestOnMoveBall?.invoke(dragBall.id, curGeom.toTableMeters(baseOffset))
                             }
                         } else if (zoomScale > 1.01f) {
                             if (maxSingleMovePx > touchSlop * 0.6f) {
                                 isPanning = true
+                                selectedBallId = null
                                 val delta = change.position - change.previousPosition
                                 change.consume()
-                                panOffset = clampTablePanOffset(panOffset + delta, zoomScale, cSize.width, cSize.height)
+                                panOffset = clampTablePanOffset(panOffset + delta, zoomScale, nowSize.width, nowSize.height)
                             }
                         }
                     }
@@ -777,7 +835,15 @@ fun PoolTableCanvas(
 
             if (!dragWasActive && !enteredPinch && !isPanning && maxSingleMovePx <= touchSlop && !down.isConsumed) {
                 val activeLayout = latestLayout
-                val curGeom = geometryFor(cSize.width, cSize.height, activeLayout.table)
+                val tapSize = Size(size.width.toFloat(), size.height.toFloat())
+                val curGeom = geometryFor(tapSize.width, tapSize.height, activeLayout.table)
+                // A tap on a ball that may be moved picks it for the drag that follows, whichever neighbour a drag would
+                // start on; a tap anywhere else lets go of the pick. What the tap does besides is decided below.
+                val tappedBall = hitBall
+                val pickedBall = tappedBall?.takeIf { latestOnMoveBall != null }
+                selectedBallId = pickedBall?.id
+                if (pickedBall != null) selectionSerial += 1
+                if (tappedBall != null) latestOnTapBall?.invoke(tappedBall.id)
                 var handledTap = false
                 if (touchedHandle) {
                     // A tap on the handle is a tap on the rest marker: the path inspector opens at "Cue ball rests".
@@ -793,7 +859,7 @@ fun PoolTableCanvas(
                     if (cueBall != null) {
                         val cueScreen = baseToScreenCanvasOffset(
                             curGeom.toCanvasOffset(cueBall.position),
-                            cSize,
+                            tapSize,
                             zoomScale,
                             panOffset,
                         )
@@ -818,7 +884,7 @@ fun PoolTableCanvas(
                             } else {
                                 baseToScreenCanvasOffset(
                                     curGeom.toCanvasOffset(wp.position),
-                                    cSize,
+                                    tapSize,
                                     zoomScale,
                                     panOffset,
                                 )
@@ -834,7 +900,7 @@ fun PoolTableCanvas(
                             .map { pocket ->
                                 val screenPocket = baseToScreenCanvasOffset(
                                     curGeom.toCanvasOffset(pocketTapPoint(pocket)),
-                                    cSize,
+                                    tapSize,
                                     zoomScale,
                                     panOffset,
                                 )
@@ -868,6 +934,7 @@ fun PoolTableCanvas(
                 if (!handledTap) {
                     waypointSelection = null
                     dismissedHint = latestStopOverlay.closestStop
+                    if (tappedBall == null) latestOnTapCloth?.invoke()
                 }
             }
         }
@@ -1154,6 +1221,21 @@ fun PoolTableCanvas(
                 toCanvasOffset = ::toCanvasOffset,
             )
         }
+
+        // 8c. Rings on balls, over the plan: the caller's marks (a selected ball, duplicate numbers) and the ball a tap picked
+        // for a drag. Sizes are in dp on screen at any zoom.
+        val pickedId = selectedBallId?.takeIf { layout.ballById(it) != null }
+        if (pickedId != null || !ballMarks.isEmpty) {
+            drawBallRings(
+                layout = layout,
+                marks = ballMarks,
+                pickedBallId = pickedId,
+                pickedAlpha = selectionAlpha.value,
+                pxPerMeter = pxPerMeter,
+                unitPx = dpPx / zoomScale,
+                toCanvasOffset = ::toCanvasOffset,
+            )
+        }
             }
 
             fun DrawScope.renderZoomedTableScene() {
@@ -1199,8 +1281,7 @@ fun PoolTableCanvas(
                             distanceToNextMeters = stopOverlay.nextBallPosition?.distanceTo(ghostSpot),
                             nextBallNumber = stopOverlay.nextBallNumber,
                         )
-                        dragNum == 0 -> "Cue Ball"
-                        else -> "Ball #$dragNum"
+                        else -> ballDragBadge(draggedBall?.number ?: dragNum, dragNum?.let { ballMarks.ordinals[it] })
                     }
                     val badgeFontSp = with(density) { 10.dp.toSp() }
                     drawPrecisionLoupe(
@@ -1218,6 +1299,33 @@ fun PoolTableCanvas(
                     )
                 }
             }
+        }
+
+        // For a screen reader: which ball is held while it is dragged, and that a tap picked a ball (which is how long the
+        // window lasts, so a drag by the reader's own gesture can follow).
+        val heldBall = activeDraggedBallId?.let { layout.ballById(it) }
+        if (heldBall != null) {
+            Box(
+                modifier = Modifier
+                    .size(0.dp)
+                    .testTag(BALL_DRAG_BADGE_TAG)
+                    .semantics {
+                        contentDescription = "Moving ${ballDragBadge(heldBall.number, ballMarks.ordinals[heldBall.id])}"
+                        liveRegion = LiveRegionMode.Polite
+                    },
+            )
+        }
+        val pickedBall = selectedBallId?.let { layout.ballById(it) }
+        if (pickedBall != null) {
+            Box(
+                modifier = Modifier
+                    .size(0.dp)
+                    .testTag(BALL_SELECTION_TAG)
+                    .semantics {
+                        contentDescription = ballSelectionAnnouncement(pickedBall.number, ballMarks.ordinals[pickedBall.id])
+                        if (screenReaderOn) liveRegion = LiveRegionMode.Polite
+                    },
+            )
         }
 
         // Pocket-free wood-rail zoom controls (aligned at the 25% head-string rail between pockets)
@@ -1351,6 +1459,113 @@ private const val BALL_HIT_MAX_RADIUS_DP: Float = 48f
 /** Smallest and largest touch radius, in dp, for a tap on the cue ball. */
 private const val CUE_BALL_HIT_MIN_RADIUS_DP: Float = 28f
 private const val CUE_BALL_HIT_MAX_RADIUS_DP: Float = 52f
+
+/** How long a tap keeps a ball picked for a drag that follows, from the release of the tap. */
+internal const val BALL_SELECTION_WINDOW_MS: Long = 1_500L
+
+/** The same window with a screen reader on, whose pass-through drag takes longer to start. */
+internal const val BALL_SELECTION_SCREEN_READER_WINDOW_MS: Long = 10_000L
+
+/** The last stretch of the window, over which the ring fades (at once with animations off). */
+internal const val BALL_SELECTION_FADE_MS: Long = 200L
+
+/** The smallest radius, in dp, round a picked ball within which a drag moves it. */
+internal const val BALL_SELECTION_MIN_RADIUS_DP: Float = 48f
+
+/** Test tag of the node that exists while a tap has a ball picked. */
+internal const val BALL_SELECTION_TAG: String = "ballSelection"
+
+/** Test tag of the node that names the ball held during a drag. */
+internal const val BALL_DRAG_BADGE_TAG: String = "ballDragBadge"
+
+/** The radius, in screen pixels, within which a drag moves the picked ball: [minPx] (`48 dp`) or three ball radii, whichever is larger. */
+internal fun ballSelectionRadiusPx(minPx: Float, ballRadiusScreenPx: Float): Float = max(minPx, 3f * ballRadiusScreenPx)
+
+/** What the magnifier's badge says about the ball held: "Ball #3", "Ball #3 · 2" for the second of two 3s, "Cue Ball". */
+internal fun ballDragBadge(number: Int?, ordinal: Int?): String {
+    val name = if (number == 0) "Cue Ball" else "Ball #$number"
+    return if (ordinal == null) name else "$name · $ordinal"
+}
+
+/** What a screen reader hears when a tap picks a ball. */
+internal fun ballSelectionAnnouncement(number: Int, ordinal: Int?): String {
+    val name = if (number == 0) "Cue ball" else "Ball $number"
+    val twin = if (ordinal == null) "" else ", number $ordinal of its number"
+    return "$name$twin selected. Double-tap and hold, then drag to move it."
+}
+
+/**
+ * What the table draws on balls for its caller, by [Ball.id]: [selected] balls get the `PrimaryCyan` ring, [duplicates]
+ * (balls that share a printed number) a dashed `WarningAmber` ring and [blockingDuplicates] (a second cue ball) the same in
+ * `DangerCoral`. [ordinals] names the twin on the magnifier ("Ball #3 · 2").
+ */
+data class TableBallMarks(
+    val selected: Set<Int> = emptySet(),
+    val duplicates: Set<Int> = emptySet(),
+    val blockingDuplicates: Set<Int> = emptySet(),
+    val ordinals: Map<Int, Int> = emptyMap(),
+) {
+    internal val isEmpty: Boolean
+        get() = selected.isEmpty() && duplicates.isEmpty() && blockingDuplicates.isEmpty()
+}
+
+/** What a ring on a ball says. */
+internal enum class BallRingKind { SELECTED, DUPLICATE, BLOCKING_DUPLICATE }
+
+/** One ring on the ball [ballId]; [alpha] is below 1 while the ring of a tap's pick fades. */
+internal data class BallRing(val ballId: Int, val kind: BallRingKind, val alpha: Float = 1f)
+
+/** The rings to draw on [layout]'s balls: [marks], and the ball a tap picked ([pickedBallId], at [pickedAlpha]). */
+internal fun ballRings(layout: TableLayout, marks: TableBallMarks, pickedBallId: Int?, pickedAlpha: Float): List<BallRing> = buildList {
+    for (ball in layout.balls) {
+        when {
+            ball.id in marks.blockingDuplicates -> add(BallRing(ball.id, BallRingKind.BLOCKING_DUPLICATE))
+            ball.id in marks.duplicates -> add(BallRing(ball.id, BallRingKind.DUPLICATE))
+        }
+        when {
+            ball.id in marks.selected -> add(BallRing(ball.id, BallRingKind.SELECTED))
+            ball.id == pickedBallId && pickedAlpha > 0f -> add(BallRing(ball.id, BallRingKind.SELECTED, pickedAlpha.coerceIn(0f, 1f)))
+        }
+    }
+}
+
+/**
+ * Draws [ballRings]; [unitPx] is one dp in the table's own drawing space. A selection ring is `2 dp` at the ball's radius
+ * plus `4 dp`; a duplicate ring is dashed (`3 dp` dash, `2 dp` gap) at the radius plus `7 dp`, so both show on a ball that
+ * is both.
+ */
+private fun DrawScope.drawBallRings(
+    layout: TableLayout,
+    marks: TableBallMarks,
+    pickedBallId: Int?,
+    pickedAlpha: Float,
+    pxPerMeter: Float,
+    unitPx: Float,
+    toCanvasOffset: (Vec2) -> Offset,
+) {
+    for (ring in ballRings(layout, marks, pickedBallId, pickedAlpha)) {
+        val ball = layout.ballById(ring.ballId) ?: continue
+        val centre = toCanvasOffset(ball.position)
+        val radius = (ball.radiusMeters * pxPerMeter).toFloat()
+        when (ring.kind) {
+            BallRingKind.SELECTED -> drawCircle(
+                color = RunoutColors.PrimaryCyan.copy(alpha = ring.alpha),
+                radius = radius + 4f * unitPx,
+                center = centre,
+                style = Stroke(width = 2f * unitPx),
+            )
+            BallRingKind.DUPLICATE, BallRingKind.BLOCKING_DUPLICATE -> drawCircle(
+                color = if (ring.kind == BallRingKind.DUPLICATE) RunoutColors.WarningAmber else RunoutColors.DangerCoral,
+                radius = radius + 7f * unitPx,
+                center = centre,
+                style = Stroke(
+                    width = 1.5f * unitPx,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f * unitPx, 2f * unitPx)),
+                ),
+            )
+        }
+    }
+}
 
 /** Radius, in dp, within which a tap selects a path waypoint. */
 internal const val PATH_WAYPOINT_TAP_RADIUS_DP: Float = 24f

@@ -2924,7 +2924,17 @@ private fun RectificationAndIdentityCard(
                 )
             }
 
-            // The top-down table is where balls move: a drag with the magnifier.
+            // The top-down table is where balls move: a drag with the magnifier, which names a ball that has a twin ("Ball #3 · 2").
+            // A tap on a ball selects it here, on the photo and in the list; a tap on bare cloth lets go of it. The ball that
+            // is selected and the balls that share a number carry their rings.
+            val ballMarks = remember(displayedBalls, reviewedIds, duplicateUi, activeReassignCandidateId) {
+                photoTableBallMarks(
+                    balls = displayedBalls.map { (item, number) -> ReviewedBall(item.candidateId, number) },
+                    ids = reviewedIds,
+                    ordinals = duplicateUi.ordinals,
+                    selectedCandidateId = activeReassignCandidateId,
+                )
+            }
             PoolTableCanvas(
                 layout = finalLayout,
                 selectedShot = null,
@@ -2933,6 +2943,14 @@ private fun RectificationAndIdentityCard(
                 onMoveBall = onMoveBall,
                 onDragStateChanged = onDragStateChanged,
                 isDraggingBall = isDraggingBall,
+                ballMarks = ballMarks,
+                onTapBall = { ballId ->
+                    val candidateId = sortedDisplayed
+                        .firstOrNull { (item, number) -> (reviewedIds[item.candidateId] ?: number) == ballId }
+                        ?.first?.candidateId
+                    if (candidateId != null && candidateId != activeReassignCandidateId) onToggleReassignCandidate(candidateId)
+                },
+                onTapCloth = { activeReassignCandidateId?.let(onToggleReassignCandidate) },
             )
 
             if (frozenBalls.isNotEmpty() || displayMode == AppDisplayMode.PRO) {

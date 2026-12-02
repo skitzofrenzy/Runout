@@ -2,6 +2,16 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.14.1] - 2026-12-02
+
+### Added
+- **Tap, Then Drag in a Cluster:** Tap a ball and it is picked for a moment, with a ring around it; start a drag near it in that time and the picked ball moves, even when your finger lands on its neighbour. It works on the Plan table and on the photo review's table view. With TalkBack the ball stays picked for 10 seconds.
+
+### Fixed
+- **Balls Follow Your Finger in Fullscreen:** In the fullscreen table a dragged ball now stays under your finger; it used to trail behind it.
+- **Upright Again After Fullscreen:** Leaving the fullscreen table turns the app back upright when you came from portrait, also with auto-rotate off.
+- **Same-Numbered Balls on the Photo Review's Table:** The table view below the photo marks balls that share a number, rings the selected ball, and a tap on a ball there selects it in the list. While you drag one of two 3s, the magnifier says which (*Ball #3 · 2*).
+
 ## [0.14.0] - 2026-12-02
 
 ### Added

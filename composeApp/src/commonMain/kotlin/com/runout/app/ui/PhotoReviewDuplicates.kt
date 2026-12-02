@@ -102,6 +102,27 @@ internal fun duplicateOrdinals(groups: List<DuplicateGroup>): Map<Int, Int> = bu
     for (group in groups) group.candidateIds.forEachIndexed { index, id -> put(id, index + 1) }
 }
 
+/**
+ * What the table view of the review draws on the balls: the ring of the selected ball, a dashed amber ring on each ball
+ * that shares a number (`DangerCoral` for a second cue ball) and each twin's ordinal for the magnifier. Balls are named by
+ * [Ball.id] ([ids], by detection id; the number when a ball has none yet); [ordinals] are by detection id.
+ */
+internal fun photoTableBallMarks(
+    balls: List<ReviewedBall>,
+    ids: Map<Int, Int>,
+    ordinals: Map<Int, Int>,
+    selectedCandidateId: Int?,
+): TableBallMarks {
+    fun idOf(ball: ReviewedBall) = ids[ball.candidateId] ?: ball.number
+    val twins = balls.filter { it.candidateId in ordinals }
+    return TableBallMarks(
+        selected = balls.filter { it.candidateId == selectedCandidateId }.map(::idOf).toSet(),
+        duplicates = twins.filter { it.number != 0 }.map(::idOf).toSet(),
+        blockingDuplicates = twins.filter { it.number == 0 }.map(::idOf).toSet(),
+        ordinals = twins.associate { idOf(it) to ordinals.getValue(it.candidateId) },
+    )
+}
+
 /** A ball as a title with its ordinal when it shares its number: "Ball #3 · 2", "Cue ball · 2", "Ball #3". */
 internal fun photoBallTitle(number: Int, ordinal: Int?): String =
     if (ordinal == null) photoBallTitle(number) else "${photoBallTitle(number)} · $ordinal"
