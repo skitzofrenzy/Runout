@@ -21,7 +21,7 @@ import kotlin.math.sqrt
  */
 internal object ChosenStopWording {
     const val HEADER: String = "Your stop"
-    const val WORKING: String = "Working it out…"
+    const val WORKING: String = LoadingPhrases.WORKING_IT_OUT
     const val FAILED: String = "Couldn't work out a stroke for that spot. The plan is unchanged."
     const val CLOSEST_LABEL: String = "Closest"
     const val DETAILS: String = "Details"

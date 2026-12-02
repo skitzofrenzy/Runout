@@ -15,6 +15,7 @@ import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,6 +53,8 @@ actual fun rememberPlatformPhotoPicker(
     val latestOnError by rememberUpdatedState(onError)
 
     var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
+    // The photos being read right now (a gallery pick and a camera capture can overlap): what the screen shows as a wait.
+    var decoding by remember { mutableIntStateOf(0) }
 
     // Once per process, after the first composition commits, remove what an earlier interrupted capture left
     // behind. A capture that is still pending after a restore is kept so its result can still be read.
@@ -69,26 +72,31 @@ actual fun rememberPlatformPhotoPicker(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        decoding += 1
         scope.launch {
-            val result = withContext(Dispatchers.Default) {
-                decodeUriToArgbFrame(context, uri)
+            try {
+                val result = withContext(Dispatchers.Default) {
+                    decodeUriToArgbFrame(context, uri)
+                }
+                result.fold(
+                    onSuccess = { frame ->
+                        latestOnPhotoImported(
+                            ImportedPhotoFrame(
+                                id = "gallery_${System.currentTimeMillis()}",
+                                title = "Gallery Photo",
+                                subtitle = "Imported from phone (${frame.width}×${frame.height}) • location tags stripped",
+                                frame = frame,
+                            ),
+                        )
+                    },
+                    onFailure = { err ->
+                        logPhotoFailure("gallery photo could not be decoded", err)
+                        latestOnError(GALLERY_PHOTO_UNREADABLE_MESSAGE)
+                    },
+                )
+            } finally {
+                decoding = (decoding - 1).coerceAtLeast(0)
             }
-            result.fold(
-                onSuccess = { frame ->
-                    latestOnPhotoImported(
-                        ImportedPhotoFrame(
-                            id = "gallery_${System.currentTimeMillis()}",
-                            title = "Gallery Photo",
-                            subtitle = "Imported from phone (${frame.width}×${frame.height}) • location tags stripped",
-                            frame = frame,
-                        ),
-                    )
-                },
-                onFailure = { err ->
-                    logPhotoFailure("gallery photo could not be decoded", err)
-                    latestOnError(GALLERY_PHOTO_UNREADABLE_MESSAGE)
-                },
-            )
         }
     }
 
@@ -112,28 +120,33 @@ actual fun rememberPlatformPhotoPicker(
 
         // ATOMIC starts the body even if the scope is already cancelled, so the finally below always runs and
         // the full-size file is deleted whatever happens to the coroutine.
+        decoding += 1
         scope.launch(start = CoroutineStart.ATOMIC) {
-            val result = try {
-                withContext(Dispatchers.Default) { decodeFileToArgbFrame(file) }
+            try {
+                val result = try {
+                    withContext(Dispatchers.Default) { decodeFileToArgbFrame(file) }
+                } finally {
+                    withContext(NonCancellable) { runCatching { file.delete() } }
+                }
+                result.fold(
+                    onSuccess = { frame ->
+                        latestOnPhotoImported(
+                            ImportedPhotoFrame(
+                                id = "camera_${System.currentTimeMillis()}",
+                                title = "Camera Photo",
+                                subtitle = "Captured in memory (${frame.width}×${frame.height}) • location tags stripped",
+                                frame = frame,
+                            ),
+                        )
+                    },
+                    onFailure = { err ->
+                        logPhotoFailure("captured photo could not be decoded", err)
+                        latestOnError(CAPTURED_PHOTO_UNREADABLE_MESSAGE)
+                    },
+                )
             } finally {
-                withContext(NonCancellable) { runCatching { file.delete() } }
+                decoding = (decoding - 1).coerceAtLeast(0)
             }
-            result.fold(
-                onSuccess = { frame ->
-                    latestOnPhotoImported(
-                        ImportedPhotoFrame(
-                            id = "camera_${System.currentTimeMillis()}",
-                            title = "Camera Photo",
-                            subtitle = "Captured in memory (${frame.width}×${frame.height}) • location tags stripped",
-                            frame = frame,
-                        ),
-                    )
-                },
-                onFailure = { err ->
-                    logPhotoFailure("captured photo could not be decoded", err)
-                    latestOnError(CAPTURED_PHOTO_UNREADABLE_MESSAGE)
-                },
-            )
         }
     }
 
@@ -141,6 +154,8 @@ actual fun rememberPlatformPhotoPicker(
         object : PlatformPhotoPickerState {
             override val supportsCameraCapture: Boolean = true
             override val supportsGalleryImport: Boolean = true
+            override val isDecoding: Boolean
+                get() = decoding > 0
 
             override fun launchCamera() {
                 runCatching {

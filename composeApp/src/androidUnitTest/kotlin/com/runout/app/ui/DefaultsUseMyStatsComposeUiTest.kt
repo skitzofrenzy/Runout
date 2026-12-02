@@ -120,6 +120,10 @@ class DefaultsUseMyStatsComposeUiTest {
         }
 
         composeRule.onNodeWithText("Use my stats in plans").performScrollTo().assertIsNotEnabled().assertIsOff()
+        // The loader appears once the work has lasted past the show delay.
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.onAllNodesWithText("Working out your accuracy…").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithText("Working out your accuracy…").performScrollTo()
         assertEquals(0, composeRule.onAllNodesWithText("Record 20 shots to use this").fetchSemanticsNodes().size)
     }

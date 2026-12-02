@@ -14,6 +14,7 @@ actual fun LiveCameraPreview(
     modifier: Modifier,
     onFrameGrabber: (FrameGrabber) -> Unit,
     onUnavailable: (reason: String) -> Unit,
+    onStreaming: () -> Unit,
 ) {
     val latestOnUnavailable by rememberUpdatedState(onUnavailable)
     LaunchedEffect(Unit) {

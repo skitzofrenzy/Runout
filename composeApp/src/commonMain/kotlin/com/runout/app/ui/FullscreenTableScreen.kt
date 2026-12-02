@@ -138,6 +138,7 @@ internal fun FullscreenTableScreen(
     chooseStop: ChooseStopControls? = null,
     ballInHand: BallInHandUi? = null,
     draggableBalls: Set<Int>? = null,
+    planLoading: PlanLoading = PlanLoading.Idle,
     cueBallDescription: String? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -196,12 +197,15 @@ internal fun FullscreenTableScreen(
                                 maxLines = 1,
                             )
                             if (isPlanning) {
-                                Text(
-                                    text = "• Planning…",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = RunoutColors.WarningAmber,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
+                                // The pill keeps its height while the show delay runs.
+                                Box(Modifier.defaultMinSize(minHeight = 16.dp), contentAlignment = Alignment.CenterStart) {
+                                    InlineLoader(
+                                        state = planLoading.inline,
+                                        phrase = planLoading.phrase,
+                                        announceKey = LoadingPhrases.PLAN_ANNOUNCE_KEY,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
                             } else if (!planningReadiness.isReady && ballInHand == null) {
                                 Text(
                                     text = "• Paused: ${planningReadiness.headline}",
@@ -336,6 +340,7 @@ internal fun FullscreenTableScreen(
                         stopLine = chooseStop?.ui?.barLine(),
                         controlsLocked = chooseStop?.isDragging == true,
                         showMissLine = true,
+                        planLoading = planLoading,
                     )
                 }
             }
@@ -563,7 +568,7 @@ private fun FullscreenRailButton(
  * Prev, Next and Played stay disabled.
  */
 @Composable
-fun StepPlaybackControlBar(
+internal fun StepPlaybackControlBar(
     rollingPlan: RollingPlanState?,
     selectedShot: ShotRecommendation?,
     ballSetProfile: BallSetProfile,
@@ -584,6 +589,7 @@ fun StepPlaybackControlBar(
     controlsLocked: Boolean = false,
     foulRunOver: Boolean = false,
     showMissLine: Boolean = false,
+    planLoading: PlanLoading = PlanLoading.Idle,
     modifier: Modifier = Modifier,
 ) {
     val steps = rollingPlan?.window?.steps.orEmpty()
@@ -744,24 +750,32 @@ fun StepPlaybackControlBar(
                                     append("Final ball")
                                 }
                             }
-                            when {
-                                isPlanning -> withStyle(SpanStyle(color = RunoutColors.WarningAmber)) {
-                                    append(" • Updating…")
-                                }
-                                currentStep.disturbedBalls.isNotEmpty() -> {
-                                    val bumped = currentStep.disturbedBalls.joinToString(", ") { "#${it.ballNumber}" }
-                                    withStyle(SpanStyle(color = RunoutColors.WarningAmber)) {
-                                        append(" • Bumps $bumped")
-                                    }
+                            if (!isPlanning && currentStep.disturbedBalls.isNotEmpty()) {
+                                val bumped = currentStep.disturbedBalls.joinToString(", ") { "#${it.ballNumber}" }
+                                withStyle(SpanStyle(color = RunoutColors.WarningAmber)) {
+                                    append(" • Bumps $bumped")
                                 }
                             }
                         }
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            // The figures of the plan stay while it is redone, dimmed; the loader says why.
+                            Text(
+                                text = subtitle,
+                                modifier = Modifier.weight(1f, fill = false).dimmedWhileUpdating(planLoading.dimsFigures),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            InlineLoader(
+                                state = planLoading.inline,
+                                phrase = planLoading.phrase,
+                                announceKey = LoadingPhrases.PLAN_ANNOUNCE_KEY,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                     } else if (selectedShot != null) {
                         val makePct = (selectedShot.makeProbability.coerceIn(0.0, 1.0) * 100.0).roundToInt()
                         Text(
@@ -794,9 +808,19 @@ fun StepPlaybackControlBar(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    } else if (isPlanning) {
+                        // The line keeps its height while the show delay runs, so the bar does not jump.
+                        Box(Modifier.defaultMinSize(minHeight = 16.dp), contentAlignment = Alignment.CenterStart) {
+                            InlineLoader(
+                                state = planLoading.inline,
+                                phrase = planLoading.phrase,
+                                announceKey = LoadingPhrases.PLAN_ANNOUNCE_KEY,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                     } else {
                         Text(
-                            text = if (isPlanning) "Calculating runout lines…" else "Move a ball or add targets to plan shots",
+                            text = "Move a ball or add targets to plan shots",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -860,7 +884,32 @@ fun StepPlaybackControlBar(
             } else {
                 null
             }
-            if (runoutLine != null) {
+            val runoutWaits = planLoading.inline.showing && chances.showRunoutChance && !isRackComplete &&
+                stopLine?.isWorking != true && !foulRunOver
+            if (runoutWaits) {
+                // The label stays; the figure is dimmed while the plan is redone and gone while a new table is planned.
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = runoutLine ?: RUNOUT_CHANCE_LABEL,
+                        modifier = Modifier.weight(1f, fill = false).dimmedWhileUpdating(planLoading.dimsFigures),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    InlineLoader(
+                        state = planLoading.inline,
+                        phrase = planLoading.phrase,
+                        announceKey = LoadingPhrases.PLAN_ANNOUNCE_KEY,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            } else if (runoutLine != null) {
                 Text(
                     text = runoutLine,
                     modifier = Modifier.padding(horizontal = 4.dp),
@@ -881,13 +930,10 @@ fun StepPlaybackControlBar(
             if (rollingPlan != null) {
                 RollingStepStrip(rollingPlan = rollingPlan, ballSetProfile = ballSetProfile)
                 if (rollingPlan.fullRack && !rollingPlan.windowComplete && !rollingPlan.isRackComplete) {
-                    Text(
-                        text = "Planning the rest of the rack…",
+                    // Pro states the count it knows: the shots planned of the balls still to play.
+                    PlanningRestOfRackLine(
+                        count = if (chances.isSimple) null else restOfRackCount(rollingPlan),
                         modifier = Modifier.padding(horizontal = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -933,6 +979,9 @@ fun StepPlaybackControlBar(
         }
     }
 }
+
+/** The label of the run-out chance line while its figure is being worked out. */
+internal const val RUNOUT_CHANCE_LABEL: String = "Run-out chance"
 
 /** Test tag of the refusal line under the step bar. */
 internal const val STEP_BAR_REFUSAL_TAG: String = "step_bar_refusal"

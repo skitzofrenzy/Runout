@@ -24,12 +24,15 @@ fun interface FrameGrabber {
  * @param onFrameGrabber Called once the preview is on screen, with the grabber for it.
  * @param onUnavailable Called with a short reason shown to the player when there is no live picture to show: the
  * platform has none or the camera could not be opened.
+ * @param onStreaming Called when the first picture is on screen; until then the view is black and the screen that shows
+ * it says that the camera is starting.
  */
 @Composable
 expect fun LiveCameraPreview(
     modifier: Modifier = Modifier,
     onFrameGrabber: (FrameGrabber) -> Unit,
     onUnavailable: (reason: String) -> Unit,
+    onStreaming: () -> Unit = {},
 )
 
 /** The camera permission of the platform, as far as the live preview and taking a photo need it. */
