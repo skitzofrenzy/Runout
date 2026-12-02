@@ -159,6 +159,7 @@ import com.runout.app.tools.EightBallWalkthrough
 import com.runout.app.tools.InteractiveTutorial
 import com.runout.app.tools.TutorialsAndDrillsCatalog
 import com.runout.app.ui.AppDisplayMode
+import com.runout.app.ui.skillLevelName
 import com.runout.app.ui.AssumedSurfaceControlCard
 import com.runout.app.ui.BallNumberBadge
 import com.runout.app.ui.CalibrationScreen
@@ -1751,7 +1752,7 @@ internal fun AppContent(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "${playerProfile.experienceLevel.name.lowercase().replaceFirstChar { it.uppercase() }} • ${currentLayout.table.name}",
+                                text = "${playerProfile.experienceLevel.skillLevelName} • ${currentLayout.table.name}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -2017,11 +2018,7 @@ internal fun AppContent(
                                                 .padding(end = RunoutSpacing.Element)
                                                 .defaultMinSize(minHeight = 40.dp),
                                         ) {
-                                            val badgeLabel = when (playerProfile.experienceLevel) {
-                                                ExperienceLevel.BEGINNER -> "Beginner"
-                                                ExperienceLevel.INTERMEDIATE -> "Casual"
-                                                ExperienceLevel.ADVANCED -> "Pro"
-                                            }
+                                            val badgeLabel = playerProfile.experienceLevel.skillLevelName
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -2037,6 +2034,8 @@ internal fun AppContent(
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
                                         }

@@ -35,7 +35,7 @@ The problems found in the first prototype, kept as the reason for the design bel
 > **"If I'm new to pool, should the app know?"**
 > **Yes.** Asking skill level once at onboarding lets Runout automatically match wording, shot lookahead, visual overlays, and recommended starting guides to the player — and players can switch tiers anytime in **Side Menu -> Player Profile**.
 
-Mapped directly to `ExperienceLevel` (`BEGINNER`, `INTERMEDIATE`, `ADVANCED`) in `:engine`:
+Mapped directly to `ExperienceLevel` (`BEGINNER`, `INTERMEDIATE`, `ADVANCED`) in `:engine`. **These three names are the only names the levels have**, on every screen that names one: setup, *Skill Level* in Player Profile, the side menu (*"Casual / League • 9 ft Pool"*), Home's profile badge, the plan card and the breakdown. *Pro* names only the display mode, never a level:
 
 | Dimension | **New to Pool** (`BEGINNER`) | **Casual / League** (`INTERMEDIATE`) | **Advanced / Competitive** (`ADVANCED`) |
 |---|---|---|---|

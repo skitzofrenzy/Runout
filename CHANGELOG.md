@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.14.3] - 2026-12-02
+
+### Changed
+- **One Name per Skill Level:** The three skill levels are called **New to Pool**, **Casual / League** and **Advanced / Competitive** everywhere: setup, Player Profile (now *Skill Level*), the side menu, Home's profile badge and the plan card. Player Profile no longer says Beginner or Intermediate, and the badge no longer says Pro, which is the display mode.
+
 ## [0.14.2] - 2026-12-02
 
 ### Added

@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -531,6 +533,7 @@ internal fun EightBallWalkthroughCard(
  * Player stroke questionnaire, calibrated parameter readout, ball-set colour-to-number swapper,
  * and active table/cloth parameter readout.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlayerProfileScreen(
     profile: PlayerProfile,
@@ -609,14 +612,13 @@ fun PlayerProfileScreen(
                 // Experience level selector
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Experience Level",
+                        text = "Skill Level",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                    // The names are long enough to wrap rather than scroll sideways on a narrow screen.
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         ExperienceLevel.entries.forEach { level ->
@@ -627,7 +629,7 @@ fun PlayerProfileScreen(
                                     experience = level
                                     applyQuestionnaire(newExperience = level)
                                 },
-                                label = { Text(level.displayLabel()) },
+                                label = { Text(level.skillLevelName) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
                                     selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -1092,12 +1094,6 @@ private fun inferSpinRating(profile: PlayerProfile): Int =
         )
         abs(candidate.maxEffectiveDrawRatio - profile.maxEffectiveDrawRatio)
     } ?: 3
-
-private fun ExperienceLevel.displayLabel(): String = when (this) {
-    ExperienceLevel.BEGINNER -> "Beginner"
-    ExperienceLevel.INTERMEDIATE -> "Intermediate"
-    ExperienceLevel.ADVANCED -> "Advanced"
-}
 
 private fun ShaftType.displayLabel(): String = when (this) {
     ShaftType.STANDARD -> "Standard"

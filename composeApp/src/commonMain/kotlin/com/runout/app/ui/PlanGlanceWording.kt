@@ -24,12 +24,8 @@ internal object PlanGlanceWording {
     const val LEVEL_EVERY: String = "Every level"
     const val LEVEL_NONE: String = "Hard at every level"
 
-    /** The level's name as the welcome tour words it. */
-    fun levelName(level: ExperienceLevel): String = when (level) {
-        ExperienceLevel.BEGINNER -> "New to Pool"
-        ExperienceLevel.INTERMEDIATE -> "Casual / League"
-        ExperienceLevel.ADVANCED -> "Advanced / Competitive"
-    }
+    /** The level's name, the same on every screen ([skillLevelName]). */
+    fun levelName(level: ExperienceLevel): String = level.skillLevelName
 
     /** [probability] as a whole percentage with a space before the sign: "87 %". */
     fun percent(probability: Double): String = "${wholePercent(probability)} %"
