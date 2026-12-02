@@ -161,6 +161,29 @@ internal fun isoDateOfDayNumber(dayNumber: Long): String {
     return "${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}"
 }
 
+/**
+ * The number of days since 1970-01-01 of the calendar day [iso] (`yyyy-mm-dd`), or `null` when it is not a valid date
+ * (the inverse of [isoDateOfDayNumber]).
+ */
+internal fun dayNumberOfIsoDate(iso: String): Long? {
+    val match = ISO_DATE.matchEntire(iso.trim()) ?: return null
+    val year = match.groupValues[1].toLong()
+    val month = match.groupValues[2].toInt()
+    val day = match.groupValues[3].toInt()
+    if (month !in 1..12 || day !in 1..31) return null
+    val shiftedYear = if (month <= 2) year - 1 else year
+    val era = shiftedYear.floorDiv(400L)
+    val yearOfEra = shiftedYear - era * 400
+    val monthPart = if (month > 2) month - 3 else month + 9
+    val dayOfYear = (153 * monthPart + 2) / 5 + day - 1
+    val dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+    val dayNumber = era * DAYS_PER_ERA + dayOfEra - DAYS_FROM_CIVIL_ZERO_TO_EPOCH
+    // A date that does not exist (the 31st of April) does not come back as itself.
+    return dayNumber.takeIf { isoDateOfDayNumber(it) == iso.trim() }
+}
+
+private val ISO_DATE = Regex("""(\d{4})-(\d{2})-(\d{2})""")
+
 private const val MILLIS_PER_DAY: Long = 86_400_000L
 private const val DAYS_PER_ERA: Long = 146_097L
 private const val DAYS_FROM_CIVIL_ZERO_TO_EPOCH: Long = 719_468L

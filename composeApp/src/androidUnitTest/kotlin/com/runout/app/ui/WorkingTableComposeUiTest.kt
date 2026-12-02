@@ -41,6 +41,7 @@ import com.runout.engine.model.GameType
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlinx.coroutines.runBlocking
@@ -303,7 +304,9 @@ class WorkingTableComposeUiTest {
         composeRule.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
         waitForText("Shot history deleted")
 
-        assertEquals(300, runBlocking { storage.xpLedger.total() })
+        // The XP stays: the row that was there, and whatever the activity log earned before it was deleted.
+        assertEquals(300, runBlocking { storage.xpLedger.all() }.single { it.day == 20_789L }.xp)
+        assertTrue(runBlocking { storage.xpLedger.total() } >= 300)
         assertEquals(emptyList<ActivityEntry>(), runBlocking { storage.activityLog.all() })
         assertEquals(emptyList<RatingSnapshot>(), runBlocking { storage.ratingHistory.all() })
         assertEquals(0, runBlocking { storage.ratingState.skippedShots() })

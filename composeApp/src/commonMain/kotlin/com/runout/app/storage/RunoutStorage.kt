@@ -40,6 +40,9 @@ interface TableProfileRepository {
     fun observeAll(): Flow<List<SavedTableProfile>>
     suspend fun upsert(p: SavedTableProfile)
     suspend fun delete(id: String)
+
+    /** When each saved table was first saved, by table id, again after each change (the practice stages read it). */
+    fun observeCreatedAt(): Flow<Map<String, Long>>
 }
 
 data class TableFeedback(
@@ -66,6 +69,9 @@ interface TableFeedbackRepository {
     suspend fun add(f: TableFeedback)
     suspend fun latestFor(tableId: String): TableFeedback?
     fun observeFor(tableId: String): Flow<List<TableFeedback>>
+
+    /** Every note about every table, newest first, again after each change. */
+    fun observeAll(): Flow<List<TableFeedback>>
     suspend fun deleteAll()
 }
 
@@ -217,6 +223,9 @@ class InMemoryTableProfileRepository(
     override suspend fun delete(id: String) {
         items.update { current -> current - id }
     }
+
+    override fun observeCreatedAt(): Flow<Map<String, Long>> =
+        items.map { map -> map.mapValues { it.value.createdAt } }
 }
 
 class InMemoryTableFeedbackRepository(
@@ -233,6 +242,11 @@ class InMemoryTableFeedbackRepository(
 
     override fun observeFor(tableId: String): Flow<List<TableFeedback>> =
         items.map { map -> sortedFor(map.values, tableId) }
+
+    override fun observeAll(): Flow<List<TableFeedback>> =
+        items.map { map ->
+            map.values.sortedWith(compareByDescending<TableFeedback> { it.recordedAtEpochMs }.thenByDescending { it.id })
+        }
 
     override suspend fun deleteAll() {
         items.value = emptyMap()

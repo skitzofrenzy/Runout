@@ -347,6 +347,15 @@ interface SetupPreferencesStore {
 
     /** Stores [text], the encoded chip position, under one key, or removes the stored value when it is `null`. */
     fun savePathChipPositionText(text: String?) = Unit
+
+    /**
+     * The practice stage the app last recorded for the player, as the text [savePracticeStageText] was given, or `null`
+     * before the first one. Read it through the practice progress state. A store that keeps none returns `null`.
+     */
+    fun loadPracticeStageText(): String? = null
+
+    /** Stores [text], the encoded stage, under one key, or removes the stored value when it is `null`. */
+    fun savePracticeStageText(text: String?) = Unit
 }
 
 /**
@@ -372,6 +381,14 @@ object WorkingTableKeys {
  */
 object PathChipKeys {
     const val KEY_PATH_CHIP_POSITION: String = "path_chip_position"
+}
+
+/**
+ * The key the practice stage is stored under, beside the setup keys in the same private storage. Like the working table
+ * it is not one of [SavedSetupPreferences.ALL_KEYS], so saving the setup preferences leaves it alone.
+ */
+object PracticeStageKeys {
+    const val KEY_PRACTICE_STAGE: String = "practice_stage"
 }
 
 /** The chip position as `x,y` in fractions of the room it moves in (see [PathChipPosition]). */

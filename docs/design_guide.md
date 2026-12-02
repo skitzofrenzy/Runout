@@ -1529,7 +1529,9 @@ What each stage brings:
 
 The card's **How to earn XP** opens the sheet scrolled to item 3; a tap on the card opens it scrolled to the current stage.
 
-**Reaching a stage.** The stage is worked out again whenever something that earns XP is saved. When it goes up, a snackbar says *"Stage 5 reached: Regular"* with the action **See** (opens My Stats), once per stage, on whatever screen the player is on. When the same action records a shot, the two messages are joined: *"Shot recorded · Stage 5 reached"*. When the stats unlock on the same shot, the unlock snackbar comes first. No dialog, sound or full-screen celebration: play is never interrupted. No XP figure appears on `Plan` after a shot; the Today line on the card carries it.
+**What this version builds.** The *Table look* rows (item 6) and *Best set per drill* are not built yet, so the sheet leaves the rows out, and the stage list, the stage's *New at Stage N* line and the sheet name only the stage news that exists (the calendar, recap, month in review, year in practice and the two badge rings). The cloth stages (3, 5, 7 and 9) and Stage 6 show their XP alone until those parts ship. Under the one-time rewards a small label, *One-time rewards*, stands in for a title. *Today's XP is full* shows when the 1,000 cap is reached, or when shots are at their limit and every other source that earned today is full too. The *Last session* line counts the finished racks inside the session and the drill sets saved that day; the *Month in review* lines count shots, finished racks and drill sets in each calendar month, and the days from the XP log. The stage the app has recorded, when, and whether the sheet was opened since are kept beside the other preferences (not in the XP log), so a stage is said once and the *New at Stage N* line ends after 7 days or once the sheet is opened.
+
+**Reaching a stage.** The stage is worked out again whenever something that earns XP is saved. When it goes up, a snackbar says *"Stage 5 reached: Regular"* with the action **See** (opens My Stats), once per stage, on whatever screen the player is on. When the same action records a shot, the two messages are joined: *"Shot recorded · Stage 5 reached"*. When the stats unlock on the same shot, the unlock snackbar is shown too, in the order the two results arrive (the unlock is worked out a moment after the shot is saved). No dialog, sound or full-screen celebration: play is never interrupted. No XP figure appears on `Plan` after a shot; the Today line on the card carries it.
 
 **Simple and Pro.** Stages, XP, limits and the sheet are the same in both modes. Pro adds the *This week* line on the card and, at the end of the sheet's *How you earn XP*, an *All time* line per source (*"All time: 412 shots · 4,120 XP"*).
 
@@ -1716,7 +1718,7 @@ The Runout Rating puts a number on how steady the player's potting is, worked ou
 | Provisional | *"Provisional: the range is narrowing. It settles at 100 shots, including 30 cuts of half-ball or thinner."* |
 | Settled | *"Settled: new shots still move it, a little at a time."* |
 | Counts met, range too wide | *"A few more shots: your shots so far vary more than usual."* |
-| Cuts check fails | *"Your cuts are weaker than your straight pots, so the rating stays provisional. Some half-ball and thinner cuts will help."* |
+| Cuts check fails | *"Your cuts are weaker than your straight pots, so the rating stays provisional. Some half-ball and thinner cuts will help."* When the cuts drop more often than expected: *"Your cuts drop more often than your straight pots suggest, so the rating stays provisional. More cuts will settle it."* |
 | Range end at the edge of what Runout can measure | *"Your shots are at the edge of what Runout can measure yet. More shots will narrow the range."* |
 
 **The cuts check.** Among the shots counted, the cuts of half-ball or thinner must drop about as often as the fitted spread expects: the expected count must lie inside the 90 % Wilson range of the made count. When it does not, the rating stays provisional and the text above says so in words, not as a second number.
@@ -1728,6 +1730,7 @@ The Runout Rating puts a number on how steady the player's potting is, worked ou
 - Once they do: the first sentence, then *"Cue-ball control joins it once Runout has 40 made shots where you placed the cue ball where it stopped, or took a photo: 12 of 40."*
 - When cue-ball control has joined: *"Your rating measures potting and cue-ball control: how straight you send the cue ball, and how close it stops to where the plan wanted it."*
 - In every case: *"The scale stays the same as more is measured."*
+- Cue-ball control does not enter the rating in this version, so the third case is not shown yet.
 
 **How it's worked out.** A collapsed accordion (`48 dp` header, *"How it's worked out"*, chevron), the same in both modes, with Pro's lines added at the end:
 - *"Every shot you record had a chance to drop that depends on how straight you send the cue ball."*

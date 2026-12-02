@@ -53,6 +53,7 @@ internal object LoadingPhrases {
     const val FREEZING_VIEW: String = "Freezing the view…"
     const val WORKING_OUT_NUMBERS: String = "Working out your numbers…"
     const val WORKING_OUT_ACCURACY: String = "Working out your accuracy…"
+    const val WORKING_OUT_RATING: String = "Working out your rating…"
     const val LOADING_TABLES: String = "Loading tables…"
     const val WORKING_OUT_TABLE: String = "Working out the table…"
 

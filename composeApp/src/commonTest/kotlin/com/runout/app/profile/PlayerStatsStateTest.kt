@@ -14,6 +14,7 @@ import com.runout.engine.profile.AimErrorFit
 import com.runout.engine.profile.FoulKind
 import com.runout.engine.profile.FoulSummary
 import com.runout.engine.profile.PlayerStatsAggregator
+import com.runout.engine.profile.RatingState
 import com.runout.engine.profile.ShotAttemptRecord
 import com.runout.engine.profile.SpeedEstimate
 import com.runout.engine.profile.SpeedTendency
@@ -353,9 +354,57 @@ class PlayerStatsStateTest {
         val expected = StatsUnlock.of(AimErrorEstimator.usableRecords(records, { it.nominalTable() }))
         assertTrue(expected.shots > 0, "the synthetic shots can be rebuilt")
 
-        assertEquals(expected, state.settled().unlock)
+        val unlock = state.settled().unlock
+        assertEquals(expected.shots, unlock.shots)
+        assertEquals(expected.halfBallOrThinnerShots, unlock.halfBallOrThinnerShots)
+        assertEquals(RatingState.EARLY, unlock.ratingState, "the state is the rating's own")
         state.selectTable("table-a")
-        assertEquals(expected, state.settled { it.tableFilter == "table-a" }.unlock)
+        assertEquals(unlock, state.settled { it.tableFilter == "table-a" }.unlock)
+    }
+
+    @Test
+    fun theRatingIsWorkedOutOverAllTablesWhateverTableIsSelectedAndItsFitIsThePlanFit() = runTest {
+        val records = thirtyRecords()
+        val state = stateOver(stored(records))
+        state.requestAimFit()
+
+        val ui = state.settled { it.planFit != null }
+        val rating = assertNotNull(ui.rating)
+        assertEquals(30, rating.shotsUsed)
+        assertNotNull(rating.rating)
+        assertEquals(rating.fit, ui.planFit, "plans use the rating's own fit")
+        assertEquals(records.maxOf { it.recordedAtEpochMs }, rating.newestShotEpochMs)
+        assertEquals(records.minOf { it.recordedAtEpochMs }, ui.ratingSessionStartEpochMs, "all thirty shots are one session")
+
+        state.selectTable("table-a")
+        assertEquals(rating, state.settled { it.tableFilter == "table-a" }.rating)
+    }
+
+    @Test
+    fun underTwentyShotsTheRatingIsLockedWithTheCountOfShotsUsed() = runTest {
+        val ui = stateOver(stored(thirtyRecords().take(12))).settled()
+        val rating = assertNotNull(ui.rating)
+        assertEquals(RatingState.LOCKED, rating.state)
+        assertNull(rating.rating)
+        assertEquals(12, rating.shotsUsed)
+        assertEquals(RatingState.LOCKED, ui.unlock.ratingState)
+    }
+
+    @Test
+    fun aPhysicsVersionDifferentFromTheOneLastShownMarksTheRatingRecalculated() = runTest {
+        val ratingState = com.runout.app.storage.InMemoryRatingStateRepository()
+        ratingState.setLastShownPhysicsVersion(0)
+        val state = PlayerStatsState(
+            history = InMemoryShotHistoryRepository(stored(thirtyRecords())),
+            feedback = InMemoryTableFeedbackRepository(),
+            scope = backgroundScope,
+            drills = drills,
+            workDispatcher = StandardTestDispatcher(testScheduler),
+            ratingState = ratingState,
+            physicsVersion = 1,
+        ).also { it.start() }
+
+        assertTrue(assertNotNull(state.settled().rating).recalculated)
     }
 
     @Test

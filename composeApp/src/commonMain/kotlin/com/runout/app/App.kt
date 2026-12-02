@@ -136,7 +136,12 @@ import com.runout.app.planning.TableFeedbackEffects
 import com.runout.app.planning.TableSession
 import com.runout.app.planning.TableUpdateSession
 import com.runout.app.planning.showsFocusEdit
+import com.runout.app.profile.FitCounts
 import com.runout.app.profile.PlayerStatsState
+import com.runout.app.profile.PracticeProgressState
+import com.runout.app.profile.RatingSnapshots
+import com.runout.app.profile.StageMemory
+import com.runout.app.profile.StoredStage
 import com.runout.app.profile.SpeedAdvice
 import com.runout.app.profile.StatsInputs
 import com.runout.app.profile.effectivePlayerProfile
@@ -209,6 +214,11 @@ import com.runout.app.ui.LearnHubScreen
 import com.runout.app.ui.LearnSubTab
 import com.runout.app.ui.PathChipPosition
 import com.runout.app.ui.PlayerStatsScreen
+import com.runout.app.ui.PracticeStagesSheet
+import com.runout.app.ui.PracticeStagesWording
+import com.runout.app.ui.RatingPageState
+import com.runout.app.ui.RunoutRatingScreen
+import com.runout.app.ui.StagesSheetTarget
 import com.runout.app.ui.LockLandscapeEffect
 import com.runout.app.ui.OnboardingFlowScreen
 import com.runout.app.ui.PhotoCaptureAndConfirmScreen
@@ -295,6 +305,7 @@ import com.runout.engine.model.PocketPreset
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.CueBallSpinPreset
+import com.runout.engine.physics.PHYSICS_VERSION
 import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.TipOffset
 import com.runout.engine.planner.AdvanceRefusal
@@ -319,7 +330,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.uuid.ExperimentalUuidApi
@@ -522,6 +537,7 @@ internal fun AppContent(
             feedback = runoutStorage.tableFeedback,
             scope = scope,
             drills = TutorialsAndDrillsCatalog.allDrills().map { it.toTrainingDrill() },
+            ratingState = runoutStorage.ratingState,
         )
     }
     DisposableEffect(playerStats) {
@@ -538,6 +554,30 @@ internal fun AppContent(
         )
     }
     val playerStatsUi by playerStats.state.collectAsState()
+
+    // The practice stage and the XP behind it: worked out from what is stored and added to a running total that only grows
+    // (see PracticeProgressState). The milestones read the statistics' own counts of shots the aim fit used.
+    val fitCounts = remember(playerStats, scope) {
+        playerStats.state
+            .map { if (it.loaded) FitCounts(it.unlock.shots, it.unlock.halfBallOrThinnerShots) else null }
+            .distinctUntilChanged()
+            .stateIn(scope, SharingStarted.Eagerly, null)
+    }
+    val stageMemory = remember(setupStore) {
+        object : StageMemory {
+            override fun load(): StoredStage? = StoredStage.decode(setupStore.loadPracticeStageText())
+
+            override fun save(stage: StoredStage) = setupStore.savePracticeStageText(stage.encode())
+        }
+    }
+    val practiceProgress = remember(runoutStorage, stageMemory, fitCounts, scope) {
+        PracticeProgressState(storage = runoutStorage, memory = stageMemory, scope = scope, fitCounts = fitCounts)
+    }
+    DisposableEffect(practiceProgress) {
+        practiceProgress.start()
+        onDispose { practiceProgress.stop() }
+    }
+    val progressUi by practiceProgress.state.collectAsState()
 
     // Plans use the player's own aim only when the setting is on and a fit of all recorded shots exists. The fit is asked
     // for from here, so it exists without the stats screen being open; the questions' profile stays what the stats start
@@ -627,6 +667,10 @@ internal fun AppContent(
     // The plan breakdown, and the sheet that says how to unlock the player's own figures.
     var showPlanBreakdown by remember { mutableStateOf(false) }
     var showUnlockSheet by remember { mutableStateOf(false) }
+    // The Practice stages sheet opened from My Stats, and whether a recorded shot's snackbar is still to come (a stage it
+    // brings is said in that snackbar and not in one of its own).
+    var stagesSheet by remember { mutableStateOf<StagesSheetTarget?>(null) }
+    var shotSaving by remember { mutableStateOf(false) }
     // Choosing another shot: the pocket chooser that is open (and where its pocket is on the canvas), whether the breakdown's
     // Other shots block is showing, and what a screen reader says once after a choice.
     var pocketChooser by remember { mutableStateOf<PocketChooserOpen?>(null) }
@@ -1235,23 +1279,40 @@ internal fun AppContent(
         selectedShotIndex = 0
         planRestartToken += 1
         val stored = ShotAttemptPayloads.toStored(result.record)
+        shotSaving = true
         scope.launch {
-            val saved = try {
-                withContext(Dispatchers.Default) { runoutStorage.shotHistory.add(stored) }
-                true
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                false
-            }
-            snackbarHostState.showSnackbar(
-                message = if (saved) {
+            val message: String
+            try {
+                val saved = try {
+                    withContext(Dispatchers.Default) { runoutStorage.shotHistory.add(stored) }
+                    true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    false
+                }
+                val base = if (saved) {
                     shotRecordedMessage(displayMode, result.cueRestComparison, storedPrefs.unitSystem, foul)
                 } else {
                     "Couldn't save the shot on this device"
-                },
-                duration = SnackbarDuration.Short,
-            )
+                }
+                // The stage this shot brought, if any, joins the shot's own message: "Shot recorded · Stage 5 reached".
+                val reached = if (saved) {
+                    try {
+                        practiceProgress.syncAndTakeChange()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        null
+                    }
+                } else {
+                    null
+                }
+                message = reached?.let { PracticeStagesWording.shotAndStage(base, it.stage) } ?: base
+            } finally {
+                shotSaving = false
+            }
+            snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
         }
     }
 
@@ -1632,7 +1693,7 @@ internal fun AppContent(
                     isFullscreenTableShowing = showFullscreenLandscape,
                     isDrawerOpen = drawerState.isOpen,
                     isSheetOpen = showGameSetupSheet || showEditBallsSheet || showShotOptionsSheet || showQuickSpinSheet ||
-                        showPlanBreakdown || showUnlockSheet || playedSheet != null || foulCheck != null,
+                        showPlanBreakdown || showUnlockSheet || stagesSheet != null || playedSheet != null || foulCheck != null,
                     drillGuideStep = drillGuideState.step,
                 ),
             )
@@ -1645,6 +1706,7 @@ internal fun AppContent(
                         showEditBallsSheet = false
                         showShotOptionsSheet = false
                         showQuickSpinSheet = false
+                        stagesSheet = null
                         // The unlock sheet sits over the breakdown: Back closes it first.
                         if (showUnlockSheet) showUnlockSheet = false else showPlanBreakdown = false
                     }
@@ -1989,6 +2051,7 @@ internal fun AppContent(
                             ActiveRoute.AboutLegal -> "About & Legal"
                             ActiveRoute.Defaults -> "Defaults"
                             ActiveRoute.PlayerStats -> "My Stats & Training"
+                            ActiveRoute.RunoutRating -> "Runout Rating"
                             is ActiveRoute.LegalDocumentView -> r.document.title
                             is ActiveRoute.WhatsNew -> "What's New"
                             is ActiveRoute.DrillGuide -> "Drill Guide"
@@ -2579,6 +2642,8 @@ internal fun AppContent(
                             DisposableEffect(playerStats) {
                                 onDispose { playerStats.selectTable(null) }
                             }
+                            // The day may have changed since the last pass: the card's "today" is worked out when it opens.
+                            LaunchedEffect(practiceProgress) { practiceProgress.sync() }
                             PlayerStatsScreen(
                                 state = playerStatsUi,
                                 displayMode = displayMode,
@@ -2586,6 +2651,33 @@ internal fun AppContent(
                                 onPractiseShot = ::openDrillGuide,
                                 onStartDrill = ::openDrillInLearn,
                                 plansUseStats = useMyStats && playerStatsUi.planFit != null,
+                                progress = progressUi,
+                                onOpenStages = { stagesSheet = it },
+                                onOpenRating = { navigateToSubRoute(ActiveRoute.RunoutRating) },
+                            )
+                        }
+
+                        ActiveRoute.RunoutRating -> {
+                            val ratingHistory by runoutStorage.ratingHistory.observeAll().collectAsState(initial = emptyList())
+                            val skippedShots by runoutStorage.ratingState.observeSkippedShots().collectAsState(initial = 0)
+                            RunoutRatingScreen(
+                                state = RatingPageState(
+                                    loaded = playerStatsUi.loaded,
+                                    rating = playerStatsUi.rating,
+                                    history = ratingHistory,
+                                    skippedShots = skippedShots,
+                                    placedMadeShots = progressUi.placedMadeShots,
+                                    playedOn = recordsPlayedShots,
+                                    nowEpochMs = remember { currentEpochMillis() },
+                                ),
+                                displayMode = displayMode,
+                                // Showing the rating notes the physics version it was worked out under.
+                                onShown = {
+                                    scope.launch {
+                                        storeQuietly { runoutStorage.ratingState.setLastShownPhysicsVersion(PHYSICS_VERSION) }
+                                    }
+                                },
+                                onTurnOnPlayed = ::handleTurnOnPlayed,
                             )
                         }
 
@@ -2668,6 +2760,40 @@ internal fun AppContent(
             }
         }
 
+        // A stage reached is said once, on whatever screen the player is on, with See to open My Stats. A stage a recorded shot
+        // brought is in that shot's snackbar instead; this waits until that one is on its way.
+        LaunchedEffect(progressUi.unannounced, shotSaving) {
+            if (progressUi.unannounced == null || shotSaving) return@LaunchedEffect
+            val change = practiceProgress.consumeUnannounced() ?: return@LaunchedEffect
+            scope.launch {
+                val result = snackbarHostState.showSnackbar(
+                    message = PracticeStagesWording.stageReached(change.stage),
+                    actionLabel = "See",
+                    duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) navigateToSubRoute(ActiveRoute.PlayerStats)
+            }
+        }
+        // The stats unlocking is announced once, by the plan card's snackbar; it says nothing at the start of the app.
+        var statsWereUnlocked by remember { mutableStateOf<Boolean?>(null) }
+        LaunchedEffect(playerStatsUi.loaded, statsUnlock.unlocked) {
+            if (!playerStatsUi.loaded) return@LaunchedEffect
+            val before = statsWereUnlocked
+            statsWereUnlocked = statsUnlock.unlocked
+            if (before == false && statsUnlock.unlocked) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(message = UnlockStatsWording.UNLOCKED_MESSAGE, duration = SnackbarDuration.Short)
+                }
+            }
+        }
+        // One rating snapshot per session: the rating as it stands is kept as the point for the latest session.
+        LaunchedEffect(playerStatsUi.rating, playerStatsUi.ratingSessionStartEpochMs) {
+            val rating = playerStatsUi.rating ?: return@LaunchedEffect
+            if (rating.rating == null) return@LaunchedEffect
+            val sessionStart = playerStatsUi.ratingSessionStartEpochMs
+            storeQuietly { RatingSnapshots.record(runoutStorage.ratingHistory, rating, sessionStart, PHYSICS_VERSION) }
+        }
+
         // Bottom Sheets
         val breakdownPlan = activeRolling
         val breakdownFigures = planFigures
@@ -2695,6 +2821,16 @@ internal fun AppContent(
                 playedOn = recordsPlayedShots,
                 onTurnOnPlayed = ::handleTurnOnPlayed,
                 onDismiss = { showUnlockSheet = false },
+            )
+        }
+
+        stagesSheet?.let { target ->
+            LaunchedEffect(Unit) { practiceProgress.markSheetOpened() }
+            PracticeStagesSheet(
+                ui = progressUi,
+                pro = displayMode == AppDisplayMode.PRO,
+                target = target,
+                onDismiss = { stagesSheet = null },
             )
         }
 

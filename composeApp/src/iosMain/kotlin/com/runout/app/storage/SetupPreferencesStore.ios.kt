@@ -72,5 +72,16 @@ actual fun rememberSetupPreferencesStore(): SetupPreferencesStore = remember {
                 defaults.setObject(text, forKey = "$SETUP_KEY_PREFIX${PathChipKeys.KEY_PATH_CHIP_POSITION}")
             }
         }
+
+        override fun loadPracticeStageText(): String? =
+            defaults.stringForKey("$SETUP_KEY_PREFIX${PracticeStageKeys.KEY_PRACTICE_STAGE}")
+
+        override fun savePracticeStageText(text: String?) {
+            if (text == null) {
+                defaults.removeObjectForKey("$SETUP_KEY_PREFIX${PracticeStageKeys.KEY_PRACTICE_STAGE}")
+            } else {
+                defaults.setObject(text, forKey = "$SETUP_KEY_PREFIX${PracticeStageKeys.KEY_PRACTICE_STAGE}")
+            }
+        }
     }
 }

@@ -385,9 +385,14 @@ internal fun UnitsRow(
     }
 }
 
+/** What the confirmation says: what goes, that the practice stage stays, and that it cannot be undone. */
+internal const val DELETE_SHOT_HISTORY_MESSAGE: String =
+    "This removes the shots you recorded with Played and your notes about how tables play. " +
+        "Your practice stage stays; your stats and rating start again. It cannot be undone."
+
 /**
- * Delete my shot history: removes every recorded shot and table note from this device after a confirmation. Nothing
- * else is touched, and nothing was ever sent anywhere.
+ * Delete my shot history: removes every recorded shot and table note from this device after a confirmation, with the
+ * activity log and the rating history. The practice stage and its XP stay. Nothing was ever sent anywhere.
  */
 @Composable
 internal fun DeleteShotHistoryRow(
@@ -413,7 +418,7 @@ internal fun DeleteShotHistoryRow(
         AlertDialog(
             onDismissRequest = { confirming = false },
             title = { Text("Delete all recorded shots and table notes?") },
-            text = { Text("This removes the shots you recorded with Played and your notes about how tables play. It cannot be undone.") },
+            text = { Text(DELETE_SHOT_HISTORY_MESSAGE) },
             confirmButton = {
                 TextButton(
                     onClick = {

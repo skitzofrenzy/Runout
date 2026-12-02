@@ -89,6 +89,12 @@ object RunoutColors {
     val WarningAmber = Color(0xFFFBBF24)
     val DangerCoral = Color(0xFFF87171)
 
+    /** The stage badge's ring from Stage 10. Decoration only: it never marks a state. */
+    val BadgeSilver = Color(0xFFCBD5E1)
+
+    /** The stage badge's ring from Stage 12. Decoration only, and never used where `WarningAmber` means medium or paused. */
+    val BadgeGold = Color(0xFFFCD34D)
+
     /** The level series on the plan card: solid outer arcs and legend swatch. */
     val LevelSeries = PrimaryCyan
 

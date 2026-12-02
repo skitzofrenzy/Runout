@@ -2,6 +2,19 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.15.0] - 2026-12-02
+
+### Added
+- **Practice Stages:** My Stats now opens on your practice stage. You earn XP for recording shots, updating the table after a shot, finishing racks, saving drill sets, saving tables and notes, photo scans, the scorekeeper, lessons and calibrations, with daily limits so steady practice counts most. Twelve stages are open, each a little harder to reach, with a badge and a name; the *Practice stages* sheet shows them all and how XP is earned. A message tells you when you reach a new stage. Deleting your shot history never lowers your stage.
+- **Runout Rating:** Once 20 recorded shots can be used, the Runout Rating (0.0–999.9) shows how tightly you aim, worked out on your phone from the shots you record, with how sure it is (Early, Provisional, Settled), a chart over time, and how it is worked out. It is Runout's own measure and is not compared with any other rating.
+
+### Changed
+- **Shots Remember Whether You Moved the Cue Ball:** A shot recorded with Played now notes whether you placed the cue ball where it stopped (or took a photo), so cue-ball control is measured from real positions.
+- **One Count for Unlocking Your Stats:** My Stats and the plan card count the same shots.
+
+### Fixed
+- **Practice Drill Log:** A saved set now keeps its real date instead of "Today", and the made counter starts at 0, so saving without counting no longer records a pass.
+
 ## [0.14.4] - 2026-12-02
 
 ### Changed

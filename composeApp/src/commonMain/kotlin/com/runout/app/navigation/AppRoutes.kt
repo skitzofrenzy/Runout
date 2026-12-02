@@ -29,6 +29,9 @@ internal sealed interface ActiveRoute {
     data object AboutLegal : ActiveRoute
     data object Defaults : ActiveRoute
     data object PlayerStats : ActiveRoute
+
+    /** The Runout Rating page, opened from the rating card on My Stats and from nowhere else. */
+    data object RunoutRating : ActiveRoute
     data class LegalDocumentView(val document: LegalDocument) : ActiveRoute
     data class WhatsNew(val fromAbout: Boolean = false) : ActiveRoute
     data class DrillGuide(val source: DrillGuideSource) : ActiveRoute

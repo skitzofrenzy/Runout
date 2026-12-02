@@ -78,6 +78,18 @@ actual fun rememberSetupPreferencesStore(): SetupPreferencesStore {
                 }
                 editor.apply()
             }
+
+            override fun loadPracticeStageText(): String? = prefs.getString(PracticeStageKeys.KEY_PRACTICE_STAGE, null)
+
+            override fun savePracticeStageText(text: String?) {
+                val editor = prefs.edit()
+                if (text == null) {
+                    editor.remove(PracticeStageKeys.KEY_PRACTICE_STAGE)
+                } else {
+                    editor.putString(PracticeStageKeys.KEY_PRACTICE_STAGE, text)
+                }
+                editor.apply()
+            }
         }
     }
 }

@@ -45,6 +45,14 @@ data class TableProfileEntity(
     val payload: String,
 )
 
+/** The id of a saved table and when it was first saved: the part of its row the practice stages read. */
+data class TableCreatedRow(
+    @ColumnInfo(name = "id")
+    val id: String,
+    @ColumnInfo(name = "createdAt")
+    val createdAt: Long,
+)
+
 @Entity(
     tableName = "table_feedback",
     indices = [

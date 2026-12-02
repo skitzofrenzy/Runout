@@ -2,10 +2,13 @@ package com.runout.app.profile
 
 import com.runout.engine.profile.AimErrorEstimator
 import com.runout.engine.profile.CutBand
+import com.runout.engine.profile.RatingResult
+import com.runout.engine.profile.RatingState
+import com.runout.engine.profile.RunoutRating
 import com.runout.engine.profile.ShotAttemptRecord
 import com.runout.engine.profile.ShotClassifier
 
-/** How settled the player's own figures are; the same counts as the Runout Rating's states. */
+/** How settled the player's own figures are; the same states as the Runout Rating's. */
 internal enum class StatsSettled {
     /** [StatsUnlock.UNLOCK_SHOTS] or more recorded shots. */
     EARLY,
@@ -26,8 +29,15 @@ internal enum class StatsSettled {
  *
  * @property shots The recorded shots the aim fit uses.
  * @property halfBallOrThinnerShots How many of them are half-ball cuts or thinner (a planned cut of 22.5 degrees or more).
+ * @property ratingState The state of the Runout Rating the counts belong to (see [of]), `null` when only counts are
+ * known. With a state, [settled] is that state, so the plan card, Defaults and the rating say the same thing: the range
+ * and the cuts check take part, not only the counts. Without one, [settled] reads the counts alone.
  */
-internal data class StatsUnlock(val shots: Int, val halfBallOrThinnerShots: Int = 0) {
+internal data class StatsUnlock(
+    val shots: Int,
+    val halfBallOrThinnerShots: Int = 0,
+    val ratingState: RatingState? = null,
+) {
     init {
         require(shots >= 0 && halfBallOrThinnerShots in 0..shots) { "$halfBallOrThinnerShots of $shots shots" }
     }
@@ -48,6 +58,12 @@ internal data class StatsUnlock(val shots: Int, val halfBallOrThinnerShots: Int 
     val settled: StatsSettled?
         get() = when {
             !unlocked -> null
+            ratingState != null -> when (ratingState) {
+                RatingState.LOCKED -> null
+                RatingState.EARLY -> StatsSettled.EARLY
+                RatingState.PROVISIONAL -> StatsSettled.PROVISIONAL
+                RatingState.SETTLED -> StatsSettled.SETTLED
+            }
             shots >= SETTLED_SHOTS && halfBallOrThinnerShots >= SETTLED_CUTS -> StatsSettled.SETTLED
             shots >= PROVISIONAL_SHOTS && halfBallOrThinnerShots >= PROVISIONAL_CUTS -> StatsSettled.PROVISIONAL
             else -> StatsSettled.EARLY
@@ -55,11 +71,11 @@ internal data class StatsUnlock(val shots: Int, val halfBallOrThinnerShots: Int 
 
     companion object {
         /** Recorded shots that unlock the player's own figures. */
-        const val UNLOCK_SHOTS: Int = AimErrorEstimator.MIN_RECORDS
-        const val PROVISIONAL_SHOTS: Int = 50
-        const val PROVISIONAL_CUTS: Int = 15
-        const val SETTLED_SHOTS: Int = 100
-        const val SETTLED_CUTS: Int = 30
+        const val UNLOCK_SHOTS: Int = RunoutRating.UNLOCK_SHOTS
+        const val PROVISIONAL_SHOTS: Int = RunoutRating.PROVISIONAL_SHOTS
+        const val PROVISIONAL_CUTS: Int = RunoutRating.PROVISIONAL_CUTS
+        const val SETTLED_SHOTS: Int = RunoutRating.SETTLED_SHOTS
+        const val SETTLED_CUTS: Int = RunoutRating.SETTLED_CUTS
 
         val Locked: StatsUnlock = StatsUnlock(0)
 
@@ -68,6 +84,12 @@ internal data class StatsUnlock(val shots: Int, val halfBallOrThinnerShots: Int 
             shots = usable.size,
             halfBallOrThinnerShots = usable.count { isHalfBallOrThinner(it) },
         )
+
+        /**
+         * The unlock state of [rating]: the shots its fit used, the cuts of half-ball or thinner among them and its state.
+         * The same figures the rating page shows.
+         */
+        fun of(rating: RatingResult): StatsUnlock = StatsUnlock(rating.shotsUsed, rating.cutsUsed, rating.state)
 
         /** True when the planned cut of [record] is half-ball or thinner. */
         fun isHalfBallOrThinner(record: ShotAttemptRecord): Boolean =
