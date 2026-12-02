@@ -2,6 +2,264 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.10.0] - 2026-12-01
+
+### Added
+- **If It Misses:** The shot card now says what a miss would cost. A miss is either legal (a ball still reaches a cushion, and the turn simply passes) or a foul that hands your opponent ball in hand. Simple shows it when a miss is likely to be a foul, and on every shot you edit; Pro always shows the share of misses that are fouls and names the likeliest one (no cushion, scratch, ball off the table or wrong ball first). The fullscreen table shows the same line in its step bar.
+
+### Changed
+- **Edits That Foul:** When an edit makes the shot a foul as played, such as a speed so soft that nothing reaches a cushion, the card and the message under the step bar now name the foul. A miss that is still legal is called a legal miss.
+
+## [0.9.0] - 2026-12-01
+
+### Changed
+- **Plans Weigh What a Miss Costs:** When two shots are about as likely to go in, the plan now prefers the one whose miss is still legal over one whose miss would be a foul (no ball reaching a cushion, a scratch or a ball off the table), since a foul hands your opponent ball in hand.
+- **No-Cushion Suggestion:** After a miss in Played, the no-cushion foul is suggested when the plan's likeliest miss leaves every ball short of a cushion, as well as when the stroke as set already does.
+
+## [0.8.2] - 2026-12-01
+
+### Fixed
+- **Balls in a Pocket Mouth:** A ball you drag into a pocket's mouth, or one the photo finds there, now stays on the table where you put it, instead of jumping back to the cushion line. A ball dragged tight into a corner is no longer counted as potted; a ball dragged over a hole comes back to its edge.
+
+## [0.8.1] - 2026-12-01
+
+### Improved
+- **Pockets Drawn Like a Real Table:** The cloth now runs into each pocket's mouth up to the edge where the ball drops, with the jaws in the cushion colour and the hole behind a thin edge line, instead of a black gap. The same in the 3D tutorial player.
+
+## [0.8.0] - 2026-12-01
+
+### Changed
+- **Pockets With a Real Mouth:** The slate now runs on between the jaws to the edge of the pocket, as on a real table. A slow ball can stop in the jaws, a ball can bounce off the pocket's facings and rattle, and a ball drops only once it is over the edge. Every pocket type uses its real mouth, facing angle and shelf from the WPA equipment specifications (snooker pockets are sized from the ball), and the make chances use the same pocket as the shots on the table, including pots that go in off a facing.
+- **Make Chances Re-Tuned:** The skill levels are re-tuned so their make chances still match real players with the stricter pockets.
+- **Table Notes:** Pro-cut pockets now have the tournament mouth with a deeper shelf and steeper facings; the notes show the mouth and the throat.
+
+### Known
+- Planning takes a little longer than before, because more pots are possible; a speed-up follows.
+
+## [0.7.2] - 2026-11-30
+
+### Fixed
+- **Battery:** A plan that is still being worked out stops as soon as you leave its screen, instead of running to the end in the background.
+- **Scorekeeper Titles:** The snooker card's title no longer runs into the break count, and the pool card's title keeps its distance from the match status.
+
+## [0.7.1] - 2026-11-30
+
+### Fixed
+- **Choosing Where the Cue Ball Stops:** Runout now picks the likeliest pot among the strokes that stop within 10 cm of your spot, instead of a much harder stroke that gets a few centimetres closer. When no stroke reaches the spot, it still shows the nearest.
+
+## [0.7.0] - 2026-11-30
+
+### Added
+- **Record a Foul:** After Played, a "Was it a foul?" row lets you mark a scratch, no cushion, wrong ball first, a ball off the table or another foul. Runout fills in what the table shows (a scratch, a ball off the table) and asks before recording if the table shows a foul you did not mark. The photo update can now say a ball went off the table.
+- **Ball in Hand:** After a foul your opponent has ball in hand. Place cue ball lets you put it anywhere and keep practising from there. In 9-Ball and 10-Ball a potted game ball goes back on the foot spot; in 8-Ball a foul with the 8 loses the rack.
+- **Fouls in My Stats:** My Stats counts your recorded fouls and names the most common kind.
+
+### Fixed
+- **Scratch in the Table Update:** Recording a scratch no longer leaves the table without a cue ball.
+
+### Privacy
+- The privacy policy now lists the foul you can mark on a recorded shot. Like the rest of your shot history, it stays on your device.
+
+## [0.6.0] - 2026-11-30
+
+### Added
+- **Fouls in the Scorekeeper:** In 8-Ball, 9-Ball and 10-Ball races, each player has a Foul and a Legal shot button and a count of fouls in a row. In 9-Ball and 10-Ball the scorekeeper warns a player who is on two fouls, and on a third asks before giving the rack to the opponent, as a referee would under WPA rules. A legal shot, a new rack or a reset clears the count.
+
+### Fixed
+- **Scorekeeper Labels:** Button labels in the scorekeeper and shot clock no longer get cut off; the rows wrap instead. The snooker title no longer runs into the break count.
+
+## [0.5.0] - 2026-11-30
+
+### Added
+- **Choose Where the Cue Ball Stops:** Drag the white ball's stopping point on the table to where you would rather leave it, for more angle on the next ball or a set distance from it. Runout finds the stroke that stops the cue ball there with the same ball and pocket, and shows its speed, spin and the cushions on the way, how close it gets, and what it leaves on the next ball compared with the plan. The stroke is used only when it really gets there; otherwise Runout shows the closest stop it can reach. Pro shows up to three ways to get there. Reset step brings back the plan's own shot.
+
+## [0.4.0] - 2026-11-30
+
+### Added
+- **Move the Path Physics Button:** Drag the "ⓘ Path physics" button anywhere on the table, so it never sits on a ball you want to move. A tap still opens the path details, and Runout remembers where you put it. With TalkBack, use the "Move to the other corner" action.
+
+## [0.3.3] - 2026-11-30
+
+### Fixed
+- **Speed Words Agree Everywhere:** Touch, Soft, Medium, Firm and Power now mean the same speeds on the shot and in My Stats (Touch up to 2, Soft up to 4.5, Medium up to 7, Firm up to 8.5, Power above). A speed-7 shot that reads Medium now counts as Medium in My Stats, and My Stats has a Touch group of its own.
+
+## [0.3.2] - 2026-11-30
+
+### Fixed
+- **Speed Shown Beside the Buttons:** On phones, the speed in the cue-ball panel was squeezed out by the new − and + buttons. It now has a line of its own above them.
+- **Sliders at the Screen Edge:** Dragging a slider that starts near the edge of the screen, such as the replay timeline at its start, no longer triggers the phone's Back gesture.
+
+## [0.3.1] - 2026-11-30
+
+### Improved
+- **Clearer Speed Buttons:** The − and + beside every speed are now proper buttons, big enough to tap easily, and screen readers announce them as "Softer" and "Harder".
+- **Slider Values While You Drag:** Dragging any slider (speed, the replay timeline, the jump limit in table notes) shows its value in a bubble above your finger.
+
+## [0.3.0] - 2026-11-30
+
+### Changed
+- **Finer Speed Steps:** Speeds now move in quarter steps (7, 7.25, 7.5, 7.75), so the plan can suggest the speed between two half marks and you can set it. The speed buttons now read just − and +.
+
+## [0.2.29] - 2026-11-30
+
+### Fixed
+- **Reset Step Brings Back the Planned Shot:** After you change a shot's spin, speed or pocket, Reset step now returns exactly the shot the plan showed before, also after moving on and coming back with Prev. When two strokes were almost equally good, it could pick the other one.
+- **Edited Mark:** A shot no longer stays marked "edited" while showing the plan's own numbers after the plan length changed.
+
+## [0.2.28] - 2026-11-30
+
+### Added
+- **Share a Photo to Runout (Android):** Share a table photo from your gallery or another app to Runout, or open it with Runout, and the photo scan opens with it ready to check. If you share several, Runout opens the first. If you are recording a shot, Runout asks before starting a new table. The photo stays on your device and is not kept.
+
+### Fixed
+- **Opening a Screen From Outside:** Runout no longer crashes when it is opened straight onto the photo scan.
+
+## [0.2.27] - 2026-11-30
+
+### Improved
+- **8-Ball Photos on Blue Cloth:** The photo scan now finds blue balls on blue cloth and the black 8 even when its gloss reflects the cloth, and looks again for the 8 before saying it is missing. It tells orange from maroon by brightness, judges solids and stripes against the photo itself, and no longer mistakes a green ball's shadow for blue.
+
+## [0.2.26] - 2026-11-30
+
+### Changed
+- **Terms and Privacy Policy Finalised:** The documents now carry their effective date and the developer's name, so you'll be asked to agree to the Terms of Use once more. The privacy policy now covers Take photo asking for the camera, the table Runout keeps between sessions, and moving your data to a new Android phone.
+- **Moving to a New Phone:** On Android 12 and later, setting up a new phone by transferring from your old one now brings your Runout settings, shot history, saved tables, notes and practice log with it. Nothing goes to your Google account backup.
+
+### Fixed
+- **Third-Party Notices:** The libyuv image library that the camera support uses is now credited with its licence.
+
+## [0.2.25] - 2026-11-30
+
+### Added
+- **Fouls & Legal Shots in Rules:** A new section explains what makes a shot legal in 8-Ball, 9-Ball and 10-Ball, and every standard foul: scratches, wrong ball first, no cushion after contact, touching or moving a ball with your cue, hand, body or clothing, double hits and push shots, shooting while balls are still moving, no foot on the floor, illegal jumps, ball-in-hand placement and playing out of turn. Each entry cites the WPA rule and notes where league rules differ. Search finds them in everyday words, such as "touched ball" or "ball still moving".
+
+### Fixed
+- **Rules Corrections:** 10-Ball has no safety call; the three-foul warning in 9-Ball comes from the referee and counts within one rack; after an 8-Ball break foul the incoming player chooses how to continue.
+
+## [0.2.24] - 2026-11-30
+
+### Fixed
+- **Your Table Is Kept When the App Closes:** Runout now remembers the table you were working on: the balls, the game and group, the table and the saved table in use. After closing the app, or when the phone closes it in the background, Plan shows the same table and Home offers Pick Up Where You Left Off. Reset on Home clears it.
+
+## [0.2.23] - 2026-11-30
+
+### Fixed
+- **Dragging Balls Keeps Your Table:** After loading a starting layout, starting a blank table or using Edit Balls, dragging a ball no longer brings back the previous table. Every drag moves only that ball, on the table you see.
+- **Controls Act on the Table on Screen:** Next, Prev, pocket choices, spin and speed always act on the plan on screen, and undoing a ball removal on the photo scan stays with that photo.
+
+## [0.2.22] - 2026-11-30
+
+### Fixed
+- **Take Photo Without Camera Access:** On Android, Take photo (photo scan, Played and the drill guide) now explains why Runout needs the camera and asks for it first, instead of failing. If you say no, Runout offers to import a photo from your gallery, and Open settings when Android won't ask again.
+- **Plain Error Messages:** When a photo or sample can't be read, Runout says so in plain words instead of showing a technical error.
+
+## [0.2.21] - 2026-11-30
+
+### Fixed
+- **Use My Stats in Simple Mode:** With 20 or more recorded shots, opening Defaults now works out your accuracy, so "Use my stats in plans" can be turned on in Simple mode too. The row says "Working out your accuracy…" while it does.
+
+## [0.2.20] - 2026-11-29
+
+### Added
+- **Use My Stats in Plans:** After 20 recorded shots, turn on "Use my stats in plans" in Defaults and Runout plans with how accurately you really play, worked out from your recorded shots, instead of the answers you gave at setup. Defaults shows how many shots it uses, and you can switch it off at any time.
+- **Speed Advice:** On a saved table where your shots clearly run long or short, the shot card says to play a touch softer or harder and suggests the speed to use. Turn it off in Defaults.
+
+## [0.2.19] - 2026-11-29
+
+### Added
+- **My Stats & Training:** A new screen in the side menu turns the shots you record with Played › into your numbers: how often you make your shots, how often the cue ball ends where planned, and whether your shots run long or short. It shows your last miss, with Practise this shot to set it up in the drill guide, and a training plan of up to three drills. Pro adds a breakdown by shot type, speed bands and your aim error. Everything is worked out on your device from your recorded shots.
+- **Six New Drills:** Thin-Cut Ladder, Long Straight Pot, Follow-Through Finish, Draw-Back Control, Side-Spin Cut and Rail Hugger, so every training focus has a drill.
+- **Your Training Plan on Home:** Once you've recorded 20 shots, Home suggests your next drill.
+
+## [0.2.18] - 2026-11-28
+
+### Added
+- **How Does This Table Play?:** Tell Runout whether a table runs fast or slow, whether its pockets are tight or generous, whether its cushions are lively or dead, and whether hard shots sometimes jump off, plus an optional note. Plans then use those values for that table. Open it from the Plan menu, from Played ›, or with Feedback on a saved table. A table without a saved profile gets one when you name it. A table measured with the calibration drills keeps its measured speed and cushions. Your notes stay on this device.
+
+## [0.2.17] - 2026-11-28
+
+### Changed
+- **Privacy Policy and Notices Updated:** The privacy policy now lists everything Runout keeps on your device (settings, recorded shots, saved tables, table notes and the practice log), says when the camera is used and that nothing from it is saved, and explains how to delete your data. The third-party notices list the new libraries.
+
+## [0.2.16] - 2026-11-28
+
+### Added
+- **Run-Out Chance:** A line under the step bar shows your chance of potting every ball in the plan, allowing for where the cue ball really stops (Simple rounds it to 5 %). When the plan doesn't reach the end of the rack it reads "Next 5 shots". The Pro plan card shows the same figure, with an ⓘ that explains it.
+- **Safety Success:** A suggested safety now says how often it works; Pro also shows how often the hit is legal.
+- **Simulate 100 Racks (Pro):** Play the rest of the rack 100 times with your own accuracy to see how often you'd clear it and at which shot runs usually end. It shows its progress and can be cancelled; changing the table stops it.
+- **Defaults:** "Show run-out chance" and "Show safety success" turn the new figures off.
+
+## [0.2.15] - 2026-11-28
+
+### Added
+- **Update the Table from a Photo:** After a shot, Played › now offers Take a photo. Photograph the table as the balls stopped and every ball keeps its number, even balls of the same colour, because each one is matched to where it was. A ball the photo doesn't show asks whether it is still on the table or was potted, and Use this table continues the plan from the photographed table. A second photo taken from the same spot starts with the same corners. The photo stays on your device and is not kept.
+
+## [0.2.14] - 2026-11-28
+
+### Added
+- **Record What You Played:** Turn on "Record what I played" in Defaults and Next becomes Played ›. After a shot, say whether it dropped (and, if you like, why it missed), drag the balls to where they stopped, and the plan continues from the real table. Each shot you record is kept only on your device, as ball positions and numbers.
+- **Delete My Shot History:** A Defaults button deletes every recorded shot and table note after you confirm.
+
+## [0.2.13] - 2026-11-28
+
+### Improved
+- **Harder Strokes Are Harder to Pot:** The make chance now falls as a stroke gets harder: by default a stroke at twice the reference speed is one and a half times less accurate. Plans therefore lean toward softer, more controllable strokes, and fallback advice follows the same rule.
+- **Speeds Within Your Control:** Suggested strokes stay within the highest speed your skill level controls. A speed you choose yourself is still shown, with its lower make chance.
+
+## [0.2.12] - 2026-11-28
+
+### Improved
+- **Tutorials Play the Real Shot:** The 3D tutorial and walkthrough player now replays the shot exactly as the physics computes it, in real time: true speeds, the slide turning into roll, cushion losses, and misses shown as misses. Play at 1×, 2× or 4×, scrub the timeline, or jump to the next contact with Next event. A line under the player says what happened to the shot.
+
+## [0.2.11] - 2026-11-28
+
+### Added
+- **Live Camera in the Drill Guide (Android):** Choose Live camera to see the drill drawn over your phone's camera view. Tap or drag the corners, use Find table, Lock the corners, or Freeze the view to carry on with a still. The guide stays where you set it on the screen, so rest the phone on something steady. Runout asks for the camera only when you choose Live camera, and nothing from the camera is saved or sent.
+
+## [0.2.10] - 2026-11-28
+
+### Improved
+- **Swerve with English:** With english, the cue ball now curves on the cloth the way it does off a slightly raised cue, so the aim allowance for squirt shrinks on slow, long shots and stays larger on fast, short ones.
+- **Cloth Roll Setting:** Changing how fast the cloth rolls on the scan screen no longer changes how the ball slides; sliding comes from the table preset or the stun drill.
+
+## [0.2.9] - 2026-11-28
+
+### Added
+- **Defaults Screen:** A new Defaults screen in the side menu sets the plan length you start with: 1, 2, 3 or 5 shots, or Full rack. The Shot Options sheet still changes it for the table in front of you.
+- **Full Rack Plans:** Choose Full rack to plan to the end of the rack. The first five shots appear at once and the rest fill in one by one, with a small "Planning the rest of the rack…" line until it is done; moving a ball or pressing Next never waits for it.
+
+### Fixed
+- **Saved Settings:** Saving your setup no longer drops other stored choices.
+
+## [0.2.8] - 2026-11-28
+
+### Improved
+- **Follow and Draw After Contact:** Friction between the balls now takes some follow or draw off the cue ball at contact and hands a little spin to the object ball, as on a real table. Follow and draw shots come back or run through a little less than before, most at soft speeds; a stun shot is unchanged.
+
+## [0.2.7] - 2026-11-28
+
+### Added
+- **Drill Guide:** Take or choose a photo of your table, set its corners (auto-detected, tapped in one by one, or dragged), and see a drill or your current plan drawn on the photo: ball spots, the aim line, diamond lines and a 10 cm ruler, so you can place real balls exactly and replay the shot. Open it from a drill card ("Set up with camera"), from the Plan menu ("Set up on my table") or from the side menu. The photo stays in memory and is dropped when you leave.
+
+## [0.2.6] - 2026-11-28
+
+### Improved
+- **Cushion Bounces:** Balls now come off a cushion through a fuller impact model that follows the whole contact, with friction at the cushion and on the cloth beneath. Running english now lengthens a kick off the rail, and stun, draw and follow each leave the cushion differently.
+
+## [0.2.5] - 2026-11-28
+
+### Improved
+- **Photo Scan Near the Far Rail:** When all four sides of the table are clearly visible in a photo, the scan now works out the camera's height and angle from the table itself, so balls near the far rail land closer to where they really are. Photos where a side cannot be measured are read exactly as before.
+
+## [0.2.4] - 2026-11-28
+
+### Changed
+- **One Speed Scale for Everyone:** Speeds now run on one 0–10 scale set by how far the ball rolls: Speed 5 is a lag, about two table lengths on a 9 ft table. Simple mode shows the distance in table lengths; Pro mode shows metres and m/s. Speed pickers move in half steps, and your skill level sets the highest suggested speed.
+- **Tutorials and Walkthroughs:** Recommended speeds were converted to the new scale, so every lesson is played at the same pace as before.
+
+### Improved
+- **Practice Log and Saved Tables Kept:** Your practice log and saved table profiles now stay on your device after the app is closed.
+
 ## [0.2.3] - 2026-11-25
 
 ### Improved

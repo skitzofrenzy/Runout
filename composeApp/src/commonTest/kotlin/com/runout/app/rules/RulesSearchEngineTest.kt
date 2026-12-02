@@ -6,9 +6,9 @@ import kotlin.test.assertTrue
 
 class RulesSearchEngineTest {
     @Test
-    fun repositoryCoversAllFiveGamesWithTwentyOriginalAttributedEntries() {
+    fun repositoryCoversAllGamesWithOriginalAttributedEntries() {
         val entries = RulesRepository.allEntries
-        assertEquals(20, entries.size, "Expected 20 rule entries, found ${entries.size}")
+        assertEquals(39, entries.size, "Expected 39 rule entries, found ${entries.size}")
         assertEquals(entries.size, entries.map { it.id }.distinct().size, "Rule entry IDs must be unique")
 
         val representedGames = entries.map { it.game }.toSet()
@@ -19,16 +19,18 @@ class RulesSearchEngineTest {
                 RulesGame.NINE_BALL,
                 RulesGame.TEN_BALL,
                 RulesGame.SNOOKER,
+                RulesGame.ALL_POOL,
             ),
             representedGames,
-            "All 5 RulesGame values must have entries",
+            "All 6 RulesGame values must have entries",
         )
-        assertEquals(RulesGame.entries.toSet(), representedGames, "All 5 RulesGame values must be covered")
-        assertEquals(7, entries.count { it.game == RulesGame.EIGHT_BALL })
+        assertEquals(RulesGame.entries.toSet(), representedGames, "All 6 RulesGame values must be covered")
+        assertEquals(9, entries.count { it.game == RulesGame.EIGHT_BALL })
         assertEquals(3, entries.count { it.game == RulesGame.BLACKBALL })
-        assertEquals(4, entries.count { it.game == RulesGame.NINE_BALL })
-        assertEquals(3, entries.count { it.game == RulesGame.TEN_BALL })
+        assertEquals(5, entries.count { it.game == RulesGame.NINE_BALL })
+        assertEquals(5, entries.count { it.game == RulesGame.TEN_BALL })
         assertEquals(3, entries.count { it.game == RulesGame.SNOOKER })
+        assertEquals(14, entries.count { it.game == RulesGame.ALL_POOL })
 
         for (entry in entries) {
             assertTrue(entry.category.isNotBlank(), "${entry.id} category must not be blank")
@@ -49,8 +51,8 @@ class RulesSearchEngineTest {
         val allResults = RulesSearchEngine.search(query = "   ", gameFilter = null)
         assertEquals(RulesRepository.allEntries, allResults)
 
-        for (game in RulesGame.entries) {
-            val expected = RulesRepository.allEntries.filter { it.game == game }
+        for (game in RulesGame.filterOptions) {
+            val expected = RulesRepository.allEntries.filter { it.game.isShownUnder(game) }
             val actual = RulesSearchEngine.search(query = "", gameFilter = game)
             assertEquals(expected, actual, "Blank query with filter $game should return all $game entries")
         }
@@ -60,11 +62,13 @@ class RulesSearchEngineTest {
     fun gameFilterRestrictsSearchResultsToSelectedGame() {
         val eightBallBreak = RulesSearchEngine.search(query = "break", gameFilter = RulesGame.EIGHT_BALL)
         assertTrue(eightBallBreak.isNotEmpty())
-        assertTrue(eightBallBreak.all { it.game == RulesGame.EIGHT_BALL })
+        // Entries written once for all pool games are shown under the 8-Ball filter too.
+        assertTrue(eightBallBreak.all { it.game == RulesGame.EIGHT_BALL || it.game == RulesGame.ALL_POOL })
+        assertTrue(eightBallBreak.any { it.game == RulesGame.EIGHT_BALL })
 
         val tenBallPushOut = RulesSearchEngine.search(query = "push out", gameFilter = RulesGame.TEN_BALL)
         assertTrue(tenBallPushOut.isNotEmpty())
-        assertTrue(tenBallPushOut.all { it.game == RulesGame.TEN_BALL })
+        assertTrue(tenBallPushOut.all { it.game == RulesGame.TEN_BALL || it.game == RulesGame.ALL_POOL })
         assertEquals("10ball-break-and-push-out", tenBallPushOut.first().id)
 
         val snookerScratch = RulesSearchEngine.search(query = "scratch", gameFilter = RulesGame.SNOOKER)

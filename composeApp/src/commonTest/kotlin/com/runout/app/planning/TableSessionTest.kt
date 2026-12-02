@@ -1,6 +1,9 @@
 package com.runout.app.planning
 
 import com.runout.app.calibration.SampleCalibrationSessions
+import com.runout.app.storage.HardShotFeel
+import com.runout.app.storage.PocketFeel
+import com.runout.app.storage.TableSpeedFeel
 import com.runout.app.ui.SampleLayouts
 import com.runout.engine.math.Vec2
 import com.runout.engine.model.Ball
@@ -290,5 +293,104 @@ class TableSessionTest {
         assertEquals(PocketPreset.PRO_CUT, after.table.pocketPreset)
         assertEquals(rules, after.rules)
         assertEquals(2, after.presetIndex)
+    }
+
+    // ---- feedback on how the table plays ----------------------------------------------------------------------
+
+    private fun describedProfile(session: TableSession, choice: TableFeedbackChoice) = TableFeedbackEffects.prepareSave(
+        profile = null,
+        previous = null,
+        choice = choice,
+        sessionTable = session.table,
+        newTableName = "Club table 3",
+        newProfileId = "table-1",
+        feedbackId = "fb-1",
+        nowEpochMs = 1_795_867_200_000L,
+    )
+
+    @Test
+    fun feedbackOnANewTableMakesItsProfileActiveAndSetsTheValues() {
+        val session = poolSession()
+        val saved = describedProfile(
+            session,
+            TableFeedbackChoice(
+                speed = TableSpeedFeel.FAST,
+                pockets = PocketFeel.TIGHT,
+                hardShots = HardShotFeel.SOMETIMES_JUMP,
+            ),
+        )
+
+        val after = session.applyFeedback(saved.profile, saved.result.pocketPreset, saved.result.hardShotLimitMps)
+
+        assertEquals("table-1", after.activeProfileId, "the new profile is the active one")
+        assertEquals(saved.profile.calibratedParams.cloth, after.table.cloth)
+        assertEquals(PocketPreset.PRO_CUT, after.table.pocketPreset)
+        assertEquals(saved.result.hardShotLimitMps, after.table.hardShotLimitMps)
+        assertEquals("Club table 3", after.table.name)
+        assertEquals(session.layout.balls, after.layout.balls, "the balls are where they were")
+        assertEquals(session.rules, after.rules)
+        assertEquals(session.table.lengthMeters, after.table.lengthMeters)
+    }
+
+    @Test
+    fun feedbackKeepsTheActiveProfileWhereAClothEditWouldEndIt() {
+        val session = poolSession()
+        val first = describedProfile(session, TableFeedbackChoice(speed = TableSpeedFeel.FAST))
+        val active = session.applyFeedback(first.profile, first.result.pocketPreset, first.result.hardShotLimitMps)
+        assertEquals("table-1", active.activeProfileId)
+
+        // A cloth edit ends the profile; feedback is the player's description of the table itself and does not.
+        assertNull(active.withCloth(ClothParams(rollingResistanceMuR = 0.02)).activeProfileId)
+
+        val second = TableFeedbackEffects.prepareSave(
+            profile = first.profile,
+            previous = first.feedback,
+            choice = TableFeedbackChoice(speed = TableSpeedFeel.SLOW),
+            sessionTable = active.table,
+            newTableName = "",
+            newProfileId = "unused",
+            feedbackId = "fb-2",
+            nowEpochMs = 1_795_867_300_000L,
+        )
+        val again = active.applyFeedback(second.profile, second.result.pocketPreset, second.result.hardShotLimitMps)
+        assertEquals("table-1", again.activeProfileId, "still the active profile after a second feedback")
+        assertEquals(second.profile.calibratedParams.cloth, again.table.cloth)
+        assertEquals(0.0125, again.table.cloth.rollingResistanceMuR, 1e-12)
+    }
+
+    @Test
+    fun feedbackNeverTouchesASampleProfile() {
+        val samplesBefore = SampleCalibrationSessions.defaultSavedProfiles()
+        val onSample = poolSession().applyProfile(samplesBefore.first())
+        assertEquals(samplesBefore.first().id, onSample.activeProfileId)
+
+        // The sheet works on a profile of its own made from the table in use, so the sample stays as it was.
+        val saved = describedProfile(onSample, TableFeedbackChoice(speed = TableSpeedFeel.FAST))
+        val after = onSample.applyFeedback(saved.profile, saved.result.pocketPreset, saved.result.hardShotLimitMps)
+
+        assertEquals("table-1", after.activeProfileId, "the player's own table is active, not the sample")
+        assertEquals(samplesBefore, SampleCalibrationSessions.defaultSavedProfiles(), "the samples are unchanged")
+        assertNotEquals(samplesBefore.first().id, saved.profile.id)
+    }
+
+    @Test
+    fun feedbackWithNoStayOnAnswerRemovesAHardShotLimitAndNullPocketsKeepTheCut() {
+        val withLimit = TableSession(
+            layout = poolSession().layout.copy(table = poolSession().table.withHardShotLimit(3.0)),
+            rules = scenarios[0].rulesState,
+        ).choosePocketPreset(PocketPreset.BAR_BOX)
+        val saved = describedProfile(withLimit, TableFeedbackChoice(hardShots = HardShotFeel.STAY_ON))
+
+        val after = withLimit.applyFeedback(saved.profile, pocketPreset = null, hardShotLimitMps = saved.result.hardShotLimitMps)
+
+        assertNull(after.table.hardShotLimitMps)
+        assertEquals(PocketPreset.BAR_BOX, after.table.pocketPreset)
+    }
+
+    @Test
+    fun feedbackFromAProfileOfTheOtherKindOfTableIsRefused() {
+        val snooker = snookerSession()
+        val onPool = describedProfile(poolSession(), TableFeedbackChoice(speed = TableSpeedFeel.FAST))
+        assertEquals(snooker, snooker.applyFeedback(onPool.profile, PocketPreset.PRO_CUT, 3.0))
     }
 }

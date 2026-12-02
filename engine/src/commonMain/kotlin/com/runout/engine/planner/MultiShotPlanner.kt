@@ -9,13 +9,17 @@ import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.PocketId
 import com.runout.engine.model.PocketSpec
 import com.runout.engine.model.TableLayout
+import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.AimGeometry
 import com.runout.engine.physics.DisplacedBallPath
 import com.runout.engine.physics.GhostBallAiming
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.PostShotTableSimulation
 import com.runout.engine.physics.SpinCompensatedAim
 import com.runout.engine.physics.SpinPhysics
+import com.runout.engine.physics.TableCollisionSimulator
 import com.runout.engine.physics.TipOffset
+import com.runout.engine.rules.RuleSet
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -52,9 +56,14 @@ enum class ShotDifficultyTier(val label: String) {
  * that ends the rack or has no next shot. [RunoutPlan.cumulativeRunoutProbability] multiplies it in for every step but
  * the last.
  *
- * [legalAsPlanned] is true when the nominal simulation pots the target in the intended pocket, drops no other ball and
- * does not scratch. The planner only returns such steps unless the caller asked for a first shot that need not be
+ * [legalAsPlanned] is true when the nominal simulation pots the target in the intended pocket, drops no other ball,
+ * does not scratch and has no ball meet a cushion faster than the table's hard-shot limit
+ * ([TableSpec.hardShotLimitMps]). The planner only returns such steps unless the caller asked for a first shot that need not be
  * ([MultiShotPlanner.planRunout]'s `allowHighScratchFirstShot`).
+ *
+ * What a miss of the step would be under the rules (a legal miss or a foul, and the share of fouls among the simulated
+ * misses) is in [uncertainty]: [ShotUncertaintyResult.foulOnMissProbability] and [ShotUncertaintyResult.nominalMissKind].
+ * [stepScore] counts a foul miss as worse than a legal one ([MultiShotPlanner.foulMissFactor]).
  */
 data class PlannedShotStep(
     val stepNumber: Int,
@@ -134,14 +143,15 @@ data class SelfPlayBenchmarkResult(
  * Expectimax beam-search run-out planner.
  *
  * Every ply enumerates legal target balls, unobstructed pockets, and a coarse grid of speeds and cue-tip offsets; the
- * best strokes of each target-pocket pair are then refined in half speed steps and one vertical tip step while the
- * plan improves. Each candidate is simulated with the spin-compensated aim and the execution-error model and moves
- * the cue ball to its simulated resting place. A plan is scored as
+ * best strokes of each target-pocket pair are then refined in half speed steps, one quarter step toward the better
+ * side of the best of those and one vertical tip step, while the plan improves. Each candidate is simulated with the
+ * spin-compensated aim and the execution-error model and moves the cue ball to its simulated resting place. A plan is scored as
  *
- * > value = product of P(make and no scratch) x product of hold x product of control x leave
+ * > value = product of P(make and no scratch) x product of hold x product of control x product of foul miss x leave
  *
  * The first two products, without the last step's hold, are the plan's reported probability
- * ([RunoutPlan.cumulativeRunoutProbability]); the ranking value adds the last step's hold, control and the leave.
+ * ([RunoutPlan.cumulativeRunoutProbability]); the ranking value adds the last step's hold, control, foul miss and the
+ * leave.
  *
  * - **P(make)** comes from [ExecutionErrorModel.makeProbability]: a real probability for this player.
  * - **control** ([controlFactor]) is how hard the stroke is to play as asked, each cause counted once: cue-ball
@@ -149,6 +159,9 @@ data class SelfPlayBenchmarkResult(
  *   spin, cut and distance are not in it; they are in P(make).
  * - **hold** is the share of the next shot's make probability the player keeps over the landing cloud (speed and aim
  *   error) compared with the nominal landing.
+ * - **foul miss** ([foulMissFactor]) counts what a miss hands the opponent: any miss ends the run, but a foul miss also
+ *   gives the opponent ball in hand, so a shot whose misses are fouls is worth less than an equal one whose misses are
+ *   legal.
  * - **leave** is the value of the last landing. Inside the horizon it is the next shot's best make probability; at the
  *   end of the horizon it is a one-shot look ahead ([leafValue]): the best next pot times the leave it gives on the
  *   ball after (rotation games: the next ball in order; 8-ball: the best remaining ball). In 8-ball the leave also
@@ -159,14 +172,16 @@ data class SelfPlayBenchmarkResult(
  *
  * **Pruning that cannot change the result.** A child's value is at most its parent's value without the leave times the
  * make probability of its shot (every other factor is at most 1). Target-pocket pairs are expanded in order of an upper
- * bound on their make probability ([ExecutionErrorModel.makeProbabilityUpperBound]); once `beamWidth` legal children
+ * bound on their make probability ([ExecutionErrorModel.makeProbabilityUpperBound], at the cue-line spread of the slowest
+ * stroke the pair may be tried with); once `beamWidth` legal children
  * of the ply are known, a pair whose bound cannot reach the weakest of them is skipped, and so is a stroke whose own
  * make probability (computed before its nine simulations) cannot. Such a child could never survive the ply. A stroke
  * whose nominal simulation is not legal, or whose landing cloud reaches the scratch limit, stops before the rest of its
  * simulations.
  *
  * Next-shot, look-ahead and position-hold values use [HeatZoneGenerator.shotQuality], the stroke-free make
- * probability, because no stroke has been chosen for those shots yet; the shots of the plan use
+ * probability at the player's aim error at the reference stroke speed, because no stroke has been chosen for those
+ * shots yet; the shots of the plan use
  * [ExecutionErrorModel.makeProbability].
  */
 object MultiShotPlanner {
@@ -176,7 +191,7 @@ object MultiShotPlanner {
     private const val MAX_RETURNED_PLANS: Int = 5
     private const val SELF_PLAY_MAX_SHOTS: Int = 4
     private const val SELF_PLAY_HORIZON: Int = 3
-    private const val GREEDY_SPEED_SCALE: Int = 6
+    private const val GREEDY_SPEED_SCALE: Int = 8
     private const val LANDING_CLEARANCE_FACTOR: Double = 2.0
     private const val DISTINCT_LANDING_METERS: Double = 0.25
 
@@ -188,15 +203,19 @@ object MultiShotPlanner {
     /** Plans within this fraction of each other count as equally good when choosing a stroke. */
     private const val NEAR_TIE_FRACTION: Double = 0.002
 
-    /** A medium pace: among equally good strokes the one closest to it is preferred. */
-    private const val COMFORTABLE_SPEED_UNITS: Double = 4.0
+    /** Lag speed: among equally good strokes the one closest to it is preferred. */
+    private const val COMFORTABLE_SPEED_UNITS: Double = 5.0
 
     /** Cells of the lazily filled next-shot and leaf caches (about 5 cm on a 9 ft table). */
     private const val CACHE_COLS: Int = 48
     private const val CACHE_ROWS: Int = 24
 
-    private val PLY1_SPEED_UNITS: List<Double> = listOf(2.0, 2.5, 3.5, 4.5, 5.5, 6.5, 8.0)
-    private val DEEP_PLY_SPEED_UNITS: List<Double> = listOf(2.5, 4.5, 6.5)
+    /**
+     * Coarse speed grids on the shared rolling-distance scale (`0..10`), denser across the position-play band
+     * (`1..6`) and capped at each player's [PlayerProfile.maxSuggestedSpeedUnits] (the controlled-speed ceiling).
+     */
+    private val PLY1_SPEED_UNITS: List<Double> = listOf(2.0, 3.0, 4.0, 5.0, 6.0, 7.5, 8.5, 9.5)
+    private val DEEP_PLY_SPEED_UNITS: List<Double> = listOf(3.5, 5.5, 7.0, 8.5)
 
     /** First-ply tips: the graded planner set. Deeper plies use its centre-line tips and its two mild follow-side tips. */
     private val PLY1_TIPS: List<TipOffset> = TipOffset.gradedPlannerCandidates()
@@ -204,14 +223,16 @@ object MultiShotPlanner {
         it.sideRatio == 0.0 || (abs(it.sideRatio) == 0.16 && it.verticalRatio == 0.20)
     }
 
+    /** Speed refinement walks in half units first, then takes one quarter step toward the better side of where it ended. */
     private const val REFINE_SPEED_STEP: Double = 0.5
+    private const val REFINE_FINE_SPEED_STEP: Double = PlayerProfile.SPEED_UNIT_STEP
     private const val REFINE_TIP_STEP: Double = 0.09
     private const val REFINE_MAX_SPEED_STEPS: Int = 6
-    private const val REFINE_MIN_SPEED: Double = 1.0
+    private const val REFINE_MIN_SPEED: Double = 0.5
     private const val REFINE_MAX_SPEED: Double = 9.5
 
-    /** Strokes tried from a leaf for the leave on the ball after the next one: centre, follow and draw, medium and firm. */
-    private val LEAF_SPEED_UNITS: List<Double> = listOf(3.0, 5.0)
+    /** Strokes tried from a leaf for the leave on the ball after the next one: centre, follow and draw, lag and firm. */
+    private val LEAF_SPEED_UNITS: List<Double> = listOf(5.0, 7.5)
     private val LEAF_TIPS: List<TipOffset> = listOf(
         TipOffset(sideRatio = 0.0, verticalRatio = 0.0),
         TipOffset(sideRatio = 0.0, verticalRatio = 0.30),
@@ -227,13 +248,42 @@ object MultiShotPlanner {
     private const val MIN_CUSHION_FACTOR: Double = 0.60
     private const val COMFORTABLE_TIP_RATIO: Double = 0.25
     private const val TIP_AT_LIMIT_PENALTY: Double = 0.20
-    private const val POWER_SPEED_UNITS: Double = 6.5
+    private const val POWER_SPEED_UNITS: Double = 8.0
     private const val POWER_PENALTY_PER_UNIT: Double = 0.05
-    private const val SOFT_SPEED_UNITS: Double = 2.0
+    private const val SOFT_SPEED_UNITS: Double = 1.5
     private const val SOFT_PENALTY_PER_UNIT: Double = 0.04
 
     // Eight-ball rack term.
     private const val UNRESOLVED_PROBLEM_FACTOR: Double = 0.85
+
+    /**
+     * The share of a step's value a foul miss costs beyond a legal miss, per unit of miss chance ([foulMissFactor]).
+     *
+     * A miss ends the run whether it is legal or a foul, so the run-out chance itself is the same. What differs is the
+     * table the opponent gets: after a legal miss, the balls where the miss left them (a missed pot often leaves a shot,
+     * but not always a good one, and the cue ball where it stopped); after a foul, ball in hand anywhere on the table
+     * ([com.runout.engine.rules.FoulRules.ballInHandArea]), from which the opponent picks the easiest shot and position on
+     * every ball. The value is how much of the step that extra is taken to be worth: a quarter. It is a modelling value,
+     * not a measurement (nothing measured gives the gain from ball in hand over an average missed pot for a player of a
+     * given standard). It is sized against the control factor: a shot all of whose misses are fouls, made half the time,
+     * loses an eighth of its value, a little more than a two-cushion route ([TWO_CUSHION_FACTOR]), and a 90 % pot loses
+     * 2.5 %, so the term separates shots of equal make and only outweighs a few points of make probability.
+     */
+    const val FOUL_MISS_PENALTY: Double = 0.25
+
+    /**
+     * The factor that lowers a step's value for its foul misses: `1 - f (1 - m) p`, with `m` the step's
+     * [makeProbability], `f` its [foulOnMissProbability] (the share of its misses that are fouls; `0` when none of the
+     * step's simulations misses, since then nothing says what a miss would do) and `p` [FOUL_MISS_PENALTY]. The value is
+     * a product of per-step factors, so the step's value is lowered by `f (1 - m) p` of itself. Between two steps of
+     * equal make probability the one with fewer foul misses has the larger factor; a step with only legal misses keeps
+     * its value.
+     */
+    fun foulMissFactor(makeProbability: Double, foulOnMissProbability: Double?): Double {
+        val foulShare = (foulOnMissProbability ?: 0.0).coerceIn(0.0, 1.0)
+        val miss = 1.0 - makeProbability.coerceIn(0.0, 1.0)
+        return 1.0 - foulShare * miss * FOUL_MISS_PENALTY
+    }
 
     /**
      * Up to five ranked plans from [layout], each opening with a different target and pocket; see
@@ -252,6 +302,7 @@ object MultiShotPlanner {
         allowHighScratchFirstShot: Boolean = false,
         customFirstShotSpeedUnits: Double? = null,
         firstStepNumber: Int = 1,
+        ruleSet: RuleSet = RuleSet.WPA,
         shouldStop: () -> Boolean = { false },
     ): List<RunoutPlan> = planRunoutWithStatus(
         layout = layout,
@@ -266,6 +317,7 @@ object MultiShotPlanner {
         allowHighScratchFirstShot = allowHighScratchFirstShot,
         customFirstShotSpeedUnits = customFirstShotSpeedUnits,
         firstStepNumber = firstStepNumber,
+        ruleSet = ruleSet,
         shouldStop = shouldStop,
     ).plans
 
@@ -275,7 +327,8 @@ object MultiShotPlanner {
      * [customFirstShotSpeedScale] is the older whole-number form, kept for source compatibility, and
      * [customFirstShotSpeedUnits] wins when both are given), target or pocket. [allowHighScratchFirstShot] also searches
      * a first shot that does not pot as planned or scratches (it then ranks below every plan that does).
-     * [firstStepNumber] numbers the steps from a later shot.
+     * [firstStepNumber] numbers the steps from a later shot. [ruleSet] is the rule set a miss is judged under (a legal
+     * miss or a foul, [ShotUncertaintyResult.foulOnMissProbability]).
      *
      * [shouldStop] is polled while the search runs: once per ply, per node, per target-pocket pair and per stroke (a
      * stroke costs up to nine table simulations). When it returns true the search returns at once with the best complete
@@ -297,6 +350,7 @@ object MultiShotPlanner {
         allowHighScratchFirstShot: Boolean = false,
         customFirstShotSpeedUnits: Double? = null,
         firstStepNumber: Int = 1,
+        ruleSet: RuleSet = RuleSet.WPA,
         shouldStop: () -> Boolean = { false },
     ): RunoutSearchResult {
         if (layout.cueBall() == null) return RunoutSearchResult(emptyList(), stopped = false)
@@ -317,6 +371,7 @@ object MultiShotPlanner {
 
         val initialProblemBalls = ProblemBallAnalyzer.analyzeProblemBalls(layout, rulesState)
         val context = SearchContext(
+            windows = PocketEntry.Cache(layout.table),
             profile = playerProfile,
             customTip = customFirstShotTip,
             customSpeedUnits = resolvedCustomSpeedUnits,
@@ -324,6 +379,7 @@ object MultiShotPlanner {
             customPocketId = customFirstShotPocketId,
             allowHighScratchFirstShot = allowHighScratchFirstShot,
             firstStepNumber = firstStepNumber,
+            ruleSet = ruleSet,
             shouldStop = shouldStop,
         )
 
@@ -446,7 +502,8 @@ object MultiShotPlanner {
     /**
      * A partial plan. [cumulativeProbability] is [RunoutPlan.cumulativeRunoutProbability] of its steps (makes, scratches
      * and the holds of all steps but the last); [pendingHold] is the last step's hold, which becomes part of the
-     * probability once another step follows; [bonusFactor] is the product of the steps' control. [legal] is false once a
+     * probability once another step follows; [bonusFactor] is the product of the steps' control and foul-miss factors
+     * ([foulMissFactor]). [legal] is false once a
      * step does not pot or scratches (only possible when the caller allows such a first shot); [notes] are explanations
      * that belong to the plan ending at this node.
      */
@@ -509,6 +566,8 @@ object MultiShotPlanner {
     private class LeafResult(val value: Double, val note: String?)
 
     private class SearchContext(
+        /** Entry windows of the table being planned, shared by every shot of the search. */
+        val windows: PocketEntry.Cache,
         val profile: PlayerProfile,
         val customTip: TipOffset?,
         val customSpeedUnits: Double?,
@@ -516,6 +575,7 @@ object MultiShotPlanner {
         val customPocketId: PocketId?,
         val allowHighScratchFirstShot: Boolean,
         val firstStepNumber: Int,
+        val ruleSet: RuleSet,
         private val shouldStop: () -> Boolean,
     ) {
         /** True once [shouldStop] has returned true; it stays true. */
@@ -583,13 +643,20 @@ object MultiShotPlanner {
 
         private fun bestPotProbability(layout: TableLayout, targets: List<Ball>, at: Vec2, cueRadius: Double): Double {
             val cue = Ball(number = 0, position = at, radiusMeters = cueRadius)
-            var best = 0.0
+            // Only the best pot counts: shots whose bound cannot beat the best so far are not worked out.
+            val candidates = ArrayList<Triple<AimGeometry, PocketSpec, Double>>()
             for (target in targets) {
                 for (pocket in layout.table.pockets) {
-                    val aim = playableAim(layout, cue, target, pocket) ?: continue
-                    val p = HeatZoneGenerator.shotQuality(aim, pocket, profile.aimErrorStdRad, layout.balls)
-                    if (p > best) best = p
+                    val aim = playableAim(layout, cue, target, pocket, windows) ?: continue
+                    candidates += Triple(aim, pocket, HeatZoneGenerator.shotQualityUpperBound(aim, pocket, profile.aimErrorStdRad))
                 }
+            }
+            candidates.sortByDescending { it.third }
+            var best = 0.0
+            for ((aim, pocket, bound) in candidates) {
+                if (bound <= best) break
+                val p = HeatZoneGenerator.shotQuality(aim, pocket, profile.aimErrorStdRad, layout.balls, windows)
+                if (p > best) best = p
             }
             return best
         }
@@ -639,13 +706,27 @@ object MultiShotPlanner {
         val cue = Ball(number = 0, position = at, radiusMeters = cueRadius)
         class NextPot(val target: Ball, val pocket: PocketSpec, val aim: AimGeometry, val probability: Double)
 
-        val pots = ArrayList<NextPot>()
+        // Only the best LEAF_SHOTS_EXPANDED pots are expanded: a shot whose bound is below the one that many found so far
+        // cannot be among them, and is not worked out.
+        val candidates = ArrayList<NextPot>()
         for (target in rules.legalTargetBalls(layout)) {
             for (pocket in table.pockets) {
-                val aim = playableAim(layout, cue, target, pocket) ?: continue
-                val p = HeatZoneGenerator.shotQuality(aim, pocket, profile.aimErrorStdRad, layout.balls)
-                if (p > 0.0) pots += NextPot(target, pocket, aim, p)
+                val aim = playableAim(layout, cue, target, pocket, context.windows) ?: continue
+                candidates += NextPot(target, pocket, aim, HeatZoneGenerator.shotQualityUpperBound(aim, pocket, profile.aimErrorStdRad))
             }
+        }
+        candidates.sortByDescending { it.probability }
+        val pots = ArrayList<NextPot>()
+        for (candidate in candidates) {
+            if (pots.size >= LEAF_SHOTS_EXPANDED &&
+                candidate.probability < pots.sortedByDescending { it.probability }[LEAF_SHOTS_EXPANDED - 1].probability
+            ) {
+                break
+            }
+            val p = HeatZoneGenerator.shotQuality(
+                candidate.aim, candidate.pocket, profile.aimErrorStdRad, layout.balls, context.windows,
+            )
+            if (p > 0.0) pots += NextPot(candidate.target, candidate.pocket, candidate.aim, p)
         }
         if (pots.isEmpty()) return LeafResult(0.0, null)
         pots.sortWith(
@@ -669,7 +750,7 @@ object MultiShotPlanner {
             val afterSignature = layoutSignature(after)
             var bestLeave = 0.0
             var bestCushions = 0
-            for (speedUnits in LEAF_SPEED_UNITS) {
+            for (speedUnits in suggestedSpeeds(LEAF_SPEED_UNITS, profile)) {
                 val speed = profile.speedForUnits(speedUnits)
                 for (tip in LEAF_TIPS) {
                     val pre = SpinPhysics.computePreImpactCueState(speed, tip, pot.aim.cueToGhostDistanceMeters, table)
@@ -715,7 +796,7 @@ object MultiShotPlanner {
      * One simulated stroke. [pruned] marks a stroke that was skipped because its make probability cannot reach the
      * ply's bound; it then carries no [uncertainty] (and nothing else may be read from it).
      */
-    private class ShotEvaluation(
+    internal class ShotEvaluation(
         val compensatedAim: SpinCompensatedAim,
         private val result: ShotUncertaintyResult?,
         val cueSpeedMps: Double,
@@ -739,7 +820,9 @@ object MultiShotPlanner {
         val none = Expansion(emptyList(), pruned = false)
         val cue = node.layout.cueBall() ?: return none
         val table = node.layout.table
-        val targets = node.rules.legalTargetBalls(node.layout).let { legal ->
+        val legalTargets = node.rules.legalTargetBalls(node.layout)
+        val legalFirstBallNumbers = legalTargets.mapTo(HashSet()) { it.number }
+        val targets = legalTargets.let { legal ->
             if (ply == 1 && context.customTargetBallNumber != null) {
                 legal.filter { it.number == context.customTargetBallNumber }
             } else {
@@ -754,9 +837,13 @@ object MultiShotPlanner {
         val tipPinned = ply == 1 && context.customTip != null
         val speeds = when {
             speedPinned -> listOfNotNull(context.customSpeedUnits)
-            ply == 1 -> PLY1_SPEED_UNITS
-            else -> DEEP_PLY_SPEED_UNITS
+            ply == 1 -> suggestedSpeeds(PLY1_SPEED_UNITS, context.profile)
+            else -> suggestedSpeeds(DEEP_PLY_SPEED_UNITS, context.profile)
         }
+        val maxRefineSpeed = minOf(REFINE_MAX_SPEED, context.profile.maxSuggestedSpeedUnits)
+        // Refinement walks down to REFINE_MIN_SPEED from any grid speed, so the slowest stroke tried is below the grid.
+        val slowestSpeedUnits = if (speedPinned) speeds.min() else minOf(speeds.min(), REFINE_MIN_SPEED)
+        val slowestSpread = context.profile.cueLineSpreadAt(context.profile.speedForUnits(slowestSpeedUnits))
         val tips = when {
             tipPinned -> listOfNotNull(context.customTip)
             ply == 1 -> PLY1_TIPS
@@ -774,9 +861,9 @@ object MultiShotPlanner {
         val pairs = ArrayList<PairCandidate>()
         for (target in targets) {
             for (pocket in pockets) {
-                val aim = playableAim(node.layout, cue, target, pocket) ?: continue
+                val aim = playableAim(node.layout, cue, target, pocket, context.windows) ?: continue
                 val makeBound = ExecutionErrorModel.makeProbabilityUpperBound(
-                    aim, pocket, target.radiusMeters, cue.radiusMeters, context.profile.aimErrorStdRad,
+                    aim, pocket, target.radiusMeters, cue.radiusMeters, slowestSpread,
                 )
                 pairs += PairCandidate(target, pocket, aim, makeBound)
             }
@@ -799,6 +886,17 @@ object MultiShotPlanner {
                 pruned = true
                 continue
             }
+            // Once the ply has a bar to clear, the bound from the pair's own entry windows (dearer, and tighter than the
+            // mouth span's) may still rule the pair out before any stroke of it is tried.
+            if (bound.threshold > 0.0 && bound.excludes(
+                    prefix * ExecutionErrorModel.makeProbabilityUpperBound(
+                        aim, pocket, target.radiusMeters, cue.radiusMeters, slowestSpread, context.windows,
+                    ),
+                )
+            ) {
+                pruned = true
+                continue
+            }
             val tried = HashMap<Pair<Double, TipOffset>, SearchNode?>()
             fun stroke(speedUnits: Double, tip: TipOffset): SearchNode? {
                 val key = speedUnits to tip
@@ -807,6 +905,7 @@ object MultiShotPlanner {
                 val child = when (
                     val outcome = buildChild(
                         node, ply, isLastPly, cue, target, pocket, aim, speedUnits, tip, problemBalls, context, bound,
+                        legalFirstBallNumbers,
                     )
                 ) {
                     is StrokeOutcome.Child -> outcome.node
@@ -828,7 +927,7 @@ object MultiShotPlanner {
             run {
                 val coarse = tried.values.filterNotNull().sortedWith(NODE_ORDER)
                 if (coarse.isEmpty()) return@run
-                val primary = refine(simplestNearBest(coarse), speedPinned, tipPinned, ::stroke)
+                val primary = refine(simplestNearBest(coarse), speedPinned, tipPinned, maxRefineSpeed, ::stroke)
                 children += primary
                 bound.offer(primary)
                 // Before the last ply, also keep other cue-ball routes (for example holding short versus rolling off a rail):
@@ -842,7 +941,7 @@ object MultiShotPlanner {
                 for (candidate in coarse) {
                     if (landings.size > alternatives) break
                     if (landings.any { landingOf(candidate).distanceTo(it) < DISTINCT_LANDING_METERS }) continue
-                    val refined = refine(candidate, speedPinned = false, tipPinned = false, stroke = ::stroke)
+                    val refined = refine(candidate, speedPinned = false, tipPinned = false, maxSpeedUnits = maxRefineSpeed, stroke = ::stroke)
                     val route = if (landings.none { landingOf(refined).distanceTo(it) < DISTINCT_LANDING_METERS }) refined else candidate
                     children += route
                     bound.offer(route)
@@ -889,15 +988,21 @@ object MultiShotPlanner {
             .minWith(SIMPLER_STROKE.thenByDescending { it.value })
     }
 
+    /** Candidate speeds from [grid] capped at the player's controlled-speed ceiling ([PlayerProfile.maxControlledSpeedMps]). */
+    private fun suggestedSpeeds(grid: List<Double>, profile: PlayerProfile): List<Double> =
+        profile.suggestedSpeedUnits(grid)
+
     /**
      * Hill-climbs the stroke of [seed]'s last step: speed in [REFINE_SPEED_STEP] steps in each direction while the plan
-     * improves ([preferable]), then one [REFINE_TIP_STEP] of the vertical tip either way. [stroke] evaluates (and
-     * remembers) a stroke.
+     * improves ([preferable]), then one [REFINE_FINE_SPEED_STEP] from the best speed so found toward whichever neighbour
+     * half step did better, so that the stroke can sit on any quarter mark of the speed scale, then one
+     * [REFINE_TIP_STEP] of the vertical tip either way. [stroke] evaluates (and remembers) a stroke.
      */
     private fun refine(
         seed: SearchNode,
         speedPinned: Boolean,
         tipPinned: Boolean,
+        maxSpeedUnits: Double,
         stroke: (Double, TipOffset) -> SearchNode?,
     ): SearchNode {
         if (!seed.legal) return seed
@@ -910,7 +1015,7 @@ object MultiShotPlanner {
                 while (steps < REFINE_MAX_SPEED_STEPS) {
                     val last = current.steps.last()
                     val next = last.recommendedSpeedUnits + direction * REFINE_SPEED_STEP
-                    if (next < REFINE_MIN_SPEED || next > REFINE_MAX_SPEED) break
+                    if (next < REFINE_MIN_SPEED || next > maxSpeedUnits) break
                     val candidate = stroke(next, last.recommendedTip) ?: break
                     bestValue = maxOf(bestValue, candidate.value)
                     if (!preferable(candidate, current, bestValue)) break
@@ -918,6 +1023,24 @@ object MultiShotPlanner {
                     steps++
                 }
                 if (preferable(current, best, bestValue)) best = current
+            }
+            // The half steps on either side of the best speed are already evaluated: the plan can only be better between
+            // the best speed and the better of them, so one quarter step that way is all the speed scale's step needs.
+            val last = best.steps.last()
+            val toward = intArrayOf(1, -1)
+                .filter { last.recommendedSpeedUnits + it * REFINE_SPEED_STEP in REFINE_MIN_SPEED..maxSpeedUnits }
+                .mapNotNull { direction ->
+                    stroke(last.recommendedSpeedUnits + direction * REFINE_SPEED_STEP, last.recommendedTip)
+                        ?.let { direction to it.value }
+                }
+                .maxByOrNull { it.second }
+                ?.first
+            if (toward != null) {
+                val candidate = stroke(last.recommendedSpeedUnits + toward * REFINE_FINE_SPEED_STEP, last.recommendedTip)
+                if (candidate != null) {
+                    bestValue = maxOf(bestValue, candidate.value)
+                    if (preferable(candidate, best, bestValue)) best = candidate
+                }
             }
         }
         if (!tipPinned) {
@@ -947,6 +1070,7 @@ object MultiShotPlanner {
         problemBalls: List<ProblemBallReport>,
         context: SearchContext,
         bound: PlyBound,
+        legalFirstBallNumbers: Set<Int>,
     ): StrokeOutcome {
         val prefix = node.prefixValue
         val evaluation = evaluateShot(
@@ -960,6 +1084,9 @@ object MultiShotPlanner {
             profile = context.profile,
             allowHighScratch = ply == 1 && context.allowHighScratchFirstShot,
             excludesMake = { make -> bound.excludes(prefix * make) },
+            windows = context.windows,
+            legalFirstBallNumbers = legalFirstBallNumbers,
+            ruleSet = context.ruleSet,
         )
         if (evaluation == null) return StrokeOutcome.Rejected
         if (evaluation.pruned) return StrokeOutcome.Pruned
@@ -1016,6 +1143,7 @@ object MultiShotPlanner {
             tip = tip,
             speedUnits = speedUnits,
         )
+        val foulMiss = foulMissFactor(uncertainty.makeProbability, uncertainty.foulOnMissProbability)
         val scaleInt = speedUnits.roundToInt().coerceIn(
             PlayerProfile.MIN_SPEED_SCALE,
             PlayerProfile.MAX_SPEED_SCALE,
@@ -1032,7 +1160,7 @@ object MultiShotPlanner {
             recommendedTip = tip,
             uncertainty = uncertainty,
             breakoutOpportunity = breakout,
-            stepScore = stepProbability * control * hold,
+            stepScore = stepProbability * control * foulMiss * hold,
             resultingLayout = advanced.layout,
             disturbedBalls = uncertainty.postShotSimulation?.disturbedBalls.orEmpty(),
             positionSuccessProbability = positionProbability,
@@ -1048,7 +1176,7 @@ object MultiShotPlanner {
                 steps = stepsSoFar + step,
                 // The previous step's hold joins the probability now that a step follows it.
                 cumulativeProbability = node.cumulativeProbability * node.pendingHold * stepProbability,
-                bonusFactor = node.bonusFactor * control,
+                bonusFactor = node.bonusFactor * control * foulMiss,
                 leaveFactor = leaveFactor,
                 terminal = terminal,
                 legal = node.legal && legal,
@@ -1168,13 +1296,20 @@ object MultiShotPlanner {
         return breakout.takeIf { moved }
     }
 
-    private fun playableAim(layout: TableLayout, cue: Ball, target: Ball, pocket: PocketSpec): AimGeometry? {
+    internal fun playableAim(
+        layout: TableLayout,
+        cue: Ball,
+        target: Ball,
+        pocket: PocketSpec,
+        windows: PocketEntry.Cache? = null,
+    ): AimGeometry? {
         val aim = GhostBallAiming.computeAimGeometry(
             cueBall = cue,
             objectBall = target,
             pocket = pocket,
             otherBalls = layout.balls,
             table = layout.table,
+            windows = windows,
         )
         if (!aim.isShotPlayable) return null
         if (abs(aim.cutAngleRadians) > MAX_CUT_ANGLE_RAD) return null
@@ -1184,12 +1319,15 @@ object MultiShotPlanner {
     /**
      * Simulates one candidate stroke. Unless [allowHighScratch] is set, a shot is only kept when the nominal
      * simulation pots the target in the intended pocket, drops no other ball (no plan counts on a carom, and in 8-ball
-     * an early 8 loses), the nominal cue ball does not scratch ([legalAsPlanned]), and the scratch probability stays
+     * an early 8 loses), the nominal cue ball does not scratch and no ball meets a cushion faster than the table's
+     * hard-shot limit ([legalAsPlanned]), and the scratch probability stays
      * below [MAX_SCRATCH_PROBABILITY]; the simulations stop as soon as one of these fails. When [excludesMake] says the
      * stroke's make probability (computed before any simulation) cannot reach the search's bound, the stroke is
-     * returned [ShotEvaluation.pruned] without being simulated.
+     * returned [ShotEvaluation.pruned] without being simulated. [windows] keeps the entry windows of the make
+     * probability for the next stroke on the same table. [legalFirstBallNumbers] and [ruleSet] say how the misses of
+     * the stroke's simulations are judged ([ExecutionErrorModel.evaluateShotUncertaintyIf]).
      */
-    private fun evaluateShot(
+    internal fun evaluateShot(
         layout: TableLayout,
         cue: Ball,
         target: Ball,
@@ -1200,7 +1338,78 @@ object MultiShotPlanner {
         profile: PlayerProfile,
         allowHighScratch: Boolean = false,
         excludesMake: (Double) -> Boolean = { false },
+        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
+        legalFirstBallNumbers: Set<Int>? = null,
+        ruleSet: RuleSet = RuleSet.WPA,
     ): ShotEvaluation? {
+        val setup = setUpStroke(layout, cue, target, aim, speedUnits, tip, profile, allowHighScratch) ?: return null
+        val cueSpeed = setup.cueSpeedMps
+        val compensated = setup.compensatedAim
+        val make = ExecutionErrorModel.makeProbability(
+            table = layout.table,
+            targetBall = target,
+            cueBallRadiusMeters = cue.radiusMeters,
+            pocket = pocket,
+            aim = compensated.geometricAim,
+            cueSpeedMps = cueSpeed,
+            tip = tip,
+            playerProfile = profile,
+            otherBalls = layout.balls,
+            windows = windows,
+        )
+        if (excludesMake(make)) return ShotEvaluation(compensated, null, cueSpeed, legal = false, pruned = true)
+        val uncertainty = ExecutionErrorModel.evaluateShotUncertaintyIf(
+            layout = layout,
+            targetBall = target,
+            pocket = pocket,
+            aim = compensated.geometricAim,
+            cueSpeedMps = cueSpeed,
+            tip = tip,
+            playerProfile = profile,
+            keepNominal = { simulation -> allowHighScratch || legalAsPlanned(simulation, pocket, layout.table) },
+            maxScratchProbability = if (allowHighScratch) Double.POSITIVE_INFINITY else MAX_SCRATCH_PROBABILITY,
+            windows = windows,
+            legalFirstBallNumbers = legalFirstBallNumbers,
+            ruleSet = ruleSet,
+        ) ?: return null
+        val legal = uncertainty.postShotSimulation?.let { legalAsPlanned(it, pocket, layout.table) } ?: false
+        if (!allowHighScratch && !legal) return null
+        return ShotEvaluation(compensated, uncertainty, cueSpeed, legal)
+    }
+
+    /**
+     * Whether the nominal [simulation] plays the shot as planned: the target drops in [pocket], no other ball drops, the
+     * cue ball does not scratch and no ball meets a cushion faster than the table's hard-shot limit
+     * ([TableSpec.ballLeavesTable]; a table with no limit never rejects a stroke for it).
+     */
+    internal fun legalAsPlanned(simulation: PostShotTableSimulation, pocket: PocketSpec, table: TableSpec): Boolean =
+        ExecutionErrorModel.pottedAsIntended(simulation, pocket) &&
+            simulation.cueBallTrajectory.hitsScratchPocket == null &&
+            simulation.disturbedBalls.none { it.pocketedIn != null } &&
+            !table.ballLeavesTable(simulation)
+
+    /** What a stroke needs before it is simulated: its cue speed, the cue ball's spin state at contact and the compensated aim. */
+    internal class StrokeSetup(
+        val cueSpeedMps: Double,
+        val impactState: SpinPhysics.ImpactSpinState,
+        val compensatedAim: SpinCompensatedAim,
+    )
+
+    /**
+     * The speed, the spin state at the object ball and the spin-compensated aim of the stroke ([speedUnits], [tip]) on
+     * [aim]; `null` when the cue ball stops short of the object ball (unless [allowHighScratch]) or no compensated aim
+     * exists.
+     */
+    internal fun setUpStroke(
+        layout: TableLayout,
+        cue: Ball,
+        target: Ball,
+        aim: AimGeometry,
+        speedUnits: Double,
+        tip: TipOffset,
+        profile: PlayerProfile,
+        allowHighScratch: Boolean = false,
+    ): StrokeSetup? {
         val cueSpeed = profile.speedForUnits(speedUnits)
         val preImpact = SpinPhysics.computePreImpactCueState(
             cueSpeedMps = cueSpeed,
@@ -1218,42 +1427,37 @@ object MultiShotPlanner {
             profile.shaftType,
             layout.table,
         ) ?: return null
-        val make = ExecutionErrorModel.makeProbability(
-            table = layout.table,
-            targetBall = target,
-            cueBallRadiusMeters = cue.radiusMeters,
-            pocket = pocket,
-            aim = compensated.geometricAim,
-            cueSpeedMps = cueSpeed,
-            tip = tip,
-            playerProfile = profile,
-            otherBalls = layout.balls,
-        )
-        if (excludesMake(make)) return ShotEvaluation(compensated, null, cueSpeed, legal = false, pruned = true)
-        val uncertainty = ExecutionErrorModel.evaluateShotUncertaintyIf(
-            layout = layout,
-            targetBall = target,
-            pocket = pocket,
-            aim = compensated.geometricAim,
-            cueSpeedMps = cueSpeed,
-            tip = tip,
-            playerProfile = profile,
-            keepNominal = { simulation -> allowHighScratch || legalAsPlanned(simulation, pocket) },
-            maxScratchProbability = if (allowHighScratch) Double.POSITIVE_INFINITY else MAX_SCRATCH_PROBABILITY,
-        ) ?: return null
-        val legal = uncertainty.postShotSimulation?.let { legalAsPlanned(it, pocket) } ?: false
-        if (!allowHighScratch && !legal) return null
-        return ShotEvaluation(compensated, uncertainty, cueSpeed, legal)
+        return StrokeSetup(cueSpeed, preImpact.state, compensated)
     }
 
+    /** One stroke's nominal simulation, and whether it is [legalAsPlanned]. */
+    internal class NominalStroke(val setup: StrokeSetup, val simulation: PostShotTableSimulation, val legal: Boolean)
+
     /**
-     * Whether the nominal [simulation] plays the shot as planned: the target drops in [pocket], no other ball drops and
-     * the cue ball does not scratch.
+     * The nominal simulation of one stroke, the first part of what [evaluateShot] does, without the eight perturbed
+     * simulations of its execution-error cloud. `null` when the stroke has no setup ([setUpStroke]), in which case no
+     * simulation was run; otherwise the result says whether the simulation is [legalAsPlanned].
      */
-    private fun legalAsPlanned(simulation: PostShotTableSimulation, pocket: PocketSpec): Boolean =
-        ExecutionErrorModel.pottedAsIntended(simulation, pocket) &&
-            simulation.cueBallTrajectory.hitsScratchPocket == null &&
-            simulation.disturbedBalls.none { it.pocketedIn != null }
+    internal fun nominalStroke(
+        layout: TableLayout,
+        cue: Ball,
+        target: Ball,
+        pocket: PocketSpec,
+        aim: AimGeometry,
+        speedUnits: Double,
+        tip: TipOffset,
+        profile: PlayerProfile,
+    ): NominalStroke? {
+        val setup = setUpStroke(layout, cue, target, aim, speedUnits, tip, profile) ?: return null
+        val simulation = TableCollisionSimulator.simulatePostImpact(
+            layout = layout,
+            targetBall = target,
+            aim = setup.compensatedAim.geometricAim,
+            cueSpeedMps = setup.cueSpeedMps,
+            tip = tip,
+        )
+        return NominalStroke(setup, simulation, legalAsPlanned(simulation, pocket, layout.table))
+    }
 
     // ---------------------------------------------------------------------------------------------
     // Rules and layout advance
@@ -1283,6 +1487,28 @@ object MultiShotPlanner {
         }
     }
 
+    /**
+     * Where the cue ball is taken to rest when a shot's landing mean is [landingPosition] and the balls are as in
+     * [baseLayout] (the simulation's resulting layout): the mean held to the cloth, or the simulation's own cue
+     * position when the mean would put the cue ball within [LANDING_CLEARANCE_FACTOR] radii of another ball. The layout
+     * the planner continues from has the cue ball here.
+     */
+    internal fun settledCuePosition(baseLayout: TableLayout, cueRadius: Double, landingPosition: Vec2): Vec2 {
+        val table = baseLayout.table
+        val clampedMean = Vec2(
+            landingPosition.x.coerceIn(cueRadius, (table.lengthMeters - cueRadius).coerceAtLeast(cueRadius)),
+            landingPosition.y.coerceIn(cueRadius, (table.widthMeters - cueRadius).coerceAtLeast(cueRadius)),
+        )
+        val meanOverlapsObject = baseLayout.balls.any {
+            !it.isCueBall && it.position.distanceTo(clampedMean) < LANDING_CLEARANCE_FACTOR * cueRadius
+        }
+        return if (!meanOverlapsObject) {
+            clampedMean
+        } else {
+            baseLayout.cueBall()?.position ?: clampedMean
+        }
+    }
+
     private fun advance(
         layout: TableLayout,
         rules: GameRulesState,
@@ -1295,21 +1521,9 @@ object MultiShotPlanner {
             table = layout.table,
             balls = layout.balls.filter { it.number != target.number },
         )
-        val table = baseLayout.table
-        val clampedMean = Vec2(
-            landingPosition.x.coerceIn(cue.radiusMeters, (table.lengthMeters - cue.radiusMeters).coerceAtLeast(cue.radiusMeters)),
-            landingPosition.y.coerceIn(cue.radiusMeters, (table.widthMeters - cue.radiusMeters).coerceAtLeast(cue.radiusMeters)),
-        )
-        val meanOverlapsObject = baseLayout.balls.any {
-            !it.isCueBall && it.position.distanceTo(clampedMean) < LANDING_CLEARANCE_FACTOR * cue.radiusMeters
-        }
-        val finalCuePos = if (!meanOverlapsObject) {
-            clampedMean
-        } else {
-            baseLayout.cueBall()?.position ?: clampedMean
-        }
+        val finalCuePos = settledCuePosition(baseLayout, cue.radiusMeters, landingPosition)
         val nextBalls = baseLayout.balls.map { if (it.isCueBall) it.copy(position = finalCuePos) else it }
-        val nextLayout = TableLayout(table, nextBalls)
+        val nextLayout = TableLayout(baseLayout.table, nextBalls)
         val targetPotted = simulation?.targetBallPotted != false && simulation?.cueBallStoppedBeforeImpact != true
         val nextRules = if (targetPotted) rulesAfterPotting(rules, target) else rules
         val nextTargets = when {
@@ -1523,18 +1737,20 @@ object MultiShotPlanner {
         var rules = initialRules
         var probability = 1.0
         val centerTip = TipOffset(sideRatio = 0.0, verticalRatio = 0.0)
+        val windows = PocketEntry.Cache(initialLayout.table)
         for (shot in 1..SELF_PLAY_MAX_SHOTS) {
             val targets = rules.legalTargetBalls(layout)
             if (targets.isEmpty()) break
             val cue = layout.cueBall() ?: return 0.0
 
+            val greedySpeedUnits = minOf(GREEDY_SPEED_SCALE.toDouble(), profile.maxSuggestedSpeedUnits)
             var bestTarget: Ball? = null
             var bestEvaluation: ShotEvaluation? = null
             for (target in targets) {
                 for (pocket in layout.table.pockets) {
-                    val aim = playableAim(layout, cue, target, pocket) ?: continue
+                    val aim = playableAim(layout, cue, target, pocket, windows) ?: continue
                     val evaluation = evaluateShot(
-                        layout, cue, target, pocket, aim, GREEDY_SPEED_SCALE.toDouble(), centerTip, profile,
+                        layout, cue, target, pocket, aim, greedySpeedUnits, centerTip, profile, windows = windows,
                     ) ?: continue
                     val currentBest = bestEvaluation
                     if (currentBest == null || evaluation.stepProbability > currentBest.stepProbability) {

@@ -9,6 +9,7 @@ import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.AimGeometry
 import com.runout.engine.physics.GhostBallAiming
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.PocketGeometry
 import kotlin.math.PI
 import kotlin.math.abs
@@ -121,6 +122,7 @@ object HeatZoneGenerator {
         val objectBalls = layout.balls.filter { !it.isCueBall }
         val primary = targetBallNumbers.firstOrNull()?.let { layout.ballByNumber(it) }
         val secondary = targetBallNumbers.getOrNull(1)?.let { layout.ballByNumber(it) }
+        val windows = PocketEntry.Cache(table)
 
         val primaryVisibilities = if (primary != null) {
             val pockets = if (preferredPocketId != null) {
@@ -129,14 +131,14 @@ object HeatZoneGenerator {
                 table.pockets
             }
             pockets.map { pocket ->
-                pocket to computePocketVisibility(layout, primary, pocket, cueRadius)
+                pocket to computePocketVisibility(layout, primary, pocket, cueRadius, windows)
             }
         } else {
             emptyList()
         }
         val secondaryVisibilities = if (secondary != null) {
             table.pockets.map { pocket ->
-                pocket to computePocketVisibility(layout, secondary, pocket, cueRadius)
+                pocket to computePocketVisibility(layout, secondary, pocket, cueRadius, windows)
             }
         } else {
             emptyList()
@@ -159,6 +161,7 @@ object HeatZoneGenerator {
                     secondary = secondary,
                     secondaryVisibilities = secondaryVisibilities,
                     aimErrorStdRad = playerProfile.aimErrorStdRad,
+                    windows = windows,
                 )
                 cells += HeatZoneCell(col = col, row = row, centerMeters = center, value = value)
             }
@@ -184,9 +187,10 @@ object HeatZoneGenerator {
         targetBall: Ball,
         pocket: PocketSpec,
         cueRadius: Double = layout.table.ballRadiusMeters,
+        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
     ): PocketVisibilityRegion {
         val table = layout.table
-        val pocketAim = PocketGeometry.aimPoint(targetBall.position, pocket, targetBall.radiusMeters)
+        val pocketAim = PocketGeometry.aimPoint(targetBall.position, pocket, targetBall.radiusMeters, windows = windows)
         val objToPocket = (pocketAim - targetBall.position).normalized()
         val contactDist = cueRadius + targetBall.radiusMeters
         val ghostCenter = targetBall.position - objToPocket * contactDist
@@ -203,9 +207,7 @@ object HeatZoneGenerator {
         val ghostClear = obstacles.none {
             it.position.distanceTo(ghostCenter) < cueRadius + it.radiusMeters + OCCLUSION_CLEARANCE_PAD_METERS
         }
-        val windowOpen = PocketGeometry.entryWindow(
-            targetBall.position, pocket, targetBall.radiusMeters, pocket.jawToleranceSlow,
-        ).isOpen
+        val windowOpen = PocketEntry.canPot(targetBall.position, pocket, targetBall.radiusMeters, windows = windows)
         val isPocketClear = windowOpen && pocketPathClear && ghostOnTable && ghostClear
 
         val farDist = max(table.lengthMeters, table.widthMeters) * 3.0
@@ -303,6 +305,7 @@ object HeatZoneGenerator {
         secondary: Ball?,
         secondaryVisibilities: List<Pair<PocketSpec, PocketVisibilityRegion>>,
         aimErrorStdRad: Double,
+        windows: PocketEntry.Cache,
     ): Double {
         if (primary == null) return 0.0
         if (!table.isWithinPlayableBounds(center, cueRadius)) return 0.0
@@ -311,9 +314,9 @@ object HeatZoneGenerator {
         }
         if (overlaps) return 0.0
 
-        val primaryValue = bestShotValue(center, cueRadius, primary, table, objectBalls, primaryVisibilities, aimErrorStdRad)
+        val primaryValue = bestShotValue(center, cueRadius, primary, table, objectBalls, primaryVisibilities, aimErrorStdRad, windows)
         if (secondary == null) return primaryValue.coerceIn(0.0, 1.0)
-        val secondaryValue = bestShotValue(center, cueRadius, secondary, table, objectBalls, secondaryVisibilities, aimErrorStdRad)
+        val secondaryValue = bestShotValue(center, cueRadius, secondary, table, objectBalls, secondaryVisibilities, aimErrorStdRad, windows)
         return ((1.0 - SECONDARY_TARGET_WEIGHT) * primaryValue + SECONDARY_TARGET_WEIGHT * secondaryValue)
             .coerceIn(0.0, 1.0)
     }
@@ -327,9 +330,11 @@ object HeatZoneGenerator {
         objectBalls: List<Ball>,
         visibilities: List<Pair<PocketSpec, PocketVisibilityRegion>>,
         aimErrorStdRad: Double,
+        windows: PocketEntry.Cache,
     ): Double {
         val cue = Ball(number = 0, position = cuePosition, radiusMeters = cueRadius)
-        var best = 0.0
+        // The best pocket only: pockets whose bound cannot beat the best so far are not worked out.
+        val candidates = ArrayList<Triple<AimGeometry, PocketSpec, Double>>()
         for ((pocket, visibility) in visibilities) {
             if (isPointOccludedForPocket(cuePosition, visibility)) continue
             val aim = GhostBallAiming.computeAimGeometry(
@@ -338,9 +343,16 @@ object HeatZoneGenerator {
                 pocket = pocket,
                 otherBalls = objectBalls,
                 table = table,
+                windows = windows,
             )
             if (!aim.isShotPlayable) continue
-            val quality = shotQuality(aim, pocket, aimErrorStdRad, objectBalls)
+            candidates += Triple(aim, pocket, shotQualityUpperBound(aim, pocket, aimErrorStdRad))
+        }
+        candidates.sortByDescending { it.third }
+        var best = 0.0
+        for ((aim, pocket, bound) in candidates) {
+            if (bound <= best) break
+            val quality = shotQuality(aim, pocket, aimErrorStdRad, objectBalls, windows)
             if (quality > best) best = quality
         }
         return best
@@ -348,20 +360,32 @@ object HeatZoneGenerator {
 
     /**
      * Probability in `0.0..1.0` that a shot with geometry [aim] pots into [pocket] for a player whose cue line has
-     * standard deviation [aimErrorStdRad]: [ExecutionErrorModel.directionalMakeProbability] at the jaw tolerance of a
-     * ball arriving at [PocketGeometry.NOMINAL_ARRIVAL_SPEED_MPS], with [otherBalls] narrowing the window.
+     * standard deviation [aimErrorStdRad]: [ExecutionErrorModel.directionalMakeProbability] through the entry window of a
+     * ball arriving at about [PocketGeometry.NOMINAL_ARRIVAL_SPEED_MPS] (the nearest of the speeds [windows] works out),
+     * with [otherBalls] narrowing the window. [windows] belongs to the table being planned and keeps the windows.
      *
      * This is the stroke-free form of the make probability, used where no stroke has been chosen yet: position maps,
      * the next-shot and look-ahead values of the run-out search, and the next-ball term of [OneShotPlanner]. It leaves
-     * out what only a stroke decides (the speed, so whether the ball reaches the pocket and the jaw tolerance of its
-     * arrival; side spin and the error it adds). A planned shot's own probability is
+     * out what only a stroke decides (the speed, so whether the ball reaches the pocket and how its arrival speed
+     * changes the window; side spin and the error it adds). A planned shot's own probability is
      * [ExecutionErrorModel.makeProbability]. A closed window scores zero.
      */
+    /**
+     * An upper bound on [shotQuality] of [aim] into [pocket] at [aimErrorStdRad] that needs no entry window: the mass of
+     * the cue-line angles that send the object ball between the jaw tips ([ExecutionErrorModel.makeProbabilityUpperBound],
+     * which every window lies inside). A caller after the best of several shots skips those whose bound cannot beat it.
+     */
+    internal fun shotQualityUpperBound(aim: AimGeometry, pocket: PocketSpec, aimErrorStdRad: Double): Double {
+        val ballRadius = aim.objectBallPos.distanceTo(aim.ghostBallCenter) * 0.5
+        return ExecutionErrorModel.makeProbabilityUpperBound(aim, pocket, ballRadius, ballRadius, aimErrorStdRad)
+    }
+
     internal fun shotQuality(
         aim: AimGeometry,
         pocket: PocketSpec,
         aimErrorStdRad: Double,
         otherBalls: List<Ball> = emptyList(),
+        windows: PocketEntry.Cache,
     ): Double {
         val ballRadius = aim.objectBallPos.distanceTo(aim.ghostBallCenter) * 0.5
         return ExecutionErrorModel.directionalMakeProbability(
@@ -369,7 +393,7 @@ object HeatZoneGenerator {
             pocket = pocket,
             objectBallRadiusMeters = ballRadius,
             cueBallRadiusMeters = ballRadius,
-            jawTolerance = PocketGeometry.jawTolerance(pocket, PocketGeometry.NOMINAL_ARRIVAL_SPEED_MPS),
+            window = windows.near(aim.objectBallPos, pocket, ballRadius, PocketGeometry.NOMINAL_ARRIVAL_SPEED_MPS),
             cueLineErrorStdRad = aimErrorStdRad,
             otherBalls = otherBalls,
         )

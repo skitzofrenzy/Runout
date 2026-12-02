@@ -4,17 +4,25 @@ import com.runout.engine.math.Vec2
 import com.runout.engine.model.Ball
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.PocketSpec
+import com.runout.engine.model.ShaftType
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.AimGeometry
+import com.runout.engine.physics.BallMotion
+import com.runout.engine.physics.BallMotionPhase
 import com.runout.engine.physics.CueBallTrajectory
+import com.runout.engine.physics.EntryWindow
 import com.runout.engine.physics.GhostBallAim
 import com.runout.engine.physics.MotionPhysics
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.PocketGeometry
 import com.runout.engine.physics.PostShotTableSimulation
 import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.TableCollisionSimulator
 import com.runout.engine.physics.TipOffset
+import com.runout.engine.rules.LegalShotRules
+import com.runout.engine.rules.MissKind
+import com.runout.engine.rules.RuleSet
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -29,6 +37,14 @@ import kotlin.math.sqrt
  * [landingCloudScratched] says, point by point, whether the cue ball of that [landingCloud] point drops into a pocket
  * (empty when the cloud was not built). [targetBallPotted] is true when the nominal stroke reaches the target and pots
  * it in the intended pocket; a target that drops in another pocket does not count.
+ *
+ * **Misses.** [landingCloudMissKinds] says, point by point, what a point that does not pot the target in the intended
+ * pocket is under the rules ([MissKind]: a legal miss or a foul), and is `null` at a point that pots it (empty when the
+ * cloud was not built). [foulOnMissProbability] is the share of the cloud's misses that are fouls, each point weighted
+ * by its weight in [ExecutionErrorModel.SIGMA_WEIGHTS] as for the scratch probability, from `0` to `1`; `null` when no
+ * point of the cloud misses. [nominalMissKind] is the kind of the miss closest to the planned stroke: the nominal
+ * stroke's own when it misses, otherwise that of the missing point with the largest weight (the first in the cloud's
+ * order among equal weights, so a cue-line error before a speed error); `null` when no point misses.
  */
 data class ShotUncertaintyResult(
     val makeProbability: Double,
@@ -41,32 +57,51 @@ data class ShotUncertaintyResult(
     val nominalLandingPosition: Vec2 = meanLandingPosition,
     val targetBallPotted: Boolean = true,
     val landingCloudScratched: List<Boolean> = emptyList(),
+    val landingCloudMissKinds: List<MissKind?> = emptyList(),
+    val foulOnMissProbability: Double? = null,
+    val nominalMissKind: MissKind? = null,
 )
+
+/**
+ * A closed interval `[lo, hi]` of cue-line angles in radians, measured from the aim direction of a shot: the cue lines in
+ * it send the object ball into the pocket (see [ExecutionErrorModel.directionalCueLineIntervals]).
+ */
+data class CueLineInterval(val lo: Double, val hi: Double)
 
 /**
  * The player's execution error and what it does to a shot.
  *
- * **Make probability.** The player's aim error is one number, [PlayerProfile.aimErrorStdRad]: the standard deviation
- * of the angle between the cue line the player meant and the one he played, normally distributed. Each cue line meets
+ * **Make probability.** The player's aim error is the standard deviation of the angle between the cue line the player
+ * meant and the one he played, normally distributed. It is [PlayerProfile.aimErrorStdRad] at the player's reference
+ * stroke speed and grows linearly with the speed of the stroke ([PlayerProfile.cueLineSpreadAt], after Schmidt et al.
+ * 1979), so a harder stroke is a less likely pot. Each cue line meets
  * the object ball at its own contact point, and the line of centres at contact is the direction the object ball leaves
  * in ([objectBallDirectionForCueLine]). To first order a cue-line error `delta` turns that direction by
  * `-delta * d / (2R cos(cut))` from its intended direction, `d` being the distance from the cue ball to the ghost ball
  * (measured from the played cue line instead, the turn is `d / (2R cos(cut)) + 1` times `delta`; written with the
  * distance `D` from the cue ball to the object ball, a straight shot gives `D / 2R - 1`). The ball drops when that
- * direction lies inside the pocket's [PocketGeometry.entryWindow] at the jaw tolerance of its arrival speed and neither
- * ball touches another ball on the way. Each edge of the window, and of each shadow another ball casts on it, is mapped
- * back exactly to the cue-line angle that sends the ball along it, so the make probability is the normal probability
- * mass of the cue-line angles that remain ([directionalMakeProbability]); the window need not be centred on the aimed
- * line. Speed error changes whether the ball reaches the pocket and how fast it arrives (and so the jaw tolerance); it
- * is integrated with a three-point Gauss-Hermite rule over the speed fraction.
+ * direction lies inside the pocket's entry window for its arrival speed ([PocketEntry.window]: the lines that take its
+ * centre over the fall edge, straight in or off the jaws, by the simulation's own rule) and neither ball touches another
+ * ball on the way. Each edge of the window, and of each shadow another ball casts on it, is mapped back exactly to the
+ * cue-line angle that sends the ball along it, so the make probability is the normal probability mass of the cue-line
+ * angles that remain ([directionalMakeProbability]); the window need not be centred on the aimed line. Speed error
+ * changes whether the ball reaches the mouth and how fast it arrives there (and so its window); it is integrated with
+ * a three-point Gauss-Hermite rule over the speed fraction.
  *
  * Side spin adds error: the player has to allow for squirt, swerve and spin-induced throw, and misjudges that
  * allowance by [SIDE_SPIN_JUDGEMENT_ERROR_FRACTION] of its size (one standard deviation), added in quadrature to the
- * aim error ([cueLineErrorStdRad]).
+ * aim error ([cueLineErrorStdRad]). The landing cloud is drawn from the same cue-line error, so it widens with speed too.
  *
  * **Landing cloud.** The cue ball's resting place, scratch chance and spread come from a deterministic 9-point
  * sigma-point stencil over (cue-line angle, speed fraction, side tip, vertical tip); each point is simulated with the
  * full table simulation from its own contact geometry.
+ *
+ * **Misses.** The same nine simulations say what each miss does under the rules ([LegalShotRules.missKind]): a point
+ * that does not pot the target in the intended pocket is a legal miss when a ball is pocketed or reaches a cushion or a
+ * jaw facing after the contact, and a foul otherwise, or when the cue ball drops or a ball meets a cushion over the
+ * table's hard-shot limit. At a perturbed point the turned cue line is followed to its first ball
+ * ([StrokeSampler.ballMetFirst]); when that is a ball the rules do not allow first, the point is a wrong-ball-first foul.
+ * The planned line itself is clear, because an aim is only playable when it is. No simulation is added for this.
  */
 object ExecutionErrorModel {
     private const val MAX_PERTURBED_CUT_RAD: Double = 1.45
@@ -96,26 +131,20 @@ object ExecutionErrorModel {
     )
 
     /**
-     * Half-angle, in radians, of the directions from [objectBallPos] that carry the object ball into [pocket] when it
-     * arrives at [arrivalSpeedMps]: the [PocketGeometry.entryWindow] at the [PocketGeometry.jawTolerance] for that
-     * speed. It narrows with distance, with a shallower approach to the mouth and with speed, and is (nearly) zero
-     * when the ball cannot pass between the points at all. A readout of the window's width for display and tests; the
-     * make probability integrates the window itself ([directionalMakeProbability]) and does not use it.
+     * Half-angle, in radians, of the widest arc of directions from [objectBallPos] that carry the object ball into
+     * [pocket] when it reaches the mouth line at [arrivalSpeedMps] ([PocketEntry.window]). It narrows with distance and
+     * with a shallower approach to the mouth, and is (nearly) zero when no line goes in. A readout of the window's
+     * width for display and tests; the make probability integrates the window itself ([directionalMakeProbability])
+     * and does not use it.
      */
     fun pocketAcceptanceHalfAngleRadians(
+        table: TableSpec,
         objectBallPos: Vec2,
         pocket: PocketSpec,
         objectBallRadiusMeters: Double,
         arrivalSpeedMps: Double,
-    ): Double {
-        val window = PocketGeometry.entryWindow(
-            objectBallPos,
-            pocket,
-            objectBallRadiusMeters,
-            PocketGeometry.jawTolerance(pocket, arrivalSpeedMps),
-        )
-        return window.halfAngleRadians.coerceAtLeast(MIN_HALF_ANGLE_RAD)
-    }
+    ): Double = PocketEntry.window(table, objectBallPos, pocket, objectBallRadiusMeters, arrivalSpeedMps)
+        .halfAngleRadians.coerceAtLeast(MIN_HALF_ANGLE_RAD)
 
     /** Smallest half-angle reported for a closed window, rad. */
     private const val MIN_HALF_ANGLE_RAD: Double = 1e-6
@@ -130,9 +159,9 @@ object ExecutionErrorModel {
 
     /**
      * Standard deviation, in radians, of the cue line for a stroke with [tip] at [cueSpeedMps] along [aim]: the
-     * player's [PlayerProfile.aimErrorStdRad] and, with side spin, [SIDE_SPIN_JUDGEMENT_ERROR_FRACTION] of the
-     * allowance he has to make for it (squirt and swerve, which turn the cue ball's path, and the spin part of the
-     * throw, which turns the object ball's and is converted to the cue-line angle that has the same effect).
+     * player's spread at that speed ([PlayerProfile.cueLineSpreadAt]) and, with side spin,
+     * [SIDE_SPIN_JUDGEMENT_ERROR_FRACTION] of the allowance he has to make for it ([sideSpinJudgementRad]), added in
+     * quadrature ([combineCueLineError]).
      */
     fun cueLineErrorStdRad(
         profile: PlayerProfile,
@@ -140,10 +169,26 @@ object ExecutionErrorModel {
         cueSpeedMps: Double,
         tip: TipOffset,
         table: TableSpec,
+    ): Double = combineCueLineError(
+        base = profile.cueLineSpreadAt(cueSpeedMps),
+        judgement = sideSpinJudgementRad(profile.shaftType, aim, cueSpeedMps, tip, table),
+    )
+
+    /**
+     * Standard deviation, in radians, of the player's misjudgement of the side-spin allowance of a stroke:
+     * [SIDE_SPIN_JUDGEMENT_ERROR_FRACTION] of the allowance (squirt and swerve, which turn the cue ball's path, and the
+     * spin part of the throw, which turns the object ball's and is converted to the cue-line angle that has the same
+     * effect). It depends on the stroke and the shaft, not on the player's aim error, and is `0` without side spin.
+     */
+    fun sideSpinJudgementRad(
+        shaftType: ShaftType,
+        aim: AimGeometry,
+        cueSpeedMps: Double,
+        tip: TipOffset,
+        table: TableSpec,
     ): Double {
-        val base = profile.aimErrorStdRad.coerceAtLeast(MIN_AIM_ERROR_STD_RAD)
-        if (abs(tip.clampedSideRatio) < 1e-9) return base
-        val squirt = SpinPhysics.computeSquirtAngleRadians(tip, profile.shaftType)
+        if (abs(tip.clampedSideRatio) < 1e-9) return 0.0
+        val squirt = SpinPhysics.computeSquirtAngleRadians(tip, shaftType)
         val swerve = SpinPhysics.computeSwerveAngleRadians(tip, cueSpeedMps, aim.cueToGhostDistanceMeters)
         val pre = SpinPhysics.computePreImpactCueState(cueSpeedMps, tip, aim.cueToGhostDistanceMeters, table)
         val sideSpin = SpinPhysics.sideSpinSurfaceSpeedAtImpactMps(tip, cueSpeedMps, aim.cueToGhostDistanceMeters, table)
@@ -154,12 +199,15 @@ object ExecutionErrorModel {
         val throwAsCueLine = abs(spinThrow) * contact * cos(aim.cutAngleRadians) /
             aim.cueToGhostDistanceMeters.coerceAtLeast(contact)
         val allowance = abs(squirt) + abs(swerve) + throwAsCueLine
-        val judgement = SIDE_SPIN_JUDGEMENT_ERROR_FRACTION * allowance
-        return sqrt(base * base + judgement * judgement)
+        return SIDE_SPIN_JUDGEMENT_ERROR_FRACTION * allowance
     }
 
-    /** Smallest aim error used, so that a zero-error profile still gives finite numbers, rad. */
-    private const val MIN_AIM_ERROR_STD_RAD: Double = 1e-4
+    /** The cue-line error from the player's spread [base] and the side-spin [judgement], added in quadrature. */
+    fun combineCueLineError(base: Double, judgement: Double): Double =
+        if (judgement == 0.0) base else sqrt(base * base + judgement * judgement)
+
+    /** Smallest cue-line error used, so that a zero-error profile still gives finite numbers, rad. */
+    private const val MIN_AIM_ERROR_STD_RAD: Double = PlayerProfile.MIN_CUE_LINE_SPREAD_RAD
 
     /**
      * Direction the object ball at [objectBallPos] leaves in when the cue ball, starting at [cueBallPos], travels along
@@ -205,14 +253,15 @@ object ExecutionErrorModel {
     /**
      * Probability that the object ball of [aim] drops into [pocket] when the cue line is off by a normal error with
      * standard deviation [cueLineErrorStdRad]: the probability mass of the cue-line angles whose object-ball direction
-     * lies inside [pocket]'s entry window at [jawTolerance] and whose two paths are clear of [otherBalls].
+     * lies inside [window] (the pocket's [PocketEntry.window] from the object ball) and whose two paths are clear of
+     * [otherBalls].
      *
-     * 1. **Object ball.** The window is the arc of directions from the object ball between the window's two edges. A
-     *    ball of radius `rO` at distance `L` from the object ball's centre removes the directions along which the object
-     *    ball would touch it before its centre reaches the pocket's capture line ([PocketGeometry.captureLine]): the
-     *    cone of half-angle `asin((R + rO) / L)` around the direction to it, cut back where the contact distance
-     *    (`along - sqrt((R + rO)^2 - lateral^2)`) is no shorter than the distance to the capture line. What is left is a
-     *    union of arcs.
+     * 1. **Object ball.** The window is one or more arcs of directions from the object ball. A ball of radius `rO` at
+     *    distance `L` from the object ball's centre removes the directions along which the object ball would touch it
+     *    before its centre reaches the pocket's fall edge ([PocketEntry.distanceToFallEdge]; for a line that goes in
+     *    off a jaw, the distance to its closest approach to the centre of the fall edge): the cone of half-angle
+     *    `asin((R + rO) / L)` around the direction to it, cut back where the contact distance
+     *    (`along - sqrt((R + rO)^2 - lateral^2)`) is no shorter than that distance. What is left is a union of arcs.
      * 2. **Mapping.** The edges of each arc are mapped exactly through the ghost-ball geometry to the cue-line angles
      *    that send the object ball along them (an edge beyond a grazing hit maps to the graze). The map is monotonic,
      *    so each arc becomes an interval of cue-line angles.
@@ -225,71 +274,86 @@ object ExecutionErrorModel {
      * each change. Not covered: the cue ball after contact (it can still kiss a ball and change nothing here), balls
      * that move during the shot, and the cushions. [otherBalls] may contain the cue ball and the object ball; a cue ball
      * ([Ball.isCueBall]) and balls centred on [AimGeometry.cueBallPos] or [AimGeometry.objectBallPos] are ignored. With
-     * no other ball near either path the result is the mass between the two window edges. `0` when the window is
-     * closed.
+     * no other ball near either path the result is the mass of the window's arcs. `0` when the window is closed.
+     *
+     * Steps 1 to 3 do not depend on the cue-line error: they are [directionalCueLineIntervals], which a caller that tries
+     * many errors on one shot computes once; step 4 is [cueLineIntervalMass].
      */
     fun directionalMakeProbability(
         aim: AimGeometry,
         pocket: PocketSpec,
         objectBallRadiusMeters: Double,
         cueBallRadiusMeters: Double,
-        jawTolerance: Double,
+        window: EntryWindow,
         cueLineErrorStdRad: Double,
         otherBalls: List<Ball> = emptyList(),
-    ): Double {
-        if (aim.cueToGhostDistanceMeters <= 1e-6) return 0.0
-        val window = PocketGeometry.entryWindow(aim.objectBallPos, pocket, objectBallRadiusMeters, jawTolerance)
-        if (!window.isOpen) return 0.0
+    ): Double = cueLineIntervalMass(
+        directionalCueLineIntervals(
+            aim, pocket, objectBallRadiusMeters, cueBallRadiusMeters, window, otherBalls,
+        ),
+        cueLineErrorStdRad,
+    )
+
+    /**
+     * The cue-line angles, as sorted disjoint intervals relative to [aim]'s aim direction, that pot the object ball of
+     * [aim] into [pocket] through [window] with both paths clear of [otherBalls]: steps 1 to 3 of
+     * [directionalMakeProbability]. They do not depend on the player's error; empty when the window is closed or
+     * every angle is blocked. The probability of a pot under a normal cue-line error is [cueLineIntervalMass] of them.
+     */
+    fun directionalCueLineIntervals(
+        aim: AimGeometry,
+        pocket: PocketSpec,
+        objectBallRadiusMeters: Double,
+        cueBallRadiusMeters: Double,
+        window: EntryWindow,
+        otherBalls: List<Ball> = emptyList(),
+    ): List<CueLineInterval> {
+        if (aim.cueToGhostDistanceMeters <= 1e-6 || !window.isOpen) return emptyList()
         val contact = cueBallRadiusMeters + objectBallRadiusMeters
-        val sigma = cueLineErrorStdRad.coerceAtLeast(MIN_AIM_ERROR_STD_RAD)
+        // A ball whose centre is past the fall edge has dropped; one resting on the shelf is in the way.
         val obstacles = otherBalls.filter {
             !it.isCueBall &&
                 it.position.distanceSquaredTo(aim.objectBallPos) > SAME_BALL_DISTANCE_SQ &&
-                it.position.distanceSquaredTo(aim.cueBallPos) > SAME_BALL_DISTANCE_SQ
+                it.position.distanceSquaredTo(aim.cueBallPos) > SAME_BALL_DISTANCE_SQ &&
+                !PocketGeometry.isPastFallEdge(it.position, pocket)
         }
-        if (obstacles.isEmpty()) {
-            val a = cueLineOffsetFor(aim, window.limitA, contact)
-            val b = cueLineOffsetFor(aim, window.limitB, contact)
-            return abs(normalCdf(b / sigma) - normalCdf(a / sigma)).coerceIn(0.0, 1.0)
-        }
-
-        // 1. Object-ball directions, as angles from limitA turning toward limitB.
-        val origin = aim.objectBallPos
-        val turn = if (window.limitA.cross(window.limitB) >= 0.0) 1.0 else -1.0
-        val width = abs(window.limitA.angleTo(window.limitB))
-        val direction = { t: Double -> window.limitA.rotate(turn * t) }
-        val toCaptureLine = { u: Vec2 ->
-            PocketGeometry.distanceToCaptureLine(origin, u, pocket, objectBallRadiusMeters) ?: Double.POSITIVE_INFINITY
-        }
-        val (lineA, lineB) = PocketGeometry.captureLine(pocket, objectBallRadiusMeters)
-        val lineDir = lineB - lineA
-        val nearestLine = abs(lineDir.cross(origin - lineA)) / lineDir.length().coerceAtLeast(1e-12)
-        val farthestLine = maxOf(toCaptureLine(window.limitA), toCaptureLine(window.limitB))
-        var arcs = listOf(Span(0.0, width))
-        for (ball in obstacles) {
-            val reach = objectBallRadiusMeters + ball.radiusMeters
-            val toBall = ball.position - origin
-            if (toBall.length() - reach >= farthestLine) continue
-            val shadow = shadowOf(
-                toObstacle = toBall,
-                reach = reach,
-                centre = turn * window.limitA.angleTo(toBall),
-                domain = arcs,
-                direction = direction,
-                limit = toCaptureLine,
-                limitLowerBound = nearestLine,
-                limitUpperBound = farthestLine,
-            )
-            arcs = subtract(arcs, shadow)
-            if (arcs.isEmpty()) return 0.0
+        var arcs = window.arcs.map { Span(it.lo, it.hi) }
+        if (obstacles.isNotEmpty()) {
+            // 1. Object-ball directions, as angles from the window's base direction.
+            val origin = aim.objectBallPos
+            val toHole = pocket.holeCenter - origin
+            val holeDistance = toHole.length()
+            val toFallEdge = { u: Vec2 ->
+                PocketEntry.distanceToFallEdge(origin, u, pocket) ?: toHole.dot(u).coerceAtLeast(0.0)
+            }
+            val widest = arcs.maxOf { maxOf(abs(it.lo), abs(it.hi)) }
+            val nearest = minOf(holeDistance - pocket.holeRadiusMeters, holeDistance * cos(widest)).coerceAtLeast(0.0)
+            for (ball in obstacles) {
+                val reach = objectBallRadiusMeters + ball.radiusMeters
+                val toBall = ball.position - origin
+                if (toBall.length() - reach >= holeDistance) continue
+                val shadow = shadowOf(
+                    toObstacle = toBall,
+                    reach = reach,
+                    centre = window.angleOf(toBall),
+                    domain = arcs,
+                    direction = window::direction,
+                    limit = toFallEdge,
+                    limitLowerBound = nearest,
+                    limitUpperBound = holeDistance,
+                )
+                arcs = subtract(arcs, shadow)
+                if (arcs.isEmpty()) return emptyList()
+            }
         }
 
         // 2. Cue-line angles, relative to the aim line.
         var lines = arcs.mapNotNull { arc ->
-            val a = cueLineOffsetFor(aim, direction(arc.lo), contact)
-            val b = cueLineOffsetFor(aim, direction(arc.hi), contact)
+            val a = cueLineOffsetFor(aim, window.direction(arc.lo), contact)
+            val b = cueLineOffsetFor(aim, window.direction(arc.hi), contact)
             if (a == b) null else Span(minOf(a, b), maxOf(a, b))
         }.sortedBy { it.lo }
+        if (obstacles.isEmpty()) return lines.map { CueLineInterval(it.lo, it.hi) }
 
         // 3. The cue ball's own path to the object ball.
         val cueOrigin = aim.cueBallPos
@@ -300,7 +364,7 @@ object ExecutionErrorModel {
                 ?: Double.POSITIVE_INFINITY
         }
         for (ball in obstacles) {
-            if (lines.isEmpty()) return 0.0
+            if (lines.isEmpty()) return emptyList()
             val reach = cueBallRadiusMeters + ball.radiusMeters
             val toBall = ball.position - cueOrigin
             if (toBall.length() - reach >= toObject.length()) continue
@@ -317,9 +381,17 @@ object ExecutionErrorModel {
             lines = subtract(lines, shadow)
         }
 
-        // 4. Normal mass of what is left.
+        return lines.map { CueLineInterval(it.lo, it.hi) }
+    }
+
+    /**
+     * The probability that a normal cue-line error with standard deviation [cueLineErrorStdRad] (at least
+     * [MIN_AIM_ERROR_STD_RAD]) falls in [intervals] (sorted, disjoint): step 4 of [directionalMakeProbability].
+     */
+    fun cueLineIntervalMass(intervals: List<CueLineInterval>, cueLineErrorStdRad: Double): Double {
+        val sigma = cueLineErrorStdRad.coerceAtLeast(MIN_AIM_ERROR_STD_RAD)
         var total = 0.0
-        for (span in lines) total += normalCdf(span.hi / sigma) - normalCdf(span.lo / sigma)
+        for (interval in intervals) total += normalCdf(interval.hi / sigma) - normalCdf(interval.lo / sigma)
         return total.coerceIn(0.0, 1.0)
     }
 
@@ -432,30 +504,64 @@ object ExecutionErrorModel {
     }
 
     /**
-     * An upper bound on [makeProbability] of [aim] into [pocket] for any stroke, speed and tip of a player whose aim
-     * error is [aimErrorStdRad]. [makeProbability] is a weighted mean of [directionalMakeProbability] values, each the
-     * normal mass of cue-line angles inside one interval (or several, when other balls cut the window) whose span is
-     * nested in the span of the window at the more lenient of the pocket's two jaw tolerances. The normal mass of an
-     * interval of width `w` is largest when it is centred, `2 Phi(w / 2 sigma) - 1`, and falls as `sigma` grows; the
-     * cue-line error is never below the aim error. So that value, at the lenient tolerance and the aim error, bounds
-     * the make probability whatever the aim's centre (a throw-compensated aim included) and whatever the other balls.
-     * [BOUND_SLACK] is added so that the bound also holds for the computed values, whose [normalCdf] terms each carry
-     * an error of up to 1.5e-7.
+     * An upper bound on [makeProbability] of [aim] into [pocket] for any stroke and tip of a player at any speed whose
+     * cue-line spread ([PlayerProfile.cueLineSpreadAt]) is at least [minCueLineSpreadRad]: callers pass the spread of the
+     * slowest stroke the search may try, not the spread at the reference speed, which a softer stroke undercuts.
+     * [makeProbability] is a weighted mean of [directionalMakeProbability] values, each the normal mass of cue-line
+     * angles inside one or more intervals nested in the span of the pocket's [PocketEntry.mouthSpan] (every entry
+     * window at any arrival speed lies inside it). The normal mass of an interval of width `w` is largest when it is
+     * centred, `2 Phi(w / 2 sigma) - 1`, and falls as `sigma` grows; the cue-line error is never below the spread of
+     * its speed (side spin only adds to it), and that never falls as the speed rises. So that value, for the mouth
+     * span and the smallest spread, bounds the make probability whatever the aim's centre (a throw-compensated aim
+     * included) and whatever the other balls. [BOUND_SLACK] is added so that the bound also holds for the computed
+     * values, whose [normalCdf] terms each carry an error of up to 1.5e-7.
      */
     fun makeProbabilityUpperBound(
         aim: AimGeometry,
         pocket: PocketSpec,
         objectBallRadiusMeters: Double,
         cueBallRadiusMeters: Double,
-        aimErrorStdRad: Double,
+        minCueLineSpreadRad: Double,
     ): Double {
-        val lenient = minOf(pocket.jawToleranceSlow, pocket.jawToleranceFast)
-        val window = PocketGeometry.entryWindow(aim.objectBallPos, pocket, objectBallRadiusMeters, lenient)
-        if (!window.isOpen) return 0.0
+        val span = PocketEntry.mouthSpan(aim.objectBallPos, pocket)
+        val arc = span.arcs.firstOrNull() ?: return 0.0
         val contact = cueBallRadiusMeters + objectBallRadiusMeters
-        val width = abs(cueLineOffsetFor(aim, window.limitB, contact) - cueLineOffsetFor(aim, window.limitA, contact))
-        val sigma = aimErrorStdRad.coerceAtLeast(MIN_AIM_ERROR_STD_RAD)
-        return (2.0 * normalCdf(0.5 * width / sigma) - 1.0 + BOUND_SLACK).coerceIn(0.0, 1.0)
+        val hi = cueLineOffsetFor(aim, span.direction(arc.hi), contact)
+        val lo = cueLineOffsetFor(aim, span.direction(arc.lo), contact)
+        val sigma = minCueLineSpreadRad.coerceAtLeast(MIN_AIM_ERROR_STD_RAD)
+        return (2.0 * normalCdf(0.5 * abs(hi - lo) / sigma) - 1.0 + BOUND_SLACK).coerceIn(0.0, 1.0)
+    }
+
+    /**
+     * A tighter upper bound than [makeProbabilityUpperBound] (same arguments and the same reasoning), from the entry
+     * windows themselves rather than the mouth span: the largest, over the window speeds
+     * ([PocketEntry.ARRIVAL_SPEED_KNOTS_MPS]), of `2 Phi(w / 2 sigma) - 1` with `w` the total width of the cue-line
+     * angles that send the object ball into that window. A stroke's make probability is a weighted mean of the masses
+     * of such angle sets (with weights summing to at most one), and a set of total width `w` holds at most the mass of
+     * a centred interval of width `w`. It costs every window of the ball ([windows] keeps them for the strokes after).
+     */
+    fun makeProbabilityUpperBound(
+        aim: AimGeometry,
+        pocket: PocketSpec,
+        objectBallRadiusMeters: Double,
+        cueBallRadiusMeters: Double,
+        minCueLineSpreadRad: Double,
+        windows: PocketEntry.Cache,
+    ): Double {
+        if (aim.cueToGhostDistanceMeters <= 1e-6) return 0.0
+        val contact = cueBallRadiusMeters + objectBallRadiusMeters
+        var widest = 0.0
+        for (knot in PocketEntry.ARRIVAL_SPEED_KNOTS_MPS.indices) {
+            val window = windows.at(aim.objectBallPos, pocket, objectBallRadiusMeters, knot)
+            var width = 0.0
+            for (arc in window.arcs) {
+                val hi = cueLineOffsetFor(aim, window.direction(arc.hi), contact)
+                width += abs(hi - cueLineOffsetFor(aim, window.direction(arc.lo), contact))
+            }
+            widest = max(widest, width)
+        }
+        val sigma = minCueLineSpreadRad.coerceAtLeast(MIN_AIM_ERROR_STD_RAD)
+        return (2.0 * normalCdf(0.5 * widest / sigma) - 1.0 + BOUND_SLACK).coerceIn(0.0, 1.0)
     }
 
     /** Added to [makeProbabilityUpperBound]: far above the rounding of a sum of a few [normalCdf] differences. */
@@ -473,9 +579,13 @@ object ExecutionErrorModel {
     /**
      * Make probability of [aim] into [pocket] for a stroke at [cueSpeedMps] with [tip]: [directionalMakeProbability]
      * at the cue-line error of [cueLineErrorStdRad], averaged over the player's speed error (three-point Gauss-Hermite
-     * rule) with each speed's reach (the object ball must get to the pocket's capture line) and its arrival speed's jaw
-     * tolerance. [otherBalls] are the balls on the table, passed on to [directionalMakeProbability] so that a ball beside
-     * either path narrows the window.
+     * rule) with each speed's reach (the object ball must get to the mouth line) and the entry window of the speed it
+     * arrives at (in which a ball that dies on the shelf is a miss). [otherBalls] are the balls on the table, passed on
+     * to [directionalMakeProbability] so that a ball beside either path narrows the window. [windows] keeps the entry
+     * windows worked out, for a caller that asks about the same ball again.
+     *
+     * It is [makeProbabilityOfNodes] of [makeSpeedNodes] at the cue-line error of [cueLineErrorStdRad]; a caller that
+     * tries many cue-line errors on one stroke builds the nodes once.
      */
     fun makeProbability(
         table: TableSpec,
@@ -487,45 +597,159 @@ object ExecutionErrorModel {
         tip: TipOffset,
         playerProfile: PlayerProfile,
         otherBalls: List<Ball> = emptyList(),
+        windows: PocketEntry.Cache = PocketEntry.Cache(table),
     ): Double {
         if (!aim.isShotPlayable) return 0.0
-        val muR = table.cloth.rollingResistanceMuR.coerceAtLeast(1e-4)
-        val muS = table.cloth.slidingFrictionMuS.coerceAtLeast(1e-4)
-        val g = MotionPhysics.GRAVITY_M_S2
-        val dropDist = (
-            PocketGeometry.distanceToCaptureLine(aim.objectBallPos, aim.objectBallDirection, pocket, targetBall.radiusMeters)
-                ?: aim.objectToPocketDistanceMeters
-            ).coerceAtLeast(0.02)
-        val sigmaCue = cueLineErrorStdRad(playerProfile, aim, cueSpeedMps, tip, table)
-        val sigmaSpeed = speedErrorFraction(playerProfile)
-        var total = 0.0
-        for (i in SPEED_NODES.indices) {
-            val speed = (cueSpeedMps * (1.0 + SPEED_NODES[i] * sigmaSpeed)).coerceAtLeast(0.05)
-            val pre = SpinPhysics.computePreImpactCueState(speed, tip, aim.cueToGhostDistanceMeters, table)
-            if (pre.state == SpinPhysics.ImpactSpinState.STOPPED_SHORT || pre.impactSpeedMps <= 0.03) continue
-            val vObject = MotionPhysics.transferredObjectBallInitialSpeedMps(
-                pre.impactSpeedMps, aim.cutAngleRadians, table.ballContact.restitution,
-            )
-            if (MotionPhysics.objectBallStoppingDistanceMeters(vObject, muS, muR, g) < dropDist) continue
-            val arrival = MotionPhysics.slideThenRollSpeedAfterDistanceMps(vObject, dropDist, muS, muR, g = g)
-            total += SPEED_WEIGHTS[i] * directionalMakeProbability(
-                aim = aim,
-                pocket = pocket,
-                objectBallRadiusMeters = targetBall.radiusMeters,
-                cueBallRadiusMeters = cueBallRadiusMeters,
-                jawTolerance = PocketGeometry.jawTolerance(pocket, arrival),
-                cueLineErrorStdRad = sigmaCue,
-                otherBalls = otherBalls,
-            )
+        val nodes = makeSpeedNodes(
+            table = table,
+            targetBall = targetBall,
+            cueBallRadiusMeters = cueBallRadiusMeters,
+            pocket = pocket,
+            aim = aim,
+            cueSpeedMps = cueSpeedMps,
+            tip = tip,
+            speedErrorFraction = speedErrorFraction(playerProfile),
+            otherBalls = otherBalls,
+            windows = windows,
+        )
+        return makeProbabilityOfNodes(nodes, cueLineErrorStdRad(playerProfile, aim, cueSpeedMps, tip, table))
+    }
+
+    /**
+     * One part of a speed of the speed-error integral of [makeProbability]: the [weight] it carries, the stroke speed
+     * [speedMps] of its Gauss-Hermite node, the [arrivalSpeedMps] at which the object ball reaches the mouth line, the
+     * arrival speed [windowSpeedMps] whose entry window ([PocketEntry.window]) it uses, and the cue-line angle
+     * [intervals] that pot the ball through that window. A node's arrival speed falls between two of the speeds at
+     * which windows are worked out ([PocketEntry.ARRIVAL_SPEED_KNOTS_MPS]) and is split between them in proportion
+     * ([PocketEntry.knotsFor]), so its weight is shared by up to two parts.
+     */
+    class MakeSpeedNode(
+        val weight: Double,
+        val speedMps: Double,
+        val arrivalSpeedMps: Double,
+        val windowSpeedMps: Double,
+        val intervals: List<CueLineInterval>,
+    )
+
+    /** Number of nodes of the speed-error integral. */
+    const val SPEED_NODE_COUNT: Int = 3
+
+    /** Weight of node [index] (`0 until` [SPEED_NODE_COUNT]) of the speed-error integral. */
+    fun speedNodeWeight(index: Int): Double = SPEED_WEIGHTS[index]
+
+    /**
+     * Speed of node [index] of the speed-error integral for a stroke at [cueSpeedMps] whose speed has the standard
+     * deviation [speedErrorFraction] of it: `v (1 + z sigma)` at the node's `z`, at least `0.05` m/s.
+     */
+    fun speedNodeSpeedMps(cueSpeedMps: Double, index: Int, speedErrorFraction: Double): Double =
+        (cueSpeedMps * (1.0 + SPEED_NODES[index] * speedErrorFraction)).coerceAtLeast(0.05)
+
+    /**
+     * Distance, in metres, the object ball of [aim] rolls along its aimed line before its centre crosses [pocket]'s
+     * mouth line (the line between the jaw tips), where its arrival speed is taken; `0.0` for a ball already past it.
+     */
+    fun mouthDistanceMeters(aim: AimGeometry, pocket: PocketSpec): Double =
+        PocketEntry.distanceToMouthLine(aim.objectBallPos, aim.objectBallDirection, pocket) ?: 0.0
+
+    /**
+     * Speed, in m/s, at which the object ball of [aim] reaches the pocket's mouth line ([mouthDistanceMeters] from it)
+     * after a stroke at [speedMps] with [tip], or `null` when the cue ball stops short of the object ball, meets it
+     * too softly (`0.03` m/s or less) or the object ball would stop before the line. The object ball leaves the contact
+     * as it does in the simulation ([SpinPhysics.computePostImpactCueState]: the share of the impulse, the throw and the
+     * spin the friction hands it) and slides, then rolls, by [BallMotion].
+     */
+    fun potArrivalSpeedMps(
+        table: TableSpec,
+        aim: AimGeometry,
+        speedMps: Double,
+        tip: TipOffset,
+        mouthDistanceMeters: Double,
+    ): Double? {
+        val pre = SpinPhysics.computePreImpactCueState(speedMps, tip, aim.cueToGhostDistanceMeters, table)
+        if (pre.state == SpinPhysics.ImpactSpinState.STOPPED_SHORT || pre.impactSpeedMps <= 0.03) return null
+        var state = SpinPhysics.computePostImpactCueState(aim, speedMps, tip, table).objectBall
+        val motion = BallMotion(table.cloth)
+        var remaining = mouthDistanceMeters.coerceAtLeast(0.0)
+        repeat(3) {
+            if (motion.phaseOf(state) == BallMotionPhase.STATIONARY) return null
+            val t = motion.timeToTravelStraight(state, remaining)
+            if (t != null) return motion.velocityAt(state, t).length()
+            val end = motion.endOfPhase(state)
+            remaining -= end.position.distanceTo(state.position)
+            state = end
         }
+        return null
+    }
+
+    /**
+     * The nodes of the speed-error integral of [makeProbability] for [aim] into [pocket] at [cueSpeedMps] with [tip]
+     * when the player's speed has the standard deviation [speedErrorFraction] of the intended speed
+     * ([speedErrorFraction] of a profile): for each of the three speeds that reaches the mouth line, its share at each of
+     * the two window speeds around its arrival speed ([MakeSpeedNode]); a speed that does not reach the mouth line is
+     * left out and adds nothing, and so is one too slow to cross the shelf (it would hang in the jaws). The cue-line
+     * angle intervals of a node do not depend on the cue-line error, so the
+     * probability under any error is [makeProbabilityOfNodes]. Empty when [aim] is not playable. [windows] keeps the
+     * entry windows worked out.
+     */
+    fun makeSpeedNodes(
+        table: TableSpec,
+        targetBall: Ball,
+        cueBallRadiusMeters: Double,
+        pocket: PocketSpec,
+        aim: AimGeometry,
+        cueSpeedMps: Double,
+        tip: TipOffset,
+        speedErrorFraction: Double,
+        otherBalls: List<Ball> = emptyList(),
+        windows: PocketEntry.Cache = PocketEntry.Cache(table),
+    ): List<MakeSpeedNode> {
+        if (!aim.isShotPlayable) return emptyList()
+        val toMouth = mouthDistanceMeters(aim, pocket)
+        val radius = targetBall.radiusMeters
+        val intervalsByKnot = HashMap<Int, List<CueLineInterval>>()
+        val shelfDeceleration = table.cloth.rollingResistanceMuR.coerceAtLeast(1e-4) * MotionPhysics.GRAVITY_M_S2
+        val nodes = ArrayList<MakeSpeedNode>(2 * SPEED_NODE_COUNT)
+        for (i in 0 until SPEED_NODE_COUNT) {
+            val speed = speedNodeSpeedMps(cueSpeedMps, i, speedErrorFraction)
+            val arrival = potArrivalSpeedMps(table, aim, speed, tip, toMouth) ?: continue
+            // Every line from the mouth line to the fall edge is at least the shelf deep: a ball that cannot roll that
+            // far dies on the shelf whatever its line, and a jaw contact only costs it more speed.
+            if (arrival * arrival <= 2.0 * shelfDeceleration * pocket.shelfDepthMeters) continue
+            val (lower, upper, upperShare) = PocketEntry.knotsFor(arrival)
+            for ((knot, share) in arrayOf(lower to 1.0 - upperShare, upper to upperShare)) {
+                if (knot < 0 || share <= 0.0) continue
+                val intervals = intervalsByKnot.getOrPut(knot) {
+                    val window = windows.at(aim.objectBallPos, pocket, radius, knot)
+                    directionalCueLineIntervals(aim, pocket, radius, cueBallRadiusMeters, window, otherBalls)
+                }
+                nodes += MakeSpeedNode(
+                    weight = SPEED_WEIGHTS[i] * share,
+                    speedMps = speed,
+                    arrivalSpeedMps = arrival,
+                    windowSpeedMps = PocketEntry.ARRIVAL_SPEED_KNOTS_MPS[knot],
+                    intervals = intervals,
+                )
+            }
+        }
+        return nodes
+    }
+
+    /**
+     * The make probability of a stroke whose [makeSpeedNodes] are [nodes] under the cue-line error
+     * [cueLineErrorStdRad]: the sum, over the nodes, of the weight times [cueLineIntervalMass], in `0..1`.
+     */
+    fun makeProbabilityOfNodes(nodes: List<MakeSpeedNode>, cueLineErrorStdRad: Double): Double {
+        var total = 0.0
+        for (node in nodes) total += node.weight * cueLineIntervalMass(node.intervals, cueLineErrorStdRad)
         return total.coerceIn(0.0, 1.0)
     }
 
     /**
      * Evaluates make probability ([makeProbability], with the other balls of [layout] narrowing the window), scratch
-     * probability and the cue-ball landing cloud for [aim] executed at [cueSpeedMps] with [tip] under [playerProfile]'s
-     * errors. [ShotUncertaintyResult.targetBallPotted] is true only when the nominal stroke reaches the target and pots
-     * it in [pocket].
+     * probability, the cue-ball landing cloud and what the cloud's misses are under the rules for [aim] executed at
+     * [cueSpeedMps] with [tip] under [playerProfile]'s errors. [ShotUncertaintyResult.targetBallPotted] is true only when
+     * the nominal stroke reaches the target and pots it in [pocket]. [legalFirstBallNumbers] and [ruleSet] are as for
+     * [evaluateShotUncertaintyIf].
      */
     fun evaluateShotUncertainty(
         layout: TableLayout,
@@ -535,16 +759,26 @@ object ExecutionErrorModel {
         cueSpeedMps: Double,
         tip: TipOffset,
         playerProfile: PlayerProfile = PlayerProfile(),
+        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
+        legalFirstBallNumbers: Set<Int>? = null,
+        ruleSet: RuleSet = RuleSet.WPA,
     ): ShotUncertaintyResult = evaluateShotUncertaintyIf(
         layout, targetBall, pocket, aim, cueSpeedMps, tip, playerProfile,
         keepNominal = { true },
         maxScratchProbability = Double.POSITIVE_INFINITY,
+        windows = windows,
+        legalFirstBallNumbers = legalFirstBallNumbers,
+        ruleSet = ruleSet,
     ) ?: error("Unreachable: no filter rejects the shot")
 
     /**
      * [evaluateShotUncertainty], stopping early with `null` when the nominal simulation fails [keepNominal] (checked
      * before the eight perturbed simulations are run) or once the scratch weight of the landing cloud reaches
      * [maxScratchProbability]. Every result it returns is the one [evaluateShotUncertainty] would return.
+     *
+     * [legalFirstBallNumbers] are the balls the rules allow the cue ball to meet first; a perturbed point whose cue line
+     * meets another ball before the target is then a wrong-ball-first miss. `null` leaves the first contact unjudged. The
+     * misses are read under [ruleSet].
      */
     internal fun evaluateShotUncertaintyIf(
         layout: TableLayout,
@@ -556,6 +790,9 @@ object ExecutionErrorModel {
         playerProfile: PlayerProfile,
         keepNominal: (PostShotTableSimulation) -> Boolean,
         maxScratchProbability: Double,
+        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
+        legalFirstBallNumbers: Set<Int>? = null,
+        ruleSet: RuleSet = RuleSet.WPA,
     ): ShotUncertaintyResult? {
         val table = layout.table
         val cueBallRadius = layout.cueBall()?.radiusMeters ?: table.ballRadiusMeters
@@ -587,6 +824,8 @@ object ExecutionErrorModel {
 
         val landingCloud = ArrayList<Vec2>(stencil.size)
         val scratchedAtPoint = ArrayList<Boolean>(stencil.size)
+        val missKinds = ArrayList<MissKind?>(stencil.size)
+        val cueBall = layout.cueBall()
         var nominalTrajectory: CueBallTrajectory? = null
         var nominalStop = aim.ghostBallCenter
         var weightedScratchProb = 0.0
@@ -613,18 +852,32 @@ object ExecutionErrorModel {
                 perturbedAimFor(aim, point.dAimRad + squirtChange, contactDist)
             }
 
-            val trajectory = when {
-                index == 0 -> nominalSimulation.cueBallTrajectory
+            val simulation = when {
+                index == 0 -> nominalSimulation
                 else -> TableCollisionSimulator.simulatePostImpact(
                     layout = layout,
                     targetBall = targetBall,
                     aim = perturbedAim,
                     cueSpeedMps = perturbedSpeed,
                     tip = perturbedTip,
-                ).cueBallTrajectory
+                )
             }
+            val trajectory = simulation.cueBallTrajectory
             if (index == 0) {
                 nominalTrajectory = trajectory
+            }
+            missKinds += if (pottedAsIntended(simulation, pocket)) {
+                null
+            } else {
+                val firstBall = if (index == 0 || legalFirstBallNumbers == null || cueBall == null) {
+                    null
+                } else {
+                    StrokeSampler.ballMetFirst(
+                        layout, cueBall, perturbedAim.aimDirection, targetBall.number, perturbedAim.cueToGhostDistanceMeters,
+                    )?.ball
+                }
+                val firstLegal = firstBall == null || legalFirstBallNumbers?.contains(firstBall.number) != false
+                LegalShotRules.missKind(simulation, table, firstLegal, ruleSet)
             }
 
             val rawStop = if (index == 0) {
@@ -676,6 +929,13 @@ object ExecutionErrorModel {
         val spreadRadius = max(1.96 * sqrt(rmsSq), meanLanding.distanceTo(nominalStop))
 
         val targetPottedNominally = pottedAsIntended(nominalSimulation, pocket)
+        var missWeight = 0.0
+        var foulWeight = 0.0
+        for ((i, kind) in missKinds.withIndex()) {
+            if (kind == null) continue
+            missWeight += stencil[i].weight
+            if (kind.isFoul) foulWeight += stencil[i].weight
+        }
 
         val makeProbability = makeProbability(
             table = table,
@@ -687,6 +947,7 @@ object ExecutionErrorModel {
             tip = tip,
             playerProfile = playerProfile,
             otherBalls = layout.balls,
+            windows = windows,
         )
 
         val resolvedNominal = nominalTrajectory ?: SpinPhysics.traceCueBallPathWithSpin(
@@ -708,6 +969,10 @@ object ExecutionErrorModel {
             nominalLandingPosition = nominalStop,
             targetBallPotted = targetPottedNominally,
             landingCloudScratched = scratchedAtPoint,
+            landingCloudMissKinds = missKinds,
+            foulOnMissProbability = if (missWeight > 0.0) (foulWeight / missWeight).coerceIn(0.0, 1.0) else null,
+            // The weights fall along the cloud's order, so its first miss is the nominal one or the heaviest.
+            nominalMissKind = missKinds.firstOrNull { it != null },
         )
     }
 

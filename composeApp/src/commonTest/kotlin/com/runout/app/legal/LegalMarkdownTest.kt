@@ -108,6 +108,12 @@ class LegalConfigTest {
     }
 
     @Test
+    fun effectiveDateIsSetAsYearMonthDay() {
+        val date = assertNotNull(LegalConfig.EFFECTIVE_DATE, "LegalConfig.EFFECTIVE_DATE is not set")
+        assertTrue(Regex("""\d{4}-\d{2}-\d{2}""").matches(date), "EFFECTIVE_DATE is not year-month-day: $date")
+    }
+
+    @Test
     fun termsAcceptanceIsOnlyCurrentForTheSameVersion() {
         assertFalse(isTermsAcceptanceCurrent(null, "2"))
         assertFalse(isTermsAcceptanceCurrent("1", "2"))
@@ -121,6 +127,28 @@ class LegalDocumentsTest {
         for (document in LegalDocument.entries) {
             assertTrue(document.text().isNotBlank(), "${document.path} is empty")
         }
+    }
+
+    @Test
+    fun noPlaceholderIsLeftInAnyDocumentAsShown() {
+        val placeholders = listOf(
+            LegalConfig.DEVELOPER_NAME_PLACEHOLDER,
+            LegalConfig.PROPRIETOR_LEGAL_NAME_PLACEHOLDER,
+            LegalConfig.EFFECTIVE_DATE_PLACEHOLDER,
+        )
+        for (document in LegalDocument.entries) {
+            val shown = document.text()
+            for (placeholder in placeholders) {
+                assertFalse(shown.contains(placeholder), "${document.path} still contains $placeholder")
+            }
+        }
+    }
+
+    @Test
+    fun termsAndPolicyShowTheEffectiveDate() {
+        val line = "**Effective date:** ${LegalConfig.EFFECTIVE_DATE}"
+        assertTrue(LegalDocument.TERMS_OF_USE.text().contains(line))
+        assertTrue(LegalDocument.PRIVACY_POLICY.text().contains(line))
     }
 
     @Test

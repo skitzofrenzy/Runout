@@ -618,6 +618,7 @@ fun GlossaryInfoButton(
     term: String,
     explanation: String,
     modifier: Modifier = Modifier,
+    contentDescription: String = "More information",
 ) {
     var open by remember { mutableStateOf(false) }
 
@@ -632,7 +633,7 @@ fun GlossaryInfoButton(
             icon = RunoutIcon.INFO,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp),
-            contentDescription = "More information",
+            contentDescription = contentDescription,
         )
     }
 

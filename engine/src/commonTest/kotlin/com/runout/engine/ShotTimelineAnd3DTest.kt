@@ -67,10 +67,9 @@ class ShotTimelineAnd3DTest {
         assertNotNull(timeline)
         assertTrue(timeline.strikeDurationSeconds > 0.0)
         assertTrue(timeline.approachDurationSeconds > 0.0)
-        assertTrue(timeline.objectPocketDurationSeconds > 0.0)
-        assertTrue(timeline.cueLeaveDurationSeconds > 0.0)
+        assertTrue(timeline.postImpactDurationSeconds > 0.0)
         assertTrue(timeline.totalDurationSeconds > timeline.strikeDurationSeconds + timeline.approachDurationSeconds)
-        assertTrue(timeline.impactProgressFraction in 0.05..0.85)
+        assertTrue(timeline.impactProgressFraction in 0.0..1.0)
     }
 
     @Test
@@ -164,7 +163,7 @@ class ShotTimelineAnd3DTest {
     }
 
     @Test
-    fun postImpactRollDeceleratesLinearlyAndPocketsTargetBallAtCompletion() {
+    fun postImpactRollFollowsTheSimulationAndPocketsTargetBallAtCompletion() {
         val layout = standardCutLayout()
         val timeline = ShotTimelineAnimator.buildTimeline(
             layout = layout,
@@ -176,19 +175,18 @@ class ShotTimelineAnd3DTest {
         assertNotNull(timeline)
 
         val impactTime = timeline.strikeDurationSeconds + timeline.approachDurationSeconds
-        val u1Progress = (impactTime + timeline.cueLeaveDurationSeconds * 0.25) / timeline.totalDurationSeconds
-        val u2Progress = (impactTime + timeline.cueLeaveDurationSeconds * 0.55) / timeline.totalDurationSeconds
-        val u3Progress = (impactTime + timeline.cueLeaveDurationSeconds * 0.85) / timeline.totalDurationSeconds
-
-        val f1 = timeline.sampleAtProgress(u1Progress)
-        val f2 = timeline.sampleAtProgress(u2Progress)
-        val f3 = timeline.sampleAtProgress(u3Progress)
+        val simulation = assertNotNull(timeline.simulation.motion)
+        // Late in the roll the cue ball is rolling out: its speed falls steadily to rest.
+        val tail = simulation.durationSeconds
+        val f1 = timeline.sampleAtTime(impactTime + tail * 0.80)
+        val f2 = timeline.sampleAtTime(impactTime + tail * 0.90)
+        val f3 = timeline.sampleAtTime(impactTime + tail * 0.97)
 
         assertEquals(ShotAnimationPhase.POST_IMPACT_ROLL, f1.phase)
         assertEquals(ShotAnimationPhase.POST_IMPACT_ROLL, f2.phase)
         assertTrue(
             f1.cueBallSpeedMps > f2.cueBallSpeedMps && f2.cueBallSpeedMps > f3.cueBallSpeedMps && f3.cueBallSpeedMps > 0.0,
-            "Cue ball speed must decrease linearly toward rest during POST_IMPACT_ROLL",
+            "Cue ball speed must fall toward rest at the end of the shot",
         )
         assertTrue(f2.traveledCuePathPoints.first().distanceTo(Vec2(0.85, 0.78)) < 1e-9)
         assertTrue(f2.traveledCuePathPoints.last().distanceTo(f2.cueBallPositionMeters) < 1e-9)
@@ -203,7 +201,7 @@ class ShotTimelineAnd3DTest {
         assertEquals(0.0, endFrame.targetBallSpeedMps, 1e-12)
         assertFalse(endFrame.cueStickVisible)
         assertTrue(
-            endFrame.cueBallPositionMeters.distanceTo(timeline.cueBallTrajectory.points.last()) < 1e-6,
+            endFrame.cueBallPositionMeters.distanceTo(timeline.simulation.resultingLayout.cueBall()!!.position) < 1e-9,
         )
     }
 

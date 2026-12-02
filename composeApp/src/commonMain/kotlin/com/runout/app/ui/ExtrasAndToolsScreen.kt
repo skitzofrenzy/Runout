@@ -7,6 +7,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -30,6 +34,10 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +46,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,12 +55,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.runout.app.tools.BreakAudioPreset
 import com.runout.app.tools.InteractiveTutorial
 import com.runout.app.tools.PlatformBreakAudioController
+import com.runout.app.tools.PoolFoulPrompt
 import com.runout.app.tools.PoolRaceScoreState
 import com.runout.app.tools.PracticeDrillSpec
 import com.runout.app.tools.PracticeLogEntry
@@ -71,6 +86,7 @@ import com.runout.engine.snooker.SnookerStrategyPlanner
 import com.runout.engine.snooker.SnookerTacticalMode
 import com.runout.engine.tools.BreakAudioEnvelopeResult
 import com.runout.engine.tools.BreakSpeedEstimate
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.round
 import kotlin.math.roundToInt
@@ -123,6 +139,7 @@ fun ExtrasAndToolsScreen(
     onLoadLayoutIntoPlanner: (TableLayout, GameRulesState) -> Unit,
     modifier: Modifier = Modifier,
     focusedDestination: ToolFocusDestination = ToolFocusDestination.ALL,
+    displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
 ) {
     var activeSection by remember(focusedDestination) {
         mutableStateOf(
@@ -204,7 +221,7 @@ fun ExtrasAndToolsScreen(
         }
 
         if (activeSection == ToolsSectionFilter.ALL || activeSection == ToolsSectionFilter.METER_AND_SCOREKEEPER) {
-            AcousticBreakAndMatchToolsCard(focusedDestination = focusedDestination)
+            AcousticBreakAndMatchToolsCard(focusedDestination = focusedDestination, displayMode = displayMode)
         }
     }
 }
@@ -1077,6 +1094,7 @@ private fun DrillItemCard(
 @Composable
 private fun AcousticBreakAndMatchToolsCard(
     focusedDestination: ToolFocusDestination = ToolFocusDestination.ALL,
+    displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
 ) {
     val audioController = remember { PlatformBreakAudioController() }
     val breakPresets = remember { TutorialsAndDrillsCatalog.sampleBreakAudioPresets() }
@@ -1132,6 +1150,7 @@ private fun AcousticBreakAndMatchToolsCard(
                 ScorekeeperSection(
                     raceState = raceState,
                     onUpdateRace = { raceState = it },
+                    displayMode = displayMode,
                     snookerP1Score = snookerP1Score,
                     snookerP2Score = snookerP2Score,
                     snookerActivePlayer = snookerActivePlayer,
@@ -1396,6 +1415,7 @@ private fun BreakEnvelopeCanvas(
 private fun ScorekeeperSection(
     raceState: PoolRaceScoreState,
     onUpdateRace: (PoolRaceScoreState) -> Unit,
+    displayMode: AppDisplayMode,
     snookerP1Score: Int,
     snookerP2Score: Int,
     snookerActivePlayer: Int,
@@ -1415,235 +1435,487 @@ private fun ScorekeeperSection(
             color = MaterialTheme.colorScheme.onSurface,
         )
 
-        // Pool Race Scorekeeper
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
+        PoolRaceCard(
+            raceState = raceState,
+            onUpdateRace = onUpdateRace,
+            displayMode = displayMode,
+        )
+
+        SnookerFrameCard(
+            p1Score = snookerP1Score,
+            p2Score = snookerP2Score,
+            activePlayer = snookerActivePlayer,
+            currentBreak = snookerCurrentBreak,
+            highBreak = snookerHighBreak,
+            onSelectStriker = onSelectStriker,
+            onPotPoints = onPotSnookerPoints,
+            onFoul = onSnookerFoul,
+            onEndBreak = onEndSnookerBreak,
+            onResetFrame = onResetSnookerFrame,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SnookerFrameCard(
+    p1Score: Int,
+    p2Score: Int,
+    activePlayer: Int,
+    currentBreak: Int,
+    highBreak: Int,
+    onSelectStriker: (Int) -> Unit,
+    onPotPoints: (Int) -> Unit,
+    onFoul: () -> Unit,
+    onEndBreak: () -> Unit,
+    onResetFrame: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Micro),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "${raceState.gameLabel} Race to ${raceState.raceTargetRacks}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    ToolsStatusBadge(
-                        text = raceState.hillStatusText,
-                        containerColor = if (raceState.isMatchComplete) {
-                            ToolsSuccessGreen.copy(alpha = 0.16f)
-                        } else {
-                            ToolsAccentCyan.copy(alpha = 0.16f)
-                        },
-                        contentColor = if (raceState.isMatchComplete) ToolsSuccessGreen else ToolsAccentCyan,
-                    )
-                }
+                // The end padding keeps a gap to the item beside it when both fit on one line.
+                Text(
+                    modifier = Modifier.padding(end = RunoutSpacing.Element),
+                    text = "Snooker Frame & Break Counter",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Break: $currentBreak (High: $highBreak)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ToolsWarningAmber,
+                )
+            }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    POOL_GAME_LABELS.forEach { label ->
-                        FilterChip(
-                            selected = raceState.gameLabel == label,
-                            onClick = { onUpdateRace(raceState.copy(gameLabel = label)) },
-                            label = { Text(label) },
-                        )
-                    }
-                    RACE_TARGET_OPTIONS.forEach { target ->
-                        FilterChip(
-                            selected = raceState.raceTargetRacks == target,
-                            onClick = { onUpdateRace(raceState.copy(raceTargetRacks = target)) },
-                            label = { Text("Race $target") },
-                        )
-                    }
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = activePlayer == 1,
+                    onClick = { onSelectStriker(1) },
+                    label = { Text("P1: $p1Score") },
+                    modifier = Modifier.weight(1f),
+                )
+                FilterChip(
+                    selected = activePlayer == 2,
+                    onClick = { onSelectStriker(2) },
+                    label = { Text("P2: $p2Score") },
+                    modifier = Modifier.weight(1f),
+                )
+            }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "${raceState.playerOneName}: ${raceState.playerOneRacks}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = raceState.leaderName?.let { "Leader: $it" } ?: "Tied",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "${raceState.playerTwoName}: ${raceState.playerTwoRacks}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = {
-                            onUpdateRace(raceState.copy(playerOneRacks = raceState.playerOneRacks + 1))
-                        },
-                    ) {
-                        Text("+1 Rack P1")
-                    }
-                    Button(
-                        onClick = {
-                            onUpdateRace(raceState.copy(playerTwoRacks = raceState.playerTwoRacks + 1))
-                        },
-                    ) {
-                        Text("+1 Rack P2")
-                    }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                SnookerBallType.entries.forEach { ballType ->
                     OutlinedButton(
-                        onClick = {
-                            onUpdateRace(
-                                raceState.copy(
-                                    playerOneRacks = (raceState.playerOneRacks - 1).coerceAtLeast(0),
-                                ),
-                            )
-                        },
+                        onClick = { onPotPoints(ballType.pointValue) },
                     ) {
-                        Text("-1 P1")
+                        SnookerBallDot(ballType = ballType, sizeDp = 10)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("+${ballType.pointValue} ${snookerBallName(ballType)}")
                     }
-                    OutlinedButton(
-                        onClick = {
-                            onUpdateRace(
-                                raceState.copy(
-                                    playerTwoRacks = (raceState.playerTwoRacks - 1).coerceAtLeast(0),
-                                ),
-                            )
-                        },
-                    ) {
-                        Text("-1 P2")
-                    }
-                    TextButton(
-                        onClick = {
-                            onUpdateRace(raceState.copy(playerOneRacks = 0, playerTwoRacks = 0))
-                        },
-                    ) {
-                        Text("Reset")
-                    }
+                }
+                OutlinedButton(
+                    onClick = onFoul,
+                ) {
+                    Text("+4 Foul", color = ToolsDangerCoral)
                 }
             }
-        }
 
-        // Snooker Break & Frame Counter
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                OutlinedButton(
+                    onClick = onEndBreak,
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Text(
-                        text = "Snooker Frame & Break Counter",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Break: $snookerCurrentBreak (High: $snookerHighBreak)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = ToolsWarningAmber,
-                    )
+                    Text("End Break / Switch")
                 }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                TextButton(
+                    onClick = onResetFrame,
                 ) {
-                    FilterChip(
-                        selected = snookerActivePlayer == 1,
-                        onClick = { onSelectStriker(1) },
-                        label = { Text("P1: $snookerP1Score") },
-                        modifier = Modifier.weight(1f),
-                    )
-                    FilterChip(
-                        selected = snookerActivePlayer == 2,
-                        onClick = { onSelectStriker(2) },
-                        label = { Text("P2: $snookerP2Score") },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    SnookerBallType.entries.forEach { ballType ->
-                        OutlinedButton(
-                            onClick = { onPotSnookerPoints(ballType.pointValue) },
-                        ) {
-                            SnookerBallDot(ballType = ballType, sizeDp = 10)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("+${ballType.pointValue} ${snookerBallName(ballType)}")
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = onSnookerFoul,
-                    ) {
-                        Text("+4 Foul", color = ToolsDangerCoral)
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = onEndSnookerBreak,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("End Break / Switch")
-                    }
-                    TextButton(
-                        onClick = onResetSnookerFrame,
-                    ) {
-                        Text("Reset Frame")
-                    }
+                    Text("Reset Frame")
                 }
             }
         }
     }
 }
 
+/** Content description of a player's Foul button, e.g. `Foul, Player 1`. */
+internal fun foulButtonDescription(playerName: String): String = "Foul, $playerName"
+
+/** Content description of a player's Legal shot button, e.g. `Legal shot, Player 1`. */
+internal fun legalShotButtonDescription(playerName: String): String = "Legal shot, $playerName"
+
+internal const val FOUL_COUNT_TAG_PREFIX = "foulCount"
+internal const val FOUL_PILL_TAG_PREFIX = "foulPill"
+
+internal const val FOUL_WARNING_CONFIRM = "Player warned"
+internal const val FOUL_UNDO = "Undo foul"
+
+internal fun foulCountTag(player: Int): String = "$FOUL_COUNT_TAG_PREFIX$player"
+
+internal fun foulPillTag(player: Int): String = "$FOUL_PILL_TAG_PREFIX$player"
+
+internal fun foulWarningTitle(playerName: String): String = "$playerName is on two fouls"
+
+internal fun foulWarningBody(playerName: String, displayMode: AppDisplayMode): String =
+    "Tell $playerName before their next shot: one more foul before a legal shot loses this rack." +
+        if (displayMode == AppDisplayMode.PRO) " (WPA 3.13)" else ""
+
+internal fun thirdFoulTitle(playerName: String): String = "Third foul: $playerName loses the rack"
+
+internal fun thirdFoulBody(
+    foulerName: String,
+    winnerName: String,
+    gameLabel: String,
+    displayMode: AppDisplayMode,
+): String {
+    val rules = if (gameLabel == "10-Ball") "WPA 3.13 and 6.10" else "WPA 3.13 and 5.8"
+    return "$foulerName has fouled three times in a row in this rack, after the warning. " +
+        "The rack goes to $winnerName." + if (displayMode == AppDisplayMode.PRO) " ($rules)" else ""
+}
+
+internal fun giveRackLabel(winnerName: String): String = "Give the rack to $winnerName"
+
+internal fun foulSnackbarMessage(playerName: String, count: Int): String = "Foul: $playerName · $count in a row"
+
+internal fun rackGivenMessage(winnerName: String): String = "Rack to $winnerName · fouls cleared"
+
+/** The line under the foul columns saying what the count does in the chosen game. */
+internal fun foulRuleNote(state: PoolRaceScoreState, displayMode: AppDisplayMode): String {
+    val base = if (state.hasThreeFoulRule) {
+        "Three fouls in a row lose the rack. Runout warns after the second."
+    } else {
+        "${state.gameLabel} has no three-foul rule: fouls are counted, with no warning."
+    }
+    return base + if (displayMode == AppDisplayMode.PRO) " (WPA 3.13)" else ""
+}
+
+/**
+ * The pool race card: score, game and race length, each player's fouls in a row, and the rack buttons.
+ * In 9-Ball and 10-Ball the card also opens the referee's warning and the third-foul prompt.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ShotClockSection(
+internal fun PoolRaceCard(
+    raceState: PoolRaceScoreState,
+    onUpdateRace: (PoolRaceScoreState) -> Unit,
+    modifier: Modifier = Modifier,
+    displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val latestState by rememberUpdatedState(raceState)
+
+    fun showNotice(message: String, undoFor: Int? = null) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = if (undoFor != null) "Undo" else null,
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed && undoFor != null) {
+                onUpdateRace(latestState.undoFoul(undoFor))
+            }
+        }
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Micro),
+            ) {
+                // The end padding keeps a gap to the item beside it when both fit on one line.
+                Text(
+                    modifier = Modifier.padding(end = RunoutSpacing.Element),
+                    text = "${raceState.gameLabel} Race to ${raceState.raceTargetRacks}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                ToolsStatusBadge(
+                    text = raceState.hillStatusText,
+                    containerColor = if (raceState.isMatchComplete) {
+                        ToolsSuccessGreen.copy(alpha = 0.16f)
+                    } else {
+                        ToolsAccentCyan.copy(alpha = 0.16f)
+                    },
+                    contentColor = if (raceState.isMatchComplete) ToolsSuccessGreen else ToolsAccentCyan,
+                )
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                POOL_GAME_LABELS.forEach { label ->
+                    FilterChip(
+                        selected = raceState.gameLabel == label,
+                        onClick = { onUpdateRace(raceState.withGame(label)) },
+                        label = { Text(label) },
+                    )
+                }
+                RACE_TARGET_OPTIONS.forEach { target ->
+                    FilterChip(
+                        selected = raceState.raceTargetRacks == target,
+                        onClick = { onUpdateRace(raceState.copy(raceTargetRacks = target)) },
+                        label = { Text("Race $target") },
+                    )
+                }
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "${raceState.playerOneName}: ${raceState.playerOneRacks}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = raceState.leaderName?.let { "Leader: $it" } ?: "Tied",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "${raceState.playerTwoName}: ${raceState.playerTwoRacks}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (player in 1..2) {
+                    FoulColumn(
+                        state = raceState,
+                        player = player,
+                        modifier = Modifier.weight(1f),
+                        onFoul = {
+                            val next = raceState.recordFoul(player)
+                            if (next != raceState) {
+                                onUpdateRace(next)
+                                if (next.foulPrompt == null) {
+                                    showNotice(
+                                        foulSnackbarMessage(raceState.nameOf(player), next.foulsOf(player)),
+                                        undoFor = player,
+                                    )
+                                }
+                            }
+                        },
+                        onLegalShot = { onUpdateRace(raceState.recordLegalShot(player)) },
+                    )
+                }
+            }
+
+            Text(
+                text = foulRuleNote(raceState, displayMode),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(onClick = { onUpdateRace(raceState.awardRack(toPlayer = 1)) }) {
+                    Text("+1 Rack P1")
+                }
+                Button(onClick = { onUpdateRace(raceState.awardRack(toPlayer = 2)) }) {
+                    Text("+1 Rack P2")
+                }
+                OutlinedButton(onClick = { onUpdateRace(raceState.removeRack(fromPlayer = 1)) }) {
+                    Text("-1 P1")
+                }
+                OutlinedButton(onClick = { onUpdateRace(raceState.removeRack(fromPlayer = 2)) }) {
+                    Text("-1 P2")
+                }
+                TextButton(onClick = { onUpdateRace(raceState.reset()) }) {
+                    Text("Reset")
+                }
+            }
+
+            SnackbarHost(hostState = snackbarHostState)
+        }
+    }
+
+    when (val prompt = raceState.foulPrompt) {
+        is PoolFoulPrompt.Warning -> {
+            val name = raceState.nameOf(prompt.player)
+            AlertDialog(
+                onDismissRequest = { onUpdateRace(raceState.acknowledgeWarning()) },
+                title = { Text(foulWarningTitle(name)) },
+                text = { Text(foulWarningBody(name, displayMode)) },
+                confirmButton = {
+                    TextButton(onClick = { onUpdateRace(raceState.acknowledgeWarning()) }) {
+                        Text(FOUL_WARNING_CONFIRM, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { onUpdateRace(raceState.undoPendingFoul()) }) {
+                        Text(FOUL_UNDO)
+                    }
+                },
+            )
+        }
+
+        is PoolFoulPrompt.ThirdFoul -> {
+            val fouler = raceState.nameOf(prompt.player)
+            val winner = raceState.nameOf(if (prompt.player == 1) 2 else 1)
+            AlertDialog(
+                onDismissRequest = { onUpdateRace(raceState.undoPendingFoul()) },
+                properties = DialogProperties(dismissOnClickOutside = false),
+                title = { Text(thirdFoulTitle(fouler)) },
+                text = { Text(thirdFoulBody(fouler, winner, raceState.gameLabel, displayMode)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            onUpdateRace(raceState.giveRackAfterThirdFoul())
+                            showNotice(rackGivenMessage(winner))
+                        },
+                    ) {
+                        Text(giveRackLabel(winner), color = ToolsDangerCoral, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { onUpdateRace(raceState.undoPendingFoul()) }) {
+                        Text(FOUL_UNDO)
+                    }
+                },
+            )
+        }
+
+        null -> Unit
+    }
+}
+
+/** One player's fouls in a row, the On two fouls pill, and the Foul and Legal shot buttons. */
+@Composable
+private fun FoulColumn(
+    state: PoolRaceScoreState,
+    player: Int,
+    onFoul: () -> Unit,
+    onLegalShot: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val name = state.nameOf(player)
+    val count = state.foulsOf(player)
+    val onTwo = state.hasThreeFoulRule && count >= PoolRaceScoreState.WARNING_FOULS
+
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = "Fouls in a row",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.heightIn(min = 28.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "$count",
+                modifier = Modifier.testTag(foulCountTag(player)),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (onTwo) {
+                Surface(
+                    modifier = Modifier.testTag(foulPillTag(player)),
+                    shape = RoundedCornerShape(8.dp),
+                    color = ToolsWarningAmber.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, ToolsWarningAmber.copy(alpha = 0.45f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RunoutVectorIcon(
+                            icon = RunoutIcon.INFO,
+                            tint = ToolsWarningAmber,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text = "On two fouls",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ToolsWarningAmber,
+                        )
+                    }
+                }
+            }
+        }
+        OutlinedButton(
+            onClick = onFoul,
+            enabled = !state.isMatchComplete,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics { contentDescription = foulButtonDescription(name) },
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = ToolsDangerCoral),
+        ) {
+            Text("Foul", maxLines = 1)
+        }
+        TextButton(
+            onClick = onLegalShot,
+            enabled = count > 0,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics { contentDescription = legalShotButtonDescription(name) },
+        ) {
+            Text("Legal shot", maxLines = 1)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ShotClockSection(
     shotClock: ShotClockLiveState,
     onUpdateClock: (ShotClockLiveState) -> Unit,
 ) {
@@ -1715,11 +1987,10 @@ private fun ShotClockSection(
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
                         onClick = { onUpdateClock(shotClock.tickOneSecond()) },
@@ -1749,11 +2020,10 @@ private fun ShotClockSection(
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
                         onClick = { onUpdateClock(shotClock.resetForNextShot(isBreakOrPushOut = false)) },

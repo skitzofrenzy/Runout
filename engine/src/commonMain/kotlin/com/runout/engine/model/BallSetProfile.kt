@@ -154,9 +154,12 @@ data class BallSetProfile(
             val hasPurple = BallPaletteColor.PURPLE in colors
             val hasBrown = BallPaletteColor.BROWN in colors
             val hasOrange = BallPaletteColor.ORANGE in colors
+            // Brown alone does not mean a TV set: the maroon 7 and 15 of a standard set read brown under bright light.
+            // With purple (the standard 4 and 12) and orange seen as well and no pink, the set is the standard one, whose
+            // maroon the brown matches closely enough.
             return when {
                 (hasPink && hasPurple) || (hasBrown && hasPurple && !hasOrange) -> broadcastBlackPool()
-                hasPink || hasBrown -> tvTournamentPool()
+                hasPink || (hasBrown && !hasPurple) -> tvTournamentPool()
                 else -> defaultProfile
             }
         }

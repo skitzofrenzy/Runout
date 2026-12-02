@@ -1,12 +1,14 @@
 package com.runout.app.tools
 
 import com.runout.app.rules.RulesRepository
+import com.runout.app.ui.stageMomentSeconds
 import com.runout.engine.model.EightBallGroup
 import com.runout.engine.model.GameRulesState
 import com.runout.engine.model.GameType
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.PocketId
 import com.runout.engine.model.TableSpec
+import com.runout.engine.physics.AimGeometry
 import com.runout.engine.physics.Camera3DOrbitSpec
 import com.runout.engine.physics.CueBallSpinPreset
 import com.runout.engine.physics.GhostBallAiming
@@ -14,6 +16,10 @@ import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.ShotTimelineAnimator
 import com.runout.engine.physics.TipOffset
 import com.runout.engine.planner.OneShotPlanner
+import com.runout.engine.profile.CutBand
+import com.runout.engine.profile.DistanceBand
+import com.runout.engine.profile.ShotClassifier
+import com.runout.engine.profile.TrainingFocus
 import com.runout.engine.snooker.SnookerBallType
 import com.runout.engine.snooker.SnookerScoreState
 import com.runout.engine.snooker.SnookerStrategyPlanner
@@ -71,9 +77,9 @@ class PracticeToolsAndTutorialsTest {
     }
 
     @Test
-    fun allDrillsProvideFiveScoredDrillsWithValidTargetsAndLayouts() {
+    fun allDrillsProvideElevenScoredDrillsWithValidTargetsAndLayouts() {
         val drills = TutorialsAndDrillsCatalog.allDrills()
-        assertEquals(5, drills.size, "Expected 5 scored drills")
+        assertEquals(11, drills.size, "Expected 11 scored drills")
         assertEquals(drills.size, drills.map { it.id }.distinct().size, "Drill IDs must be unique")
 
         val expectedTitles = listOf(
@@ -82,6 +88,12 @@ class PracticeToolsAndTutorialsTest {
             "Half-Ball Cut Accuracy",
             "9-Ball 4-Ball Ghost Runout",
             "Snooker Line-Up Break Builder",
+            "Thin-Cut Ladder",
+            "Long Straight Pot",
+            "Follow-Through Finish",
+            "Draw-Back Control",
+            "Side-Spin Cut",
+            "Rail Hugger",
         )
         assertEquals(expectedTitles, drills.map { it.title })
 
@@ -101,6 +113,74 @@ class PracticeToolsAndTutorialsTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun everyTrainingFocusHasAtLeastOneDrillAndEveryDrillTrainsSomething() {
+        val drills = TutorialsAndDrillsCatalog.allDrills()
+        for (focus in TrainingFocus.entries) {
+            assertTrue(drills.any { focus in it.focuses }, "No drill trains $focus")
+        }
+        for (drill in drills) {
+            assertTrue(drill.focuses.isNotEmpty(), "${drill.id} is not tagged with what it trains")
+        }
+        // The advisor reads the catalogue through these.
+        assertEquals(drills.map { it.id }, drills.map { it.toTrainingDrill().id })
+        assertEquals(drills.map { it.focuses }, drills.map { it.toTrainingDrill().focuses })
+    }
+
+    /** The aim of the 1-ball in [drillId] into [pocketId], on the drill's own table. */
+    private fun aimOfTheOneBall(drillId: String, pocketId: PocketId): AimGeometry {
+        val drill = TutorialsAndDrillsCatalog.allDrills().first { it.id == drillId }
+        val layout = drill.drillLayout
+        val cue = assertNotNull(layout.cueBall())
+        val target = assertNotNull(layout.ballByNumber(1))
+        val pocket = layout.table.pockets.first { it.id == pocketId }
+        return GhostBallAiming.computeAimGeometry(cue, target, pocket, layout.balls, table = layout.table)
+    }
+
+    private fun degrees(radians: Double): Double = kotlin.math.abs(radians) * 180.0 / kotlin.math.PI
+
+    @Test
+    fun theNewDrillsSetUpTheShotTheirFocusNames() {
+        // Thin cut: a cut of at least 40 degrees.
+        val thin = aimOfTheOneBall("drill-thin-cut-ladder", PocketId.FOOT_LEFT)
+        assertTrue(thin.isShotPlayable, "the thin cut must be playable")
+        assertTrue(degrees(thin.cutAngleRadians) in 40.0..65.0, "thin cut was ${degrees(thin.cutAngleRadians)} degrees")
+
+        // Long pot: straight in and two metres or more from cue ball to pocket.
+        val long = aimOfTheOneBall("drill-long-straight-pot", PocketId.FOOT_RIGHT)
+        assertTrue(long.isShotPlayable)
+        assertEquals(CutBand.FULL, ShotClassifier.cutBand(long.cutAngleRadians))
+        val longTotal = long.cueBallPos.distanceTo(long.objectBallPos) + long.objectToPocketDistanceMeters
+        assertEquals(DistanceBand.LONG, ShotClassifier.distanceBand(longTotal))
+
+        // Follow and draw: straight pots with room for the cue ball to travel.
+        for (id in listOf("drill-follow-through", "drill-draw-back")) {
+            val straight = aimOfTheOneBall(id, PocketId.FOOT_RIGHT)
+            assertTrue(straight.isShotPlayable, "$id must be playable")
+            assertEquals(CutBand.FULL, ShotClassifier.cutBand(straight.cutAngleRadians), id)
+        }
+
+        // Side spin: a cut into the side pocket.
+        val side = aimOfTheOneBall("drill-side-spin-cut", PocketId.SIDE_RIGHT)
+        assertTrue(side.isShotPlayable)
+        assertTrue(degrees(side.cutAngleRadians) in 22.5..45.0, "side-spin cut was ${degrees(side.cutAngleRadians)} degrees")
+
+        // Rail shot: the 1-ball is on the rail as the statistics count it.
+        val rail = aimOfTheOneBall("drill-rail-hugger", PocketId.FOOT_LEFT)
+        assertTrue(rail.isShotPlayable)
+        val layout = TutorialsAndDrillsCatalog.allDrills().first { it.id == "drill-rail-hugger" }.drillLayout
+        val oneBall = assertNotNull(layout.ballByNumber(1))
+        assertTrue(
+            ShotClassifier.isAlongRail(
+                oneBall.position.x,
+                oneBall.position.y,
+                layout.table.lengthMeters,
+                layout.table.widthMeters,
+                layout.table.ballRadiusMeters,
+            ),
+        )
     }
 
     @Test
@@ -392,7 +472,7 @@ class PracticeToolsAndTutorialsTest {
         )
 
         val allRuleEntries = RulesRepository.allEntries
-        assertEquals(20, allRuleEntries.size, "Expected 20 rule entries in RulesRepository")
+        assertEquals(39, allRuleEntries.size, "Expected 39 rule entries in RulesRepository")
         for (entry in allRuleEntries) {
             assertTrue(
                 entry.exampleScenario.isNotBlank(),
@@ -401,9 +481,11 @@ class PracticeToolsAndTutorialsTest {
         }
     }
 
+    /** Scenarios whose simulated object ball does not drop into the pocket aimed at (a safety, not a pot). */
+    private val scenariosWhereTheSimulatedTargetDoesNotDrop = setOf("walkthrough-8ball-legal-safety-rail-rule")
+
     @Test
     fun walkthroughsAndTutorialsHaveVisualStagesAndValid3DTimelines() {
-        val profile = PlayerProfile()
         val walkthroughs = TutorialsAndDrillsCatalog.eightBallWalkthroughs()
         val tutorials = TutorialsAndDrillsCatalog.allTutorials()
         assertEquals(6, walkthroughs.size)
@@ -422,7 +504,7 @@ class PracticeToolsAndTutorialsTest {
             targetBallNumber: Int,
             pocketId: PocketId,
             tipOffset: TipOffset,
-            speedScale: Int,
+            speedUnits: Double,
         ) {
             assertEquals(4, stages.size, "$id must define 4 visualStages")
             assertEquals(listOf(1, 2, 3, 4), stages.map { it.stageNumber }, "$id stage numbers must be 1..4")
@@ -433,7 +515,7 @@ class PracticeToolsAndTutorialsTest {
                 assertTrue(stage.frameProgress in 0.0..1.0, "$id stage ${stage.stageNumber} frameProgress out of bounds")
             }
 
-            val cueSpeedMps = profile.speedForScale(speedScale)
+            val cueSpeedMps = PlayerProfile.speedForUnits(speedUnits)
             val timeline = ShotTimelineAnimator.buildTimeline(
                 layout = layout,
                 targetBallNumber = targetBallNumber,
@@ -447,7 +529,8 @@ class PracticeToolsAndTutorialsTest {
             val behindCue = Camera3DOrbitSpec.behindCueView(timeline.compensatedAim.geometricAim.aimDirection)
             val allCameras = cameras + behindCue
 
-            val sampleProgresses = stages.map { it.frameProgress } + timeline.impactProgressFraction
+            val sampleProgresses = stages.map { timeline.progressAtTime(stageMomentSeconds(timeline, it)) } +
+                stages.map { it.frameProgress } + timeline.impactProgressFraction
             for (progress in sampleProgresses) {
                 val frame = timeline.sampleAtProgress(progress)
                 assertTrue(frame.timestampSeconds.isFinite())
@@ -498,10 +581,18 @@ class PracticeToolsAndTutorialsTest {
             val startFrame = timeline.sampleAtProgress(0.0)
             assertTrue(startFrame.cueStickVisible, "$id frame 0.0 should show cue stick")
             val endFrame = timeline.sampleAtProgress(1.0)
-            assertTrue(
+            // The animation shows what the simulation computes: the target drops exactly when the simulation drops it.
+            assertEquals(
+                timeline.targetPocketedIn != null,
                 targetBallNumber in endFrame.pocketedBallNumbers,
-                "$id frame 1.0 should pocket target ball #$targetBallNumber",
+                "$id frame 1.0 should show the simulated fate of target ball #$targetBallNumber",
             )
+            if (id !in scenariosWhereTheSimulatedTargetDoesNotDrop) {
+                assertTrue(
+                    timeline.targetPottedInAimedPocket,
+                    "$id frame 1.0 should pocket target ball #$targetBallNumber in the pocket aimed at",
+                )
+            }
             assertEquals(0.0, endFrame.cueBallSpeedMps, 1e-6)
         }
 
@@ -513,7 +604,7 @@ class PracticeToolsAndTutorialsTest {
                 targetBallNumber = w.primaryTargetBallNumber,
                 pocketId = w.primaryPocketId,
                 tipOffset = w.recommendedTipOffset,
-                speedScale = w.recommendedSpeedScale,
+                speedUnits = w.recommendedSpeedScale,
             )
         }
         for (t in tutorials) {
@@ -524,7 +615,7 @@ class PracticeToolsAndTutorialsTest {
                 targetBallNumber = t.primaryTargetBallNumber,
                 pocketId = t.primaryPocketId,
                 tipOffset = t.recommendedTipOffset,
-                speedScale = t.recommendedSpeedScale,
+                speedUnits = t.recommendedSpeedScale,
             )
         }
     }
@@ -533,13 +624,12 @@ class PracticeToolsAndTutorialsTest {
     fun spinLessonsUseTheTipThatGivesTheirStateAtTheObjectBall() {
         val tutorials = TutorialsAndDrillsCatalog.allTutorials().associateBy { it.id }
         val walkthroughs = TutorialsAndDrillsCatalog.eightBallWalkthroughs().associateBy { it.id }
-        val profile = PlayerProfile()
 
         fun impactState(
             layout: com.runout.engine.model.TableLayout,
             targetBallNumber: Int,
             pocketId: PocketId,
-            speedScale: Int,
+            speedUnits: Double,
             tip: TipOffset,
         ): SpinPhysics.ImpactSpinState {
             val cue = assertNotNull(layout.cueBall())
@@ -552,7 +642,7 @@ class PracticeToolsAndTutorialsTest {
                 table = layout.table,
             )
             return SpinPhysics.computePreImpactCueState(
-                cueSpeedMps = profile.speedForScale(speedScale),
+                cueSpeedMps = PlayerProfile.speedForUnits(speedUnits),
                 tip = tip,
                 cueToGhostDistanceMeters = aim.cueToGhostDistanceMeters,
                 table = layout.table,

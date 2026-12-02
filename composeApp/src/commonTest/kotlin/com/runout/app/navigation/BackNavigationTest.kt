@@ -2,6 +2,8 @@ package com.runout.app.navigation
 
 import com.runout.app.legal.LegalDocument
 import com.runout.app.tools.TutorialsAndDrillsCatalog
+import com.runout.engine.model.TableLayout
+import com.runout.engine.model.TableSpec
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -17,7 +19,10 @@ class BackNavigationTest {
         ActiveRoute.ScorekeeperAndClock,
         ActiveRoute.PlayerProfileAndBallSet,
         ActiveRoute.AboutLegal,
+        ActiveRoute.Defaults,
+        ActiveRoute.PlayerStats,
         ActiveRoute.WhatsNew(fromAbout = false),
+        ActiveRoute.DrillGuide(DrillGuideSource.CurrentPlan),
     )
 
     private fun back(
@@ -26,6 +31,7 @@ class BackNavigationTest {
         fullscreen: Boolean = false,
         drawer: Boolean = false,
         sheet: Boolean = false,
+        guideStep: DrillGuideStep = DrillGuideStep.PHOTO,
     ): BackAction = backActionFor(
         BackContext(
             route = route,
@@ -33,6 +39,7 @@ class BackNavigationTest {
             isFullscreenTableShowing = fullscreen,
             isDrawerOpen = drawer,
             isSheetOpen = sheet,
+            drillGuideStep = guideStep,
         ),
     )
 
@@ -97,6 +104,79 @@ class BackNavigationTest {
         assertEquals(
             BackAction.Navigate(ActiveRoute.MainTab(PrimaryTab.LEARN)),
             back(ActiveRoute.AboutLegal, from = PrimaryTab.LEARN),
+        )
+    }
+
+    @Test
+    fun backFromDefaultsReturnsToTheTabItWasOpenedFromAndASheetOrDrawerClosesFirst() {
+        for (opener in PrimaryTab.entries) {
+            assertEquals(
+                BackAction.Navigate(ActiveRoute.MainTab(opener)),
+                back(ActiveRoute.Defaults, from = opener),
+                "Back from Defaults opened from $opener",
+            )
+        }
+        assertEquals(BackAction.CloseDrawer, back(ActiveRoute.Defaults, from = PrimaryTab.PLAN, drawer = true))
+        assertEquals(BackAction.CloseSheet, back(ActiveRoute.Defaults, from = PrimaryTab.PLAN, sheet = true))
+    }
+
+    @Test
+    fun backFromMyStatsReturnsToTheTabItWasOpenedFromAndADrawerClosesFirst() {
+        for (opener in PrimaryTab.entries) {
+            assertEquals(
+                BackAction.Navigate(ActiveRoute.MainTab(opener)),
+                back(ActiveRoute.PlayerStats, from = opener),
+                "Back from My Stats & Training opened from $opener",
+            )
+        }
+        assertEquals(BackAction.CloseDrawer, back(ActiveRoute.PlayerStats, from = PrimaryTab.HOME, drawer = true))
+        assertEquals(BackAction.CloseSheet, back(ActiveRoute.PlayerStats, from = PrimaryTab.HOME, sheet = true))
+    }
+
+    @Test
+    fun theDrillGuideStepsBackFromGuideToCornersToPhotoThenLeavesForTheTabItWasOpenedFrom() {
+        val guide = ActiveRoute.DrillGuide(DrillGuideSource.Drill("drill-stop-shot"))
+        assertEquals(BackAction.DrillGuideStepBack, back(guide, from = PrimaryTab.LEARN, guideStep = DrillGuideStep.GUIDE))
+        assertEquals(BackAction.DrillGuideStepBack, back(guide, from = PrimaryTab.LEARN, guideStep = DrillGuideStep.CORNERS))
+        assertEquals(
+            BackAction.Navigate(ActiveRoute.MainTab(PrimaryTab.LEARN)),
+            back(guide, from = PrimaryTab.LEARN, guideStep = DrillGuideStep.PHOTO),
+        )
+    }
+
+    @Test
+    fun theDrillGuideRouteWorksForEverySourceAndAnOpenSheetOrDrawerClosesBeforeAStepIsTaken() {
+        val sources = listOf(
+            DrillGuideSource.Drill("drill-lag-speed"),
+            DrillGuideSource.CurrentPlan,
+            DrillGuideSource.Layout(layout = TableLayout(TableSpec.nineFootPool(), emptyList()), aim = null, title = "Shot"),
+        )
+        for (source in sources) {
+            val guide = ActiveRoute.DrillGuide(source)
+            assertEquals(BackAction.DrillGuideStepBack, back(guide, guideStep = DrillGuideStep.GUIDE))
+            assertEquals(BackAction.CloseSheet, back(guide, guideStep = DrillGuideStep.GUIDE, sheet = true))
+            assertEquals(BackAction.CloseDrawer, back(guide, guideStep = DrillGuideStep.CORNERS, drawer = true))
+        }
+    }
+
+    @Test
+    fun walkingBackThroughTheDrillGuideTakesOneStepAtATimeThenReturnsToThePlanTab() {
+        var step = DrillGuideStep.GUIDE
+        val actions = mutableListOf<BackAction>()
+        repeat(3) {
+            val action = back(ActiveRoute.DrillGuide(DrillGuideSource.CurrentPlan), from = PrimaryTab.PLAN, guideStep = step)
+            actions += action
+            if (action == BackAction.DrillGuideStepBack) {
+                step = DrillGuideStep.entries[step.ordinal - 1]
+            }
+        }
+        assertEquals(
+            listOf(
+                BackAction.DrillGuideStepBack,
+                BackAction.DrillGuideStepBack,
+                BackAction.Navigate(ActiveRoute.MainTab(PrimaryTab.PLAN)),
+            ),
+            actions,
         )
     }
 

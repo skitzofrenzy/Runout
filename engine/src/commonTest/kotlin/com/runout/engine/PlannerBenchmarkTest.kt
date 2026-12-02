@@ -9,8 +9,16 @@ import com.runout.engine.model.GameRulesState
 import com.runout.engine.model.GameType
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.TableLayout
+import com.runout.engine.planner.FallbackKind
+import com.runout.engine.planner.FallbackShotAdvisor
 import com.runout.engine.planner.MultiShotPlanner
+import com.runout.engine.planner.RePlanPolicy
+import com.runout.engine.planner.RestTargetSolver
 import com.runout.engine.planner.RollingRunoutPlanner
+import com.runout.engine.planner.RunoutOdds
+import com.runout.engine.planner.RunoutPlan
+import kotlin.math.abs
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -27,6 +35,7 @@ class PlannerBenchmarkTest {
 
     private val table = PlannerScenarios.table
     private val nineBall = GameRulesState(GameType.NINE_BALL)
+    private val tenBall = GameRulesState(GameType.TEN_BALL)
     private val openEight = GameRulesState(GameType.EIGHT_BALL, EightBallGroup.OPEN)
     private val solids = PlannerScenarios.solids
 
@@ -175,5 +184,278 @@ class PlannerBenchmarkTest {
         )
         assertEquals(racks.size, result.rackCount)
         assertTrue(result.beamPlannerRunoutRate in 0.0..1.0 && result.greedyBaselineRunoutRate in 0.0..1.0)
+    }
+
+    /** Deterministic 10-ball rack: cue ball and balls 1-10 inside the 15 cm margin, at least 4R apart. */
+    private fun tenBallRack(seed: Int): TableLayout {
+        val random = Random(seed)
+        val r = table.ballRadiusMeters
+        val minDistance = 4.0 * r
+        val placed = ArrayList<Ball>(11)
+        for (number in 0..10) {
+            while (true) {
+                val position = Vec2(
+                    random.nextDouble(0.15, table.lengthMeters - 0.15),
+                    random.nextDouble(0.15, table.widthMeters - 0.15),
+                )
+                if (placed.none { it.position.distanceTo(position) < minDistance }) {
+                    placed += Ball(number = number, position = position, radiusMeters = r)
+                    break
+                }
+            }
+        }
+        return TableLayout(table, placed)
+    }
+
+    private data class WholeRackRun(
+        val totalMs: Long,
+        val advances: Int,
+        val maxAdvanceMs: Long,
+        val isRackComplete: Boolean,
+    )
+
+    private fun runWholeTenBallRack(layout: TableLayout, profile: PlayerProfile, label: String): WholeRackRun {
+        val totalStart = TimeSource.Monotonic.markNow()
+        var state = RollingRunoutPlanner.start(layout, tenBall, profile, horizon = 5)
+        state.window?.let { window ->
+            assertPlanInvariants(window, layout, tenBall, "$label whole-rack start: ${describe(window)}")
+        }
+        var advances = 0
+        var maxAdvanceMs = 0L
+        while (state.canAdvance && advances < 12) {
+            val stepStart = TimeSource.Monotonic.markNow()
+            state = RollingRunoutPlanner.acceptAndAdvance(state)
+            val stepMs = stepStart.elapsedNow().inWholeMilliseconds
+            if (stepMs > maxAdvanceMs) maxAdvanceMs = stepMs
+            advances++
+        }
+        val totalMs = totalStart.elapsedNow().inWholeMilliseconds
+        return WholeRackRun(
+            totalMs = totalMs,
+            advances = advances,
+            maxAdvanceMs = maxAdvanceMs,
+            isRackComplete = state.isRackComplete,
+        )
+    }
+
+    private fun medianLong(values: List<Long>): Long {
+        val sorted = values.sorted()
+        return sorted[sorted.size / 2]
+    }
+
+    @Test
+    fun reportsTenBallAndFullRackWallTime() {
+        val profile = PlayerProfile()
+        val totalRacks = 8
+        var skipped = 0
+        val h1All = ArrayList<Long>()
+        val h3All = ArrayList<Long>()
+        val h5All = ArrayList<Long>()
+        val deepAll = ArrayList<Long>()
+        val wholeAll = ArrayList<Long>()
+        val maxAdvanceAll = ArrayList<Long>()
+        var completeCount = 0
+
+        for (rackIndex in 1..totalRacks) {
+            val seed = 1000 + rackIndex
+            val layout = tenBallRack(seed)
+            val probe = MultiShotPlanner.planRunout(layout, tenBall, profile, horizonShots = 1)
+            if (probe.isEmpty()) {
+                skipped++
+                continue
+            }
+
+            var lastPlans: List<RunoutPlan> = emptyList()
+            val h1Ms = medianMillis(3, warmUp = 1) {
+                lastPlans = MultiShotPlanner.planRunout(layout, tenBall, profile, horizonShots = 1)
+            }
+            assertTrue(lastPlans.isNotEmpty(), "rack $rackIndex h1 has a plan")
+            for (plan in lastPlans) assertPlanInvariants(plan, layout, tenBall, "rack $rackIndex h1: ${describe(plan)}")
+
+            val h3Ms = medianMillis(3, warmUp = 1) {
+                lastPlans = MultiShotPlanner.planRunout(layout, tenBall, profile, horizonShots = 3)
+            }
+            assertTrue(lastPlans.isNotEmpty(), "rack $rackIndex h3 has a plan")
+            for (plan in lastPlans) assertPlanInvariants(plan, layout, tenBall, "rack $rackIndex h3: ${describe(plan)}")
+
+            val h5Ms = medianMillis(3, warmUp = 1) {
+                lastPlans = MultiShotPlanner.planRunout(layout, tenBall, profile, horizonShots = 5)
+            }
+            assertTrue(lastPlans.isNotEmpty(), "rack $rackIndex h5 has a plan")
+            for (plan in lastPlans) assertPlanInvariants(plan, layout, tenBall, "rack $rackIndex h5: ${describe(plan)}")
+
+            val deepMs = medianMillis(3, warmUp = 1) {
+                lastPlans = MultiShotPlanner.planRunout(layout, tenBall, profile, deepAnalysis = true)
+            }
+            assertTrue(lastPlans.isNotEmpty(), "rack $rackIndex deep has a plan")
+            for (plan in lastPlans) assertPlanInvariants(plan, layout, tenBall, "rack $rackIndex deep: ${describe(plan)}")
+
+            // Whole rack: warm-up once, then take the median of 3 runs.
+            runWholeTenBallRack(layout, profile, "rack $rackIndex")
+            val wholeRuns = (1..3).map { runWholeTenBallRack(layout, profile, "rack $rackIndex") }
+            val wholeTotalMs = medianLong(wholeRuns.map { it.totalMs })
+            val wholeMaxAdvanceMs = medianLong(wholeRuns.map { it.maxAdvanceMs })
+            val finalWhole = wholeRuns.last()
+            val objectBallCount = layout.objectBalls().size
+            assertTrue(
+                finalWhole.advances <= objectBallCount,
+                "rack $rackIndex advanced ${finalWhole.advances} times, exceeding $objectBallCount object balls",
+            )
+
+            h1All += h1Ms
+            h3All += h3Ms
+            h5All += h5Ms
+            deepAll += deepMs
+            wholeAll += wholeTotalMs
+            maxAdvanceAll += wholeMaxAdvanceMs
+            if (finalWhole.isRackComplete) completeCount++
+
+            println(
+                "benchmark: ten-ball rack $rackIndex (seed $seed): " +
+                    "h1=${h1Ms}ms h3=${h3Ms}ms h5=${h5Ms}ms deep=${deepMs}ms " +
+                    "whole=${wholeTotalMs}ms (advances=${finalWhole.advances} maxAdvance=${wholeMaxAdvanceMs}ms complete=${finalWhole.isRackComplete})",
+            )
+        }
+
+        val measured = totalRacks - skipped
+        assertTrue(measured > 0, "At least one 10-ball rack had a direct pot on the 1")
+        println(
+            "benchmark: ten-ball summary ($measured/$totalRacks racks, skipped=$skipped): " +
+                "median ms h1=${medianLong(h1All)} h3=${medianLong(h3All)} h5=${medianLong(h5All)} " +
+                "deep=${medianLong(deepAll)} whole=${medianLong(wholeAll)} maxAdvance=${medianLong(maxAdvanceAll)} " +
+                "complete=$completeCount/$measured",
+        )
+    }
+
+    /**
+     * The stroke solver for a chosen stopping spot, on the ten-ball racks of [reportsTenBallAndFullRackWallTime]: for each
+     * rack with a direct pot on the 1, the planner's first shot, and a target 0.30 m from where that shot leaves the cue
+     * ball, toward the middle of the table. Prints the table simulations and the median milliseconds of one solve.
+     * Timings are printed, not asserted.
+     */
+    @Test
+    fun reportsRestTargetSolveCost() {
+        val profile = PlayerProfile()
+        val centre = Vec2(table.lengthMeters / 2.0, table.widthMeters / 2.0)
+        val simulations = ArrayList<Int>()
+        val millis = ArrayList<Long>()
+        var skipped = 0
+        for (rackIndex in 1..8) {
+            val layout = tenBallRack(1000 + rackIndex)
+            val step = MultiShotPlanner.planRunout(layout, tenBall, profile, horizonShots = 1).firstOrNull()?.steps?.first()
+            if (step == null) {
+                skipped++
+                continue
+            }
+            val planned = PlannerScenarios.landing(step)
+            val toCentre = centre - planned
+            val target = if (toCentre.length() < 1e-6) planned else planned + toCentre.normalized() * 0.30
+            var result = RestTargetSolver.solve(layout, tenBall, profile, step, target)
+            val ms = medianMillis(5, warmUp = 2) { result = RestTargetSolver.solve(layout, tenBall, profile, step, target) }
+            assertTrue(result.candidates.isNotEmpty() && !result.stopped, "rack $rackIndex has a stroke to the spot")
+            simulations += result.simulations
+            millis += ms
+            println(
+                "benchmark: rest-target solve, ten-ball rack $rackIndex: ${result.simulations} simulations, ${ms}ms, " +
+                    "${result.candidates.size} strokes, best miss ${"%.3f".format(result.candidates.first().missMeters)} m (reachable=${result.reachable})",
+            )
+        }
+        assertTrue(millis.isNotEmpty(), "At least one 10-ball rack had a direct pot on the 1")
+        println(
+            "benchmark: rest-target solve summary (${millis.size}/8 racks, skipped=$skipped): " +
+                "median ${medianLong(simulations.map { it.toLong() })} simulations, median ms per solve=${medianLong(millis)} (max ${millis.max()})",
+        )
+    }
+
+    /**
+     * The run-out chances on the ten-ball racks of [reportsTenBallAndFullRackWallTime]: for each rack the whole-rack plan's
+     * nominal chance and position-aware estimate (with the time the estimate takes), and the simulated rate of 100 racks
+     * played one thread with each re-planning policy (rate, standard error, time). The summary gives the mean absolute
+     * difference between the estimate and each policy's rate, and the policy timings against the 10 s budget.
+     * Timings are printed, not asserted.
+     */
+    @Test
+    fun reportsRunoutOddsOnTenBallRacks() {
+        val profile = PlayerProfile()
+        val diffRank = ArrayList<Double>()
+        val diffLookahead = ArrayList<Double>()
+        val diffNominalRank = ArrayList<Double>()
+        val diffNominalLookahead = ArrayList<Double>()
+        val msRank = ArrayList<Long>()
+        val msLookahead = ArrayList<Long>()
+        val msEstimate = ArrayList<Long>()
+        val msPerShotEstimate = ArrayList<Double>()
+        var skipped = 0
+        // Warm the code (and the JIT) up before anything is timed.
+        for (policy in RePlanPolicy.entries) RunoutOdds.simulate(tenBallRack(1001), tenBall, profile, 10, seed = 1L, policy = policy)
+        for (rackIndex in 1..8) {
+            val layout = tenBallRack(1000 + rackIndex)
+            if (MultiShotPlanner.planRunout(layout, tenBall, profile, horizonShots = 1).isEmpty()) {
+                skipped++
+                continue
+            }
+            var state = RollingRunoutPlanner.start(layout, tenBall, profile, fullRack = true)
+            while (!state.windowComplete) state = RollingRunoutPlanner.extendWindow(state, maxNewSteps = 5)
+            val estimateStart = TimeSource.Monotonic.markNow()
+            val estimate = RunoutOdds.estimateWindow(state) ?: continue
+            val estimateMs = estimateStart.elapsedNow().inWholeMilliseconds
+            assertTrue(estimate.positionAware in 0.0..1.0 && estimate.nominal in 0.0..1.0)
+
+            val rankStart = TimeSource.Monotonic.markNow()
+            val rank = RunoutOdds.simulate(layout, tenBall, profile, 100, seed = 500L + rackIndex, policy = RePlanPolicy.RANK_SHOTS)
+            val rankMs = rankStart.elapsedNow().inWholeMilliseconds
+            val lookStart = TimeSource.Monotonic.markNow()
+            val look = RunoutOdds.simulate(layout, tenBall, profile, 100, seed = 500L + rackIndex, policy = RePlanPolicy.ONE_SHOT_LOOKAHEAD)
+            val lookMs = lookStart.elapsedNow().inWholeMilliseconds
+            assertTrue(rank.rate in 0.0..1.0 && look.rate in 0.0..1.0)
+
+            diffRank += abs(estimate.positionAware - rank.rate)
+            diffLookahead += abs(estimate.positionAware - look.rate)
+            diffNominalRank += abs(estimate.nominal - rank.rate)
+            diffNominalLookahead += abs(estimate.nominal - look.rate)
+            msRank += rankMs
+            msLookahead += lookMs
+            msEstimate += estimateMs
+            msPerShotEstimate += estimateMs.toDouble() / estimate.shotsCovered
+            println(
+                "benchmark: run-out odds, ten-ball rack $rackIndex: ${estimate.shotsCovered} shots (whole rack=${estimate.coversWholeRack}) " +
+                    "nominal=${"%.3f".format(estimate.nominal)} aware=${"%.3f".format(estimate.positionAware)} (${estimateMs}ms) | " +
+                    "rank rate=${"%.2f".format(rank.rate)}+-${"%.2f".format(rank.standardError)} ${rankMs}ms | " +
+                    "lookahead rate=${"%.2f".format(look.rate)}+-${"%.2f".format(look.standardError)} ${lookMs}ms",
+            )
+        }
+        val measured = diffRank.size
+        assertTrue(measured > 0, "At least one 10-ball rack had a direct pot on the 1")
+        println(
+            "benchmark: run-out odds summary ($measured/8 racks, skipped=$skipped): mean |aware - rate| rank=${"%.3f".format(diffRank.average())} " +
+                "lookahead=${"%.3f".format(diffLookahead.average())}; mean |nominal - rate| rank=${"%.3f".format(diffNominalRank.average())} " +
+                "lookahead=${"%.3f".format(diffNominalLookahead.average())}; median ms for 100 trials rank=${medianLong(msRank)} " +
+                "lookahead=${medianLong(msLookahead)} (max ${msLookahead.max()}); estimate median ms=${medianLong(msEstimate)} " +
+                "(${"%.1f".format(msPerShotEstimate.average())} ms per shot)",
+        )
+    }
+
+    /**
+     * The cost of the safety success: the advisor's own time on a table whose advice is a safety (it now includes the
+     * sampled executions), and the sampled executions alone, 32 of them. Timings are printed, not asserted.
+     */
+    @Test
+    fun reportsSafetySuccessCost() {
+        val profile = PlayerProfile()
+        val r = table.ballRadiusMeters
+        val safetyTable = TableLayout(
+            table,
+            listOf(
+                Ball(0, Vec2(1.1747, 0.9394), r), Ball(1, Vec2(1.0221, r + 0.001), r), Ball(9, Vec2(1.0651, 0.5013), r),
+            ),
+        )
+        val advice = FallbackShotAdvisor.advise(safetyTable, nineBall, profile)
+        assertTrue(advice != null && advice.kind == FallbackKind.SAFETY && advice.safetySuccess != null)
+        val adviceMs = medianMillis(5) { FallbackShotAdvisor.advise(safetyTable, nineBall, profile) }
+        val successMs = medianMillis(9) { RunoutOdds.safetySuccess(advice!!, safetyTable, nineBall, profile, seed = 1L) }
+        println(
+            "benchmark: safety success on a hidden-ball table: advisor median ${adviceMs}ms in all, " +
+                "32 sampled executions median ${successMs}ms (${advice!!.safetySuccess})",
+        )
     }
 }

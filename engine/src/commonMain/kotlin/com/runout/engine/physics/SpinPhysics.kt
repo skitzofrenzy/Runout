@@ -6,6 +6,7 @@ import com.runout.engine.model.PocketId
 import com.runout.engine.model.PocketSpec
 import com.runout.engine.model.ShaftType
 import com.runout.engine.model.TableSpec
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -14,6 +15,7 @@ import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tan
 
 typealias GhostBallAim = AimGeometry
 typealias CueBallTrajectory = TrajectoryPath
@@ -28,14 +30,28 @@ val TrajectoryPath.scratchPocketId: PocketId?
  * - [verticalRatio]: negative = draw (below centre), `0.0` = centre ball, positive = follow (above centre),
  *   normalized by `R`. This is where the tip meets the ball; the spin the cue ball has when it reaches the object
  *   ball also depends on speed and distance, see [SpinPhysics.computePreImpactCueState].
- * - [elevationRadians]: cue butt elevation in radians (default ~3 degrees).
+ * - [elevationRadians]: cue butt elevation in radians (default 3 degrees, [DEFAULT_ELEVATION_RADIANS]).
+ *
+ * Both offsets are measured on the face of the ball the cue sees, across the cue's line: [sideRatio] horizontally and
+ * [verticalRatio] in the vertical plane of the stroke, square to the cue. With an elevated cue the strike also spins
+ * the ball about its direction of travel, which curves its path while it slides ([SpinPhysics.cueBallStateAfterStrike]).
  */
 data class TipOffset(
     val sideRatio: Double = 0.0,
     val verticalRatio: Double = 0.0,
-    val elevationRadians: Double = 0.05235987755982989,
+    val elevationRadians: Double = DEFAULT_ELEVATION_RADIANS,
 ) {
     val magnitudeRatio: Double = hypot(sideRatio, verticalRatio)
+
+    /**
+     * Elevation used by the strike law: [elevationRadians] held to `0..`[MAX_ELEVATION_RADIANS]. A cue tilted down past
+     * horizontal is treated as level; a vertical cue would give the ball no speed across the cloth.
+     */
+    val clampedElevationRadians: Double = if (elevationRadians.isNaN()) {
+        DEFAULT_ELEVATION_RADIANS
+    } else {
+        elevationRadians.coerceIn(0.0, MAX_ELEVATION_RADIANS)
+    }
 
     val isWithinMiscueLimit: Boolean = magnitudeRatio <= MAX_SAFE_OFFSET_RATIO + 1e-9
 
@@ -122,6 +138,12 @@ data class TipOffset(
 
     companion object {
         const val MAX_SAFE_OFFSET_RATIO: Double = 0.50
+
+        /** Cue elevation of an ordinary stroke, 3 degrees: the butt raised just enough to clear the cushion. */
+        const val DEFAULT_ELEVATION_RADIANS: Double = 0.05235987755982989
+
+        /** Largest elevation the strike law takes, about 86 degrees; at 90 degrees the cue drives the ball straight down. */
+        const val MAX_ELEVATION_RADIANS: Double = 1.5
 
         /**
          * Fixed nominal tip for [preset]: centre, firm follow (`+0.35`) or firm draw (`-0.38`). The preset names
@@ -231,6 +253,14 @@ data class SpinCompensatedAim(
  * spin-induced throw, and the cue ball's state and path after it meets the object ball.
  */
 object SpinPhysics {
+    /*
+     * The ball-ball friction curve `mu(v_rel) = a + b * exp(-c * v_rel)`, `v_rel` in m/s. Alciatore (2005, revised
+     * 2025), technical proof A.14, solves for `a`, `b` and `c` so that the curve passes through three points of
+     * Marlow's measurements (1995, Table 10: friction 0.11, 0.06 and 0.01 at sliding speeds of 0.1, 1 and 10 m/s, each
+     * multiplied by sin 45 degrees because Marlow's shots were 45-degree cuts) and gets a = 9.951e-3, b = 0.108,
+     * c = 1.088 s/m: three points fitted exactly, not a least-squares fit.
+     */
+
     /** Constant term `a` of the ball-ball friction curve `mu(v_rel) = a + b * exp(-c * v_rel)`. */
     private const val BALL_BALL_FRICTION_A: Double = 0.009951
 
@@ -252,8 +282,10 @@ object SpinPhysics {
         BALL_BALL_FRICTION_A + BALL_BALL_FRICTION_B * exp(-BALL_BALL_FRICTION_C * BALL_BALL_FRICTION_REFERENCE_SPEED_MPS)
 
     /**
-     * Largest tangential-to-normal impulse ratio the contact can transfer before the surfaces stop slipping:
-     * the no-slip (gearing) limit `1/7` of two equal solid spheres.
+     * Friction impulse, as a fraction of the sliding speed at the contact, that stops two solid spheres slipping,
+     * written per unit of twice their reduced mass `2 mu_m` (per unit mass for equal spheres): an impulse `J` changes
+     * the slip by `J / m_A + J / m_B = J / mu_m` through the two velocities and by `5/2` of that through the two spins,
+     * `7/2 * J / mu_m = 7 * J / (2 mu_m)` in all, so the slip is gone after `|u| / 7` in these units.
      */
     private const val NO_SLIP_IMPULSE_RATIO: Double = 1.0 / 7.0
 
@@ -273,23 +305,123 @@ object SpinPhysics {
     }
 
     /**
-     * Computes cue-ball swerve angle in radians over [cueToGhostDistanceMeters] for an elevated cue.
-     * Side spin curves the cue ball toward the tip side.
+     * State of a cue ball just after the strike: struck with [tip] at the speed [cueSpeedMps] across the cloth, moving
+     * along [direction] from [position].
+     *
+     * The cue's impulse `F` acts along the cue, tilted down by the elevation `theta`, on a line `a` to the side of the
+     * centre and `b` above it, both measured square to the cue ([TipOffset]). Linear and angular impulse and momentum
+     * of a solid ball (`I = 2/5 m R^2`; Alciatore, technical proof A.19, 2005, revised 2025) give, with the bed taking
+     * the downward part of `F` and its friction during the strike left out as in that proof:
+     *
+     * - speed across the cloth `v = F cos(theta) / m`;
+     * - follow or draw about the horizontal axis across the path, `R * omega = 5/2 * (b/R) * v / cos(theta)`
+     *   ([initialSpinFactorForTip]);
+     * - spin about the direction of travel (massé spin), `R * omega = 5/2 * (a/R) * v * tan(theta)`, from the downward
+     *   part of `F` acting off to the side; it is zero for a level cue;
+     * - spin about the vertical axis, `R * omegaZ = -5/2 * (a/R) * v` (right english negative, [ThrowAngles]), the
+     *   same as for a level cue.
+     *
+     * In the surface-velocity form of [BallState] the massé spin is a part of `w` square to the path, on the side of the
+     * english, so the ball's contact with the cloth slips toward the other side and sliding friction pushes the ball
+     * toward the side of the english: the path bends that way (swerve) until the slip is gone, then runs straight.
+     * [BallMotion] follows that slide in closed form. For a ball that slides until it rolls the final direction is
+     * `tan(theta_c) = (a/R) sin(theta) / (cos(theta) + b/R)` from the launch direction (technical proof A.19,
+     * Equation 7, with `b` there measured below centre).
+     */
+    fun cueBallStateAfterStrike(
+        cueSpeedMps: Double,
+        tip: TipOffset,
+        direction: Vec2,
+        position: Vec2 = Vec2.ZERO,
+    ): BallState {
+        val d = direction.normalized()
+        val v = cueSpeedMps.coerceAtLeast(0.0)
+        val masse = STRIKE_SPIN_PER_TIP_RATIO * tip.clampedSideRatio * tan(tip.clampedElevationRadians)
+        return BallState(
+            position = position,
+            velocity = d * v,
+            // Right english (sideRatio > 0) lies at d turned by +90 degrees, the direction of a positive angle in the
+            // convention of [ThrowAngles].
+            spinVelocity = (d * initialSpinFactorForTip(tip) + d.rotate(PI / 2.0) * masse) * v,
+            sideSpinSurfaceSpeedMps = -STRIKE_SPIN_PER_TIP_RATIO * tip.clampedSideRatio * v,
+        )
+    }
+
+    /**
+     * Swerve, in radians: the angle between the direction the cue ball is launched in and the straight line from its
+     * start to the point of its path [cueToGhostDistanceMeters] away, for a strike at [cueSpeedMps] with [tip] on
+     * [table]'s cloth (a default 9 ft table's when `null`). Positive is toward the side of the english, the way the cue
+     * ball curves; the cue ball has to be launched that much the other way to arrive where it is aimed.
+     *
+     * The path is the cue ball's own ([cueBallStateAfterStrike] followed by [BallMotion]): while it slides, the massé
+     * spin of an elevated cue bends it toward the english, and once it rolls it runs straight. So the swerve is zero for
+     * a level cue or no english, grows with the elevation, and grows with the distance until the slide is over, after
+     * which it approaches the final direction of technical proof A.19. A slower stroke slides a shorter distance, so its
+     * swerve is fully developed sooner. If the ball stops short of the distance, the line to where it stops is used.
      */
     fun computeSwerveAngleRadians(
         tip: TipOffset,
         cueSpeedMps: Double,
         cueToGhostDistanceMeters: Double,
+        table: TableSpec? = null,
     ): Double {
-        val safeSpeed = cueSpeedMps.coerceAtLeast(0.35)
-        val distFactor = (cueToGhostDistanceMeters.coerceAtLeast(0.0) / (safeSpeed * 0.85)).coerceIn(0.15, 1.4)
-        return 0.18 * tip.clampedSideRatio * sin(tip.elevationRadians.coerceIn(0.0, 0.55)) * distFactor
+        val distance = cueToGhostDistanceMeters
+        if (!(distance > 0.0) || cueSpeedMps <= 1e-6) return 0.0
+        if (tip.clampedSideRatio == 0.0 || tip.clampedElevationRadians == 0.0) return 0.0
+        val launch = Vec2(1.0, 0.0)
+        val motion = BallMotion((table ?: TableSpec.nineFootPool()).cloth)
+        val point = pointOnPathAtDistance(motion, cueBallStateAfterStrike(cueSpeedMps, tip, launch), distance)
+        return launch.angleTo(point)
     }
+
+    /**
+     * Point of the open-cloth path of a ball starting in [start] that lies [distance] from its starting position, or
+     * where it stops if it stops nearer. The ball's distance from its start grows along the path as long as it never
+     * turns back, which holds for a cue ball after a strike (its speed along the launch line stays positive).
+     */
+    private fun pointOnPathAtDistance(motion: BallMotion, start: BallState, distance: Double): Vec2 {
+        val origin = start.position
+        var state = start
+        repeat(3) {
+            when (motion.phaseOf(state)) {
+                BallMotionPhase.STATIONARY -> return state.position
+                BallMotionPhase.ROLLING -> {
+                    // Straight line from p along u: |p - origin + u s| = distance.
+                    val rel = state.position - origin
+                    val u = state.velocity.normalized()
+                    val along = rel.dot(u)
+                    val disc = along * along - rel.lengthSquared() + distance * distance
+                    val stop = motion.endOfPhase(state).position
+                    if (disc < 0.0) return stop
+                    val s = -along + sqrt(disc)
+                    return if (s >= stop.distanceTo(state.position)) stop else state.position + u * s
+                }
+                BallMotionPhase.SLIDING -> {
+                    val end = motion.endOfPhase(state)
+                    if (end.position.distanceTo(origin) >= distance) {
+                        var lo = 0.0
+                        var hi = motion.phaseDuration(state)
+                        repeat(PATH_DISTANCE_BISECTION_STEPS) {
+                            val mid = 0.5 * (lo + hi)
+                            if (motion.positionAt(state, mid).distanceTo(origin) < distance) lo = mid else hi = mid
+                        }
+                        return motion.positionAt(state, 0.5 * (lo + hi))
+                    }
+                    state = end
+                }
+            }
+        }
+        return state.position
+    }
+
+    /** Halvings of a slide's duration that locate a point of the path: `2^-60` of it is far below a micron. */
+    private const val PATH_DISTANCE_BISECTION_STEPS: Int = 60
 
     /**
      * Ball-ball friction coefficient at a relative sliding speed of [relativeSlidingSpeedMps] between the two
      * ball surfaces: `mu = a + b * exp(-c * v_rel)` with `a = 0.009951`, `b = 0.108`, `c = 1.088 s/m`
-     * (Alciatore, technical proof A.14). Friction falls as the surfaces slide faster.
+     * (Alciatore 2005, technical proof A.14, fitted to Marlow's 1995 measurements). Friction falls as the surfaces
+     * slide faster.
      *
      * [ballBallFrictionMu] is the table's friction at [BALL_BALL_FRICTION_REFERENCE_SPEED_MPS]; the whole curve is
      * scaled by `ballBallFrictionMu / DEFAULT_BALL_BALL_FRICTION_MU`, which is the single parameter the
@@ -304,6 +436,50 @@ object SpinPhysics {
             BALL_BALL_FRICTION_A +
                 BALL_BALL_FRICTION_B * exp(-BALL_BALL_FRICTION_C * relativeSlidingSpeedMps.coerceAtLeast(0.0))
             )
+    }
+
+    /**
+     * Friction impulse at a ball-ball contact, in m/s, per unit of twice the reduced mass `2 m_A m_B / (m_A + m_B)`
+     * (per unit mass of either ball when the two are equal): [lateral] along the contact tangent in the plane of the
+     * table, [vertical] along the downward vertical, each acting on the struck ball in the direction in which the
+     * striking ball's surface slides past it (the striking ball takes the opposite impulse). [BallBallContact.resolve]
+     * shares it between two balls of different mass.
+     */
+    data class BallBallFrictionImpulse(val lateral: Double, val vertical: Double)
+
+    /**
+     * The friction impulse of one ball-ball contact: the single function that the simulator's contact
+     * ([BallBallContact.resolve]) and the throw law ([computeThrowAnglesRadians]) share.
+     *
+     * At the contact point the striking ball's surface slides past the struck ball's at [lateralSlideMps] along the
+     * contact tangent and at [verticalSlideMps] downward (follow on the striking ball slides it down, draw up; for a
+     * cue ball arriving at `v` with spin factor `k` and cut angle `phi` that is `k * v * cos(phi)`). Friction acts
+     * against that sliding with at most `mu(v_rel) * j_n`, `j_n` the [normalImpulse] and `mu` the speed-dependent
+     * friction ([ballBallFrictionAtSlidingSpeed]) at the sliding speed on arrival `v_rel = |u|`. Both impulses are
+     * written per unit of twice the reduced mass ([BallBallFrictionImpulse]), in which units every unit of friction
+     * impulse takes `7` units off the sliding speed along its own direction ([NO_SLIP_IMPULSE_RATIO]) whatever the
+     * two masses, so the direction stays fixed through the impact and the sliding stops if friction can supply
+     * `|u| / 7`:
+     *
+     * `j = min(mu(|u|) * j_n, |u| / 7) * u / |u|`.
+     *
+     * This is the friction model of Alciatore (2005), technical proof A.14, with its no-slip limit; the vertical part is
+     * the impulse of his technical proof A.24 (2006), here kept for the striking ball as well as the struck one. The
+     * normal impulse is the real one, `(1 + e)/2` of the approach speed, where those proofs take a perfectly elastic
+     * impact. The vertical part of the impulse presses one ball into the cloth and lifts the other a fraction of a
+     * millimetre; the engine is planar and keeps only its effect on the spins (see [BallBallContact]).
+     */
+    fun ballBallFrictionImpulse(
+        lateralSlideMps: Double,
+        verticalSlideMps: Double,
+        normalImpulse: Double,
+        ballBallFrictionMu: Double = DEFAULT_BALL_BALL_FRICTION_MU,
+    ): BallBallFrictionImpulse {
+        val slide = hypot(lateralSlideMps, verticalSlideMps)
+        if (slide <= 1e-12 || normalImpulse <= 0.0 || ballBallFrictionMu <= 0.0) return BallBallFrictionImpulse(0.0, 0.0)
+        val mu = ballBallFrictionAtSlidingSpeed(slide, ballBallFrictionMu)
+        val share = min(mu * normalImpulse / slide, NO_SLIP_IMPULSE_RATIO)
+        return BallBallFrictionImpulse(share * lateralSlideMps, share * verticalSlideMps)
     }
 
     /**
@@ -370,10 +546,13 @@ object SpinPhysics {
      * - `R * omegaX * cos(phi)` perpendicular to the table,
      *
      * so `v_rel = sqrt(v_slide^2 + (R * omegaX * cos(phi))^2)`. Friction `mu(v_rel)`
-     * ([ballBallFrictionAtSlidingSpeed]) acts against the sliding direction with the normal impulse that carries
-     * `v * cos(phi)` into the object ball, so the object ball gains a tangential speed
-     * `min(mu * v * cos(phi) / v_rel, 1/7) * v_slide` along the contact tangent. The `1/7` limit is the no-slip
-     * (gearing) bound. The throw is the angle of that tangential speed against the normal speed `v * cos(phi)`.
+     * ([ballBallFrictionAtSlidingSpeed]) acts against the sliding direction with the normal impulse
+     * `j_n = (1 + e)/2 * v * cos(phi)` that carries the object ball along the line of centres ([restitution] `e`), so
+     * the object ball gains a tangential speed `min(mu * j_n / v_rel, 1/7) * v_slide` along the contact tangent
+     * ([ballBallFrictionImpulse], the function the simulator's contact uses). The `1/7` limit is the no-slip (gearing)
+     * bound. The throw is the angle of that tangential speed against the normal speed `j_n`. Alciatore's proof takes
+     * `e = 1`; where friction limits the impulse `e` cancels, and only at the no-slip limit does the real normal
+     * impulse throw a little more (by a factor `2 / (1 + e)`, under 4 % for `e = 0.93`).
      *
      * What follows from this, rather than being special-cased: the throw is larger for slow shots (friction is
      * higher at low sliding speed); it peaks for stun near half-ball and falls toward both straight-in and thin
@@ -388,8 +567,8 @@ object SpinPhysics {
      * The result carries the sign convention of [ThrowAngles]. [ThrowAngles.cutOnlyRadians] is the same
      * calculation with `R * omegaZ = 0`.
      *
-     * [ballBallFrictionMu] is the table's ball-ball friction at 1 m/s of sliding speed (default about 0.046).
-     * Returns [ThrowAngles.NONE] when there is no impact speed or the contact is grazing or behind (`cos(phi) <= 0`).
+     * [ballBallFrictionMu] is the table's ball-ball friction at 1 m/s of sliding speed (default about 0.046) and
+     * [restitution] its ball-ball restitution ([TableSpec.ballContact]). Returns [ThrowAngles.NONE] when there is no impact speed or the contact is grazing or behind (`cos(phi) <= 0`).
      */
     fun computeThrowAnglesRadians(
         cutAngleSignedRadians: Double,
@@ -397,16 +576,17 @@ object SpinPhysics {
         impactSpinFactorK: Double = 0.0,
         sideSpinSurfaceSpeedMps: Double = 0.0,
         ballBallFrictionMu: Double = DEFAULT_BALL_BALL_FRICTION_MU,
+        restitution: Double = MotionPhysics.BALL_BALL_RESTITUTION,
     ): ThrowAngles {
         val cosPhi = cos(cutAngleSignedRadians)
         if (impactSpeedMps <= 1e-9 || cosPhi <= 1e-9) return ThrowAngles.NONE
         val totalThrow = throwFor(
-            cutAngleSignedRadians, impactSpeedMps, impactSpinFactorK, sideSpinSurfaceSpeedMps, ballBallFrictionMu,
+            cutAngleSignedRadians, impactSpeedMps, impactSpinFactorK, sideSpinSurfaceSpeedMps, ballBallFrictionMu, restitution,
         )
         val cutOnlyThrow = if (sideSpinSurfaceSpeedMps == 0.0) {
             totalThrow
         } else {
-            throwFor(cutAngleSignedRadians, impactSpeedMps, impactSpinFactorK, 0.0, ballBallFrictionMu)
+            throwFor(cutAngleSignedRadians, impactSpeedMps, impactSpinFactorK, 0.0, ballBallFrictionMu, restitution)
         }
         return ThrowAngles(cutOnlyRadians = cutOnlyThrow, totalRadians = totalThrow)
     }
@@ -417,17 +597,18 @@ object SpinPhysics {
         spinFactorK: Double,
         sideSpinSurfaceSpeed: Double,
         ballBallFrictionMu: Double,
+        restitution: Double,
     ): Double {
         val sinPhi = sin(cutAngleSignedRadians)
         val cosPhi = cos(cutAngleSignedRadians)
-        val lateralSlide = speed * sinPhi - sideSpinSurfaceSpeed
-        val verticalSlide = spinFactorK * speed * cosPhi
-        val relativeSpeed = hypot(lateralSlide, verticalSlide)
-        if (relativeSpeed <= 1e-12) return 0.0
-        val normalSpeed = speed * cosPhi
-        val mu = ballBallFrictionAtSlidingSpeed(relativeSpeed, ballBallFrictionMu)
-        val frictionShare = min(mu * normalSpeed / relativeSpeed, NO_SLIP_IMPULSE_RATIO)
-        return atan2(frictionShare * lateralSlide, normalSpeed)
+        val normalImpulse = 0.5 * (1.0 + restitution.coerceIn(0.0, 1.0)) * speed * cosPhi
+        val friction = ballBallFrictionImpulse(
+            lateralSlideMps = speed * sinPhi - sideSpinSurfaceSpeed,
+            verticalSlideMps = spinFactorK * speed * cosPhi,
+            normalImpulse = normalImpulse,
+            ballBallFrictionMu = ballBallFrictionMu,
+        )
+        return atan2(friction.lateral, normalImpulse)
     }
 
     /**
@@ -501,7 +682,6 @@ object SpinPhysics {
         if (!geometricAim.isCutPossible) return null
 
         val squirt = computeSquirtAngleRadians(tip, shaftType)
-        val swerve = computeSwerveAngleRadians(tip, cueSpeedMps, geometricAim.cueToGhostDistanceMeters)
 
         val clothTable = table ?: TableSpec.nineFootPool()
         val contactDistance = cueBallRadiusMeters + objectBallRadiusMeters
@@ -523,6 +703,7 @@ object SpinPhysics {
                 impactSpinFactorK = pre.impactSpinFactorK,
                 sideSpinSurfaceSpeedMps = sideSpin,
                 ballBallFrictionMu = clothTable.ballContact.frictionMu,
+                restitution = clothTable.ballContact.restitution,
             )
             val change = abs(next.totalRadians - throwAngles.totalRadians)
             throwAngles = next
@@ -541,6 +722,9 @@ object SpinPhysics {
         } else {
             rawCompensatedGhost
         }
+        val swerve = computeSwerveAngleRadians(
+            tip, cueSpeedMps, compensatedGhost.distanceTo(geometricAim.cueBallPos), clothTable,
+        )
         val netCueAimAdjustment = -(squirt + swerve)
 
         return SpinCompensatedAim(
@@ -603,13 +787,15 @@ object SpinPhysics {
     /**
      * Maps normalized vertical tip offset to the strike spin factor `k0 = R * omega0 / v0`.
      *
-     * A level cue striking the ball [TipOffset.verticalRatio] `* R` above its centre gives the ball
-     * `v0 = F * dt / m` and `omega0 = (5/2) * (b / R) * v0 / R`, so `k0 = (5/2) * (b / R)`: natural roll
-     * (`k0 = 1`) at `b = 0.4 R`, and `k0 = +-1.25` at the miscue limit [TipOffset.MAX_SAFE_OFFSET_RATIO].
-     * The ideal law is used for every offset.
+     * A cue at elevation `theta` striking on a line [TipOffset.verticalRatio] `* R` above the centre (square to the
+     * cue) gives the ball `v0 = F cos(theta) / m` across the cloth and `omega0 = (5/2) * (b / R) * (F / m) / R`
+     * (Alciatore, technical proof A.19, Equations 2 and 5), so `k0 = (5/2) * (b / R) / cos(theta)`. For a level cue
+     * that is natural roll (`k0 = 1`) at `b = 0.4 R` and `k0 = +-1.25` at the miscue limit
+     * [TipOffset.MAX_SAFE_OFFSET_RATIO]; at the default 3 degrees it is 0.14 % more. The ideal law is used for every
+     * offset.
      */
     fun initialSpinFactorForTip(tip: TipOffset): Double =
-        STRIKE_SPIN_PER_TIP_RATIO * tip.clampedVerticalRatio
+        STRIKE_SPIN_PER_TIP_RATIO * tip.clampedVerticalRatio / cos(tip.clampedElevationRadians)
 
     private fun impactStateForSpinFactor(k: Double): ImpactSpinState = when {
         k < DRAW_STUN_THRESHOLD_K -> ImpactSpinState.BACKSPIN_DRAW
@@ -624,7 +810,7 @@ object SpinPhysics {
      *
      * One law applies to every tip, with the full sliding friction `muS`:
      *
-     * 1. The strike gives `k0 = 5/2 * b/R` ([initialSpinFactorForTip]).
+     * 1. The strike gives `k0 = 5/2 * b/R / cos(theta)` ([initialSpinFactorForTip]).
      * 2. While the ball slips (`k != 1`) friction `muS * g` acts against the slip. For `k0 < 1`
      *    `v^2 = v0^2 - 2 * muS * g * d` and `R * omega = k0 * v0 + 5/2 * (v0 - v)`; for overspin (`k0 > 1`) the
      *    signs flip and the ball speeds up.
@@ -690,6 +876,11 @@ object SpinPhysics {
      * [computePreImpactCueState] reports.
      *
      * [sideRatio] is the english the caller will add; it narrows the vertical range allowed by the miscue limit.
+     * [elevationRadians] is the cue elevation of the stroke, which the strike law takes into account
+     * ([initialSpinFactorForTip]: `b / R = k0 * cos(theta) / (5/2)`).
+     *
+     * The spin asked for is the spin on arrival. What the contact then takes from it depends on the cut and the speed
+     * and is applied by [BallBallContact.resolve], which every prediction of the path after contact runs through.
      */
     fun verticalTipRatioForImpactSpin(
         targetImpactK: Double,
@@ -697,6 +888,7 @@ object SpinPhysics {
         cueToGhostDistanceMeters: Double,
         table: TableSpec,
         sideRatio: Double = 0.0,
+        elevationRadians: Double = TipOffset.DEFAULT_ELEVATION_RADIANS,
     ): Double? {
         if (cueSpeedMps <= 1e-6) return null
         val dist = cueToGhostDistanceMeters.coerceAtLeast(0.0)
@@ -718,7 +910,8 @@ object SpinPhysics {
             val v = sqrt(speedSqAtContact)
             (targetImpactK * v - STRIKE_SPIN_PER_TIP_RATIO * (v0 - v)) / v0
         }
-        val vertical = k0 / STRIKE_SPIN_PER_TIP_RATIO
+        val elevation = TipOffset(elevationRadians = elevationRadians).clampedElevationRadians
+        val vertical = k0 * cos(elevation) / STRIKE_SPIN_PER_TIP_RATIO
         return if (abs(vertical) <= maxVertical + 1e-12) vertical else null
     }
 
@@ -732,6 +925,12 @@ object SpinPhysics {
      * - [CueBallSpinPreset.FOLLOW]: natural roll at contact, see [verticalTipRatioForImpactSpin].
      * - [CueBallSpinPreset.DRAW]: a firm draw ([DRAW_PRESET_IMPACT_K]) or, if the firm draw is out of reach, the
      *   strongest tip as long as it still arrives with backspin.
+     *
+     * Each preset names the state on arrival, which is what the tip controls. The follow or draw left after the
+     * contact is not assumed equal to it: the paths after contact ([CueBallPath], [traceCueBallPathWithSpin], the
+     * simulator) all pass the arrival state through the same contact, [BallBallContact.resolve], which takes off what
+     * friction at the contact takes. A stun arrival has no vertical sliding at the contact, so friction takes no
+     * follow or draw from it and the stun preset needs no more draw than before.
      */
     fun tipForImpactState(
         preset: CueBallSpinPreset,
@@ -739,18 +938,24 @@ object SpinPhysics {
         cueToGhostDistanceMeters: Double,
         table: TableSpec,
         sideRatio: Double = 0.0,
+        elevationRadians: Double = TipOffset.DEFAULT_ELEVATION_RADIANS,
     ): TipOffset? {
         val targetK = when (preset) {
             CueBallSpinPreset.STUN -> 0.0
             CueBallSpinPreset.FOLLOW -> 1.0
             CueBallSpinPreset.DRAW -> DRAW_PRESET_IMPACT_K
         }
-        val vertical = verticalTipRatioForImpactSpin(targetK, cueSpeedMps, cueToGhostDistanceMeters, table, sideRatio)
-        if (vertical != null) return TipOffset(sideRatio = sideRatio, verticalRatio = vertical)
+        val vertical = verticalTipRatioForImpactSpin(
+            targetK, cueSpeedMps, cueToGhostDistanceMeters, table, sideRatio, elevationRadians,
+        )
+        if (vertical != null) {
+            return TipOffset(sideRatio = sideRatio, verticalRatio = vertical, elevationRadians = elevationRadians)
+        }
         if (preset != CueBallSpinPreset.DRAW) return null
 
         val strongest = TipOffset(
             sideRatio = sideRatio,
+            elevationRadians = elevationRadians,
             verticalRatio = -sqrt(
                 (TipOffset.MAX_SAFE_OFFSET_RATIO * TipOffset.MAX_SAFE_OFFSET_RATIO - sideRatio * sideRatio)
                     .coerceAtLeast(0.0),
@@ -924,8 +1129,9 @@ object SpinPhysics {
             muS = table.cloth.slidingFrictionMuS,
             muR = table.cloth.rollingResistanceMuR,
         )
+        // The ball has to reach the fall edge with speed to spare; a ball that dies on the shelf stays in the jaws.
         val dropDist = (
-            PocketGeometry.distanceToCaptureLine(aim.objectBallPos, aim.objectBallDirection, pocket, table.ballRadiusMeters)
+            PocketEntry.distanceToFallEdge(aim.objectBallPos, aim.objectBallDirection, pocket)
                 ?: aim.objectToPocketDistanceMeters
             ).coerceAtLeast(0.02)
         if (obMaxDist < dropDist) {
@@ -942,11 +1148,15 @@ object SpinPhysics {
      * - [cue] and [objectBall] are the states at the moment of contact (cue ball at the ghost-ball centre, object
      *   ball where it stands), from [BallBallContact]: the object ball takes `(1 + e)/2 * v * cos(phi)` along the line
      *   of centres, the cue ball keeps `(1 - e)/2 * v * cos(phi)` along it and all of `v * sin(phi)` across it, the
-     *   throw moves the object ball onto the aimed line, and both spins are unchanged.
+     *   throw moves the object ball onto the aimed line, and the friction impulse at the contact
+     *   ([SpinPhysics.ballBallFrictionImpulse]) takes some of the cue ball's follow or draw and hands the object ball
+     *   the same change of spin, about the same axis.
      * - [slideEnd] is where and how the cue ball rolls once the slip is gone on open cloth
      *   (`(5 * v0 + 2 * w0) / 7`, after [slideDurationSeconds]); equal to [cue] when it leaves without slip.
-     * - [impactSpinFactorK] is the vertical spin factor on arrival, relative to [impactSpeedMps]. The contact leaves
-     *   the spin unchanged, so it also measures the spin the cue ball keeps.
+     * - [impactSpinFactorK] is the vertical spin factor on arrival, relative to [impactSpeedMps];
+     *   [spinFactorAfterContactK] is the follow or draw the cue ball keeps, its spin along the aim line just after the
+     *   contact relative to the same arrival speed. Straight on that is `k - 5/2 * j_v / v`, `j_v` the vertical
+     *   friction impulse.
      * - [initialDeflectionAngleRad] and [rollingDeflectionAngleRad] are signed angles from the aim line to the cue
      *   ball's velocity just after contact and once it rolls.
      */
@@ -960,6 +1170,7 @@ object SpinPhysics {
         val throwRadians: Double,
         val slideEnd: BallState,
         val slideDurationSeconds: Double,
+        val spinFactorAfterContactK: Double = impactSpinFactorK,
     ) {
         /** Cue-ball speed just after contact. */
         val launchSpeedMps: Double get() = cue.velocity.length()
@@ -974,13 +1185,15 @@ object SpinPhysics {
     /**
      * Contact of a cue ball struck at [cueSpeedMps] with [tip] along [aim]: its speed and spin on arrival
      * ([computePreImpactCueState]), its side spin ([sideSpinSurfaceSpeedAtImpactMps]) and the contact law of
-     * [postImpactStateFor].
+     * [postImpactStateFor], for a cue ball of [cueBallMassKg] and an object ball of [objectBallMassKg].
      */
     internal fun computePostImpactCueState(
         aim: GhostBallAim,
         cueSpeedMps: Double,
         tip: TipOffset,
         table: TableSpec,
+        cueBallMassKg: Double = Ball.DEFAULT_POOL_BALL_MASS_KG,
+        objectBallMassKg: Double = Ball.DEFAULT_POOL_BALL_MASS_KG,
     ): PostImpactCueState {
         val preImpact = computePreImpactCueState(
             cueSpeedMps = cueSpeedMps,
@@ -994,6 +1207,8 @@ object SpinPhysics {
             impactSpinFactorK = preImpact.impactSpinFactorK,
             sideSpinSurfaceSpeedMps = sideSpinSurfaceSpeedAtImpactMps(tip, cueSpeedMps, aim.cueToGhostDistanceMeters, table),
             table = table,
+            cueBallMassKg = cueBallMassKg,
+            objectBallMassKg = objectBallMassKg,
         )
     }
 
@@ -1002,7 +1217,8 @@ object SpinPhysics {
      * [impactSpinFactorK] and side spin [sideSpinSurfaceSpeedMps]. The line of centres is the one whose throw sends the
      * object ball along [AimGeometry.objectBallDirection] (the contact of a player who aims at the compensated ghost
      * ball, see [solveCompensatedAim]); the cue ball takes the equal and opposite impulse. The contact uses [table]'s
-     * ball-ball friction and restitution ([TableSpec.ballContact]).
+     * ball-ball friction and restitution ([TableSpec.ballContact]) and the two balls' masses (the throw, and so that
+     * line of centres, does not depend on them; the share of the impulse each ball takes does).
      */
     internal fun postImpactStateFor(
         aim: GhostBallAim,
@@ -1010,6 +1226,8 @@ object SpinPhysics {
         impactSpinFactorK: Double,
         sideSpinSurfaceSpeedMps: Double,
         table: TableSpec,
+        cueBallMassKg: Double = Ball.DEFAULT_POOL_BALL_MASS_KG,
+        objectBallMassKg: Double = Ball.DEFAULT_POOL_BALL_MASS_KG,
     ): PostImpactCueState {
         val ghost = aim.ghostBallCenter
         if (impactSpeedMps <= 1e-6) {
@@ -1038,6 +1256,7 @@ object SpinPhysics {
             striking = arriving,
             thrownDirection = aim.objectBallDirection,
             ballBallFrictionMu = contact.frictionMu,
+            restitution = contact.restitution,
         )
         val outcome = BallBallContact.resolve(
             striking = arriving,
@@ -1045,6 +1264,8 @@ object SpinPhysics {
             lineOfCentres = lineOfCentres,
             restitution = contact.restitution,
             ballBallFrictionMu = contact.frictionMu,
+            strikingMassKg = cueBallMassKg,
+            struckMassKg = objectBallMassKg,
         )
         val cue = outcome.striking
         val motion = BallMotion(table.cloth)
@@ -1066,6 +1287,7 @@ object SpinPhysics {
             throwRadians = outcome.throwRadians,
             slideEnd = slideEnd,
             slideDurationSeconds = slideTime,
+            spinFactorAfterContactK = cue.spinVelocity.dot(direction) / impactSpeedMps,
         )
     }
 
@@ -1092,16 +1314,15 @@ object SpinPhysics {
             table = table,
         )
         if (preImpact.state == ImpactSpinState.STOPPED_SHORT) {
-            val cueStop = clampCenterToBounds(
-                pos = aim.cueBallPos + aim.aimDirection * preImpact.travelledDistanceMeters,
-                table = table,
-                radius = ballRadiusMeters,
-            )
+            // As in the full simulation: the cue ball stops on the playing surface, in a pocket if its centre is past a
+            // fall edge there.
+            val surface = table.playingSurface
+            val cueStop = surface.constrain(aim.cueBallPos + aim.aimDirection * preImpact.travelledDistanceMeters, ballRadiusMeters)
             return CueBallTrajectory(
                 spin = preset,
                 points = listOf(aim.cueBallPos, cueStop),
                 initialDeflectionAngleRad = 0.0,
-                hitsScratchPocket = detectScratchOnSegment(aim.cueBallPos, cueStop, table.pockets, ballRadiusMeters)?.id,
+                hitsScratchPocket = surface.pocketAt(cueStop)?.id,
             )
         }
         return tracePathFromContact(
@@ -1139,25 +1360,6 @@ object SpinPhysics {
             rollingDeflectionAngleRad = post.rollingDeflectionAngleRad,
             obstacleBalls = obstacleBalls,
             maxCushions = maxBounces,
-        )
-    }
-
-    /** Pocket a ball rolling straight from [start] to [end] drops into, if any ([PocketGeometry.captureOnSegment]). */
-    private fun detectScratchOnSegment(
-        start: Vec2,
-        end: Vec2,
-        pockets: List<PocketSpec>,
-        ballRadiusMeters: Double,
-    ): PocketSpec? = PocketGeometry.captureOnSegment(start, end, pockets, ballRadiusMeters)?.takeIf { it.potted }?.pocket
-
-    private fun clampCenterToBounds(pos: Vec2, table: TableSpec, radius: Double): Vec2 {
-        val minX = radius.coerceAtMost(table.lengthMeters * 0.5)
-        val maxX = (table.lengthMeters - radius).coerceAtLeast(minX)
-        val minY = radius.coerceAtMost(table.widthMeters * 0.5)
-        val maxY = (table.widthMeters - radius).coerceAtLeast(minY)
-        return Vec2(
-            x = pos.x.coerceIn(minX, maxX),
-            y = pos.y.coerceIn(minY, maxY),
         )
     }
 }

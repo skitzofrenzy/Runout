@@ -822,6 +822,7 @@ class RollingRunoutPlannerTest {
     /** The invariant plus, for an edited focus, that the focus step carries the override it was planned with. */
     private fun assertEditStateConsistent(state: RollingPlanState, where: String) {
         assertTrue(state.isEditStateConsistent, "$where: edited focus without its override")
+        assertTrue(state.editOrigins.keys.all { it in state.userEditedStepNumbers }, "$where: a kept step without its mark")
         val override = state.focusOverride
         val step = state.focusStep
         if (state.isFocusEdited && override != null && step != null) {
@@ -959,7 +960,10 @@ class RollingRunoutPlannerTest {
                 resetChecks++
                 val reset = RollingRunoutPlanner.clearOverride(state)
                 assertFalse(reset.isFocusEdited, "$path: reset keeps the mark")
-                assertTrue(sameChoice(ownPick(reset), assertNotNull(reset.focusStep)), "$path: reset is not the planner's pick")
+                // The step as it was shown before the edit when it was kept, else the planner's own pick.
+                val shownBefore = state.editOrigins[state.focusIndex + 1]?.view?.window?.steps?.firstOrNull()
+                val expected = shownBefore ?: ownPick(reset)
+                assertTrue(sameChoice(expected, assertNotNull(reset.focusStep)), "$path: reset is not the planner's pick")
             } else if (state.isFocusEdited) {
                 assertFalse(RollingRunoutPlanner.clearOverride(state).isFocusEdited, "$path: reset keeps the mark")
             }
@@ -973,6 +977,281 @@ class RollingRunoutPlannerTest {
         }
         walk(start(), depth = 5, path = "start")
         println("edit-state walk: $visited states, $resetChecks full reset checks")
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Reset restores the planner's own pick
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * A state at the second shot of a 9-ball plan where what is shown differs from what a fresh search of that focus
+     * would pick: the shown shot came with the previous window, and a fresh search, with near-tied strokes, takes
+     * another. A reset has to come back to the shown one.
+     */
+    private fun focusWhereAFreshPlanPicksAnother(): RollingPlanState {
+        for (layout in nineBallCandidates) for (horizon in listOf(2, 3, 4)) {
+            val s1 = RollingRunoutPlanner.acceptAndAdvance(nineBallStart(layout, horizon))
+            val shown = s1.focusStep ?: continue
+            if (s1.refusalReason != null || s1.window?.steps?.size != horizon) continue
+            if (!sameChoice(ownPick(s1), shown)) return s1
+        }
+        fail("No candidate layout shows a second shot that a fresh search would pick differently; refresh the fixture")
+    }
+
+    private val tiedFocus: RollingPlanState by lazy { focusWhereAFreshPlanPicksAnother() }
+
+    private fun PlannedShotStep.restingCueBall(): Vec2 = assertNotNull(resultingLayout?.cueBall()).position
+
+    private fun assertBackAsShown(shown: RollingPlanState, reset: RollingPlanState, where: String) {
+        val before = assertNotNull(shown.focusStep)
+        val after = assertNotNull(reset.focusStep, "$where: a step")
+        assertEquals(before.targetBall.number, after.targetBall.number, "$where: ball")
+        assertEquals(before.pocketId, after.pocketId, "$where: pocket")
+        assertEquals(before.recommendedTip, after.recommendedTip, "$where: tip")
+        assertEquals(before.recommendedSpeedUnits, after.recommendedSpeedUnits, "$where: speed")
+        assertEquals(before.restingCueBall(), after.restingCueBall(), "$where: rest")
+        assertEquals(shown.window, reset.window, "$where: window")
+        assertFalse(reset.isFocusEdited, "$where: edit mark")
+        assertTrue(reset.editOrigins.isEmpty(), "$where: kept step used up")
+        assertEditStateConsistent(reset, where)
+    }
+
+    @Test
+    fun resetStepBringsBackTheShownStepAndWindowWhereAFreshPlanWouldPickAnotherStroke() {
+        val shown = tiedFocus
+        assertFalse(sameChoice(ownPick(shown), assertNotNull(shown.focusStep)), "Precondition: the strokes are near-tied")
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        assertTrue(edited.isFocusEdited)
+        assertEquals(setOf(shown.focusIndex + 1), edited.editOrigins.keys, "The first edit keeps what was shown")
+
+        var searched = false
+        val reset = RollingRunoutPlanner.clearOverride(edited) { searched = true; false }
+
+        assertFalse(searched, "Nothing is searched when the settings are as they were")
+        assertBackAsShown(shown, reset, "after Reset step")
+        assertEquals(shown, reset, "The whole state is as it was before the edit")
+        assertSame(shown.focusStep, reset.defaultFocusStep)
+    }
+
+    @Test
+    fun resetStepAfterSeveralEditsStillComesBackToWhatWasShownBeforeTheFirst() {
+        val shown = tiedFocus
+        val first = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val second = RollingRunoutPlanner.setOverride(first, speedEdit(shown))
+        assertEquals(first.editOrigins, second.editOrigins, "A later edit does not replace the kept step")
+
+        assertBackAsShown(shown, RollingRunoutPlanner.clearOverride(second), "after Reset step")
+    }
+
+    @Test
+    fun editThenPrevThenNextThenResetStepBringsBackTheShownStep() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+
+        val reopened = RollingRunoutPlanner.back(edited)
+        assertEquals(edited.editOrigins, reopened.editOrigins, "Prev keeps what was shown")
+        val forward = RollingRunoutPlanner.acceptAndAdvance(reopened)
+        assertEquals(edited, forward)
+        assertEditStateConsistent(forward, "after Prev and Next")
+
+        assertBackAsShown(shown, RollingRunoutPlanner.clearOverride(forward), "after Prev, Next and Reset step")
+    }
+
+    @Test
+    fun resetStepStillBringsBackTheShownStepAfterMoreThanTheMemoHoldsWasPlannedInBetween() {
+        val shown = tiedFocus
+        var edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val speeds = (2..18).map { it * 0.5 }
+        assertTrue(speeds.size > PlanCache.MAX_ENTRIES)
+        for (speed in speeds) edited = RollingRunoutPlanner.setOverride(edited, StepOverride(speedUnits = speed))
+        assertEquals(PlanCache.MAX_ENTRIES, edited.cache.size, "The memo is full")
+        assertNull(edited.defaultFocusStep, "Precondition: the planner's own plan has been pushed out of the memo")
+
+        assertBackAsShown(shown, RollingRunoutPlanner.clearOverride(edited), "after Reset step")
+    }
+
+    @Test
+    fun resetStepAfterTheHorizonGrewKeepsTheShownShotsAndPlansOnlyTheOnesBeyond() {
+        val shown = tiedFocus
+        val horizon = shown.horizon
+        val shownWindow = assertNotNull(shown.window)
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val longer = RollingRunoutPlanner.withHorizon(edited, horizon + 1, deepAnalysis = false)
+        assertTrue(longer.isFocusEdited, "A horizon change keeps the edit")
+        assertEquals(edited.editOrigins, longer.editOrigins)
+
+        val reset = RollingRunoutPlanner.clearOverride(longer)
+
+        assertFalse(reset.isFocusEdited)
+        assertTrue(reset.editOrigins.isEmpty())
+        assertEditStateConsistent(reset, "after Reset step")
+        val window = assertNotNull(reset.window)
+        assertEquals(shownWindow.steps, window.steps.take(horizon), "The shown shots are not planned again")
+        assertEquals(shown.focusStep, reset.focusStep)
+        val wanted = MultiShotPlanner.planRunout(shown.focusLayout, shown.focusRules, profile, horizon + 1).first().steps.size
+        assertEquals(wanted, window.steps.size)
+        assertEquals((shown.focusIndex + 1..shown.focusIndex + wanted).toList(), window.steps.map { it.stepNumber })
+        assertTrue(window.cumulativeRunoutProbability in 0.0..1.0)
+        assertTrue(window.explanationReasons.last().startsWith("Plan covers $wanted shot(s)"))
+        if (wanted > horizon) {
+            var rules = shown.focusRules
+            for (step in shownWindow.steps) rules = MultiShotPlanner.rulesAfterPotting(rules, step.targetBall)
+            val beyond = MultiShotPlanner
+                .planRunout(assertNotNull(shownWindow.steps.last().resultingLayout), rules, profile, horizon + 1)
+                .first().steps.first()
+            assertTrue(sameChoice(beyond, window.steps[horizon]), "The shot beyond is the planner's pick from where the kept window ends")
+        }
+    }
+
+    @Test
+    fun resetStepAfterTheHorizonShrankCutsTheShownWindow() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val shorter = RollingRunoutPlanner.withHorizon(edited, 1, deepAnalysis = false)
+
+        val reset = RollingRunoutPlanner.clearOverride(shorter)
+
+        assertFalse(reset.isFocusEdited)
+        assertTrue(reset.editOrigins.isEmpty())
+        assertEditStateConsistent(reset, "after Reset step")
+        val window = assertNotNull(reset.window)
+        assertEquals(shown.window?.steps?.take(1), window.steps)
+        assertEquals(shown.focusStep, reset.focusStep)
+        val cutNumbers = (shown.focusIndex + 2..shown.focusIndex + shown.horizon).map { "Step $it:" }
+        assertTrue(window.explanationReasons.none { line -> cutNumbers.any { line.startsWith(it) } })
+        assertTrue(window.explanationReasons.last().startsWith("Plan covers 1 shot(s)"))
+    }
+
+    @Test
+    fun resetStepAfterSwitchingToFullRackKeepsTheShownShots() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val full = RollingRunoutPlanner.withFullRack(edited, true)
+        assertTrue(full.isFocusEdited)
+
+        val reset = RollingRunoutPlanner.clearOverride(full)
+
+        assertTrue(reset.fullRack)
+        assertFalse(reset.isFocusEdited)
+        assertEditStateConsistent(reset, "after Reset step")
+        val window = assertNotNull(reset.window)
+        assertEquals(shown.window?.steps, window.steps.take(shown.horizon))
+        val wanted = MultiShotPlanner.planRunout(shown.focusLayout, shown.focusRules, profile, RollingRunoutPlanner.MAX_HORIZON).first().steps.size
+        assertEquals(wanted, window.steps.size)
+    }
+
+    @Test
+    fun aStoppedSearchWhileResettingAfterAHorizonChangeLeavesTheStateAsItWas() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val longer = RollingRunoutPlanner.withHorizon(edited, shown.horizon + 1, deepAnalysis = false)
+
+        val stopped = RollingRunoutPlanner.clearOverride(longer) { true }
+
+        assertSame(longer, stopped)
+    }
+
+    @Test
+    fun aRebaseDropsWhatWasKeptAndALaterResetPlansTheNewTable() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        assertTrue(edited.editOrigins.isNotEmpty())
+
+        val rebased = RollingRunoutPlanner.rebase(edited, movedBall8(edited.focusLayout))
+        assertTrue(rebased.editOrigins.isEmpty())
+
+        val editedAgain = RollingRunoutPlanner.setOverride(rebased, findEdit(rebased))
+        val reset = RollingRunoutPlanner.clearOverride(editedAgain)
+        assertEquals(rebased.window, reset.window, "The new table's own plan, not the old table's window")
+        assertEquals(rebased.baseLayout, reset.baseLayout)
+        assertTrue(reset.editOrigins.isEmpty())
+    }
+
+    @Test
+    fun editThenNextThenPrevThenResetStepBringsBackTheShownStep() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        assertTrue(edited.editOrigins.isNotEmpty())
+
+        val accepted = RollingRunoutPlanner.acceptAndAdvance(edited)
+
+        assertEquals(edited.editOrigins, accepted.editOrigins, "Accepting the step keeps what was shown")
+        assertEquals(edited.userEditedStepNumbers, accepted.userEditedStepNumbers, "The mark stays")
+        assertTrue(accepted.editOrigins.size <= accepted.acceptedSteps.size + accepted.window?.steps.orEmpty().size)
+        assertEditStateConsistent(accepted, "after Next")
+        val reopened = RollingRunoutPlanner.back(accepted)
+        assertTrue(reopened.isFocusEdited)
+        assertEditStateConsistent(reopened, "after Prev")
+
+        assertBackAsShown(shown, RollingRunoutPlanner.clearOverride(reopened), "after Next, Prev and Reset step")
+    }
+
+    @Test
+    fun editThenNextThenAHorizonChangeThenPrevThenResetStepKeepsTheShownShot() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val accepted = RollingRunoutPlanner.acceptAndAdvance(edited)
+        val resized = RollingRunoutPlanner.withHorizon(accepted, 1, deepAnalysis = false)
+        assertEquals(edited.editOrigins, resized.editOrigins)
+
+        val reset = RollingRunoutPlanner.clearOverride(RollingRunoutPlanner.back(resized))
+
+        assertFalse(reset.isFocusEdited)
+        assertEditStateConsistent(reset, "after Reset step")
+        assertEquals(shown.focusStep, reset.focusStep)
+        assertEquals(1, reset.window?.steps?.size)
+    }
+
+    @Test
+    fun keptStepsGoWithTheMarksThatAreDiscarded() {
+        val s1 = tiedFocus
+        val edited2 = RollingRunoutPlanner.setOverride(s1, findEdit(s1))
+        assertEquals(setOf(2), edited2.editOrigins.keys)
+
+        val back = RollingRunoutPlanner.back(edited2)
+        assertEquals(setOf(2), back.editOrigins.keys, "Prev leaves the later step's kept view alone")
+        val editedEarlier = RollingRunoutPlanner.setOverride(back, findEdit(back))
+        assertEquals(setOf(1), editedEarlier.userEditedStepNumbers)
+        assertEquals(setOf(1), editedEarlier.editOrigins.keys, "The discarded step took its kept view with it")
+
+        val resized = RollingRunoutPlanner.withHorizon(back, 1, deepAnalysis = false)
+        assertTrue(resized.editOrigins.isEmpty() && resized.userEditedStepNumbers.isEmpty())
+
+        val edited1 = RollingRunoutPlanner.setOverride(start(), editOverride)
+        assertEquals(setOf(1), edited1.editOrigins.keys)
+        val alternative = edited1.alternatives.firstOrNull()
+        if (alternative != null) {
+            val chosen = RollingRunoutPlanner.chooseAlternative(edited1, alternative)
+            assertTrue(chosen.editOrigins.isEmpty() && chosen.userEditedStepNumbers.isEmpty())
+        }
+    }
+
+    @Test
+    fun anEditedStepWithoutAKeptViewStillResetsByPlanningTheFocus() {
+        val shown = tiedFocus
+        val edited = RollingRunoutPlanner.setOverride(shown, findEdit(shown))
+        val forgotten = edited.copy(editOrigins = emptyMap())
+
+        val reset = RollingRunoutPlanner.clearOverride(forgotten)
+
+        assertFalse(reset.isFocusEdited)
+        assertTrue(sameChoice(ownPick(reset), assertNotNull(reset.focusStep)))
+        assertEditStateConsistent(reset, "after Reset step")
+    }
+
+    @Test
+    fun anEditedStepReopenedByPrevAfterAHorizonChangeIsNotLeftMarkedWithoutItsEdit() {
+        val s2 = RollingRunoutPlanner.acceptAndAdvance(RollingRunoutPlanner.acceptAndAdvance(start()))
+        val edited = RollingRunoutPlanner.setOverride(s2, findEdit(s2))
+        val resized = RollingRunoutPlanner.withHorizon(edited, 2, deepAnalysis = false)
+        assertTrue(resized.isFocusEdited)
+
+        val back = RollingRunoutPlanner.back(resized)
+        val forward = RollingRunoutPlanner.acceptAndAdvance(back)
+
+        assertEquals(3, forward.focusIndex + 1)
+        assertEditStateConsistent(forward, "after the horizon change, Prev and Next")
+        assertTrue(forward.editOrigins.keys.all { it in forward.userEditedStepNumbers })
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1281,7 +1560,9 @@ class RollingRunoutPlannerTest {
                 if (8 in droppedBalls(step) && step.targetBall.number != 8) {
                     eightDrops++
                     assertFalse(forced.canAdvance, "The 8 drops with ball #${step.targetBall.number}: ${droppedBalls(step)}")
-                    if (firstEightDrop == null) firstEightDrop = forced
+                    val cueScratched = step.uncertainty.nominalTrajectory.hitsScratchPocket != null ||
+                        step.uncertainty.postShotSimulation?.cueBallTrajectory?.hitsScratchPocket != null
+                    if (firstEightDrop == null && !cueScratched) firstEightDrop = forced
                 }
                 val landedIn = step.uncertainty.postShotSimulation?.targetBallTrajectory?.pocketedIn
                 if (landedIn != null && landedIn != step.pocketId) {
@@ -1360,7 +1641,7 @@ class RollingRunoutPlannerTest {
         val speeds = if (expectScratch) {
             listOf(10.0, 9.5, 9.0, 8.5, 8.0, 7.5, 7.0)
         } else {
-            listOf(5.0, 5.5, 6.0, 4.5, 6.5, 4.0, 7.0)
+            listOf(7.5, 8.0, 8.5, 7.0, 9.0, 6.5, 6.0, 5.5, 5.0)
         }
         val verticals = if (expectScratch) {
             listOf(-0.50, -0.45, -0.40)
@@ -1573,8 +1854,9 @@ class RollingRunoutPlannerTest {
         assertSame(s0, RollingRunoutPlanner.withHorizon(s0, 2, shouldStop = stopNow))
         assertSame(s0, RollingRunoutPlanner.rebase(s0, movedBall8(nineBallLayout), shouldStop = stopNow))
 
-        // With an empty memo the planner has to search, so the hook is consulted.
-        val edited = RollingRunoutPlanner.setOverride(s0, speedEdit(s0)).copy(cache = PlanCache.EMPTY)
+        // With an empty memo the planner has to search, so the hook is consulted. A reset that has the step as it was
+        // shown to come back to searches nothing, so this one has no kept step.
+        val edited = RollingRunoutPlanner.setOverride(s0, speedEdit(s0)).copy(cache = PlanCache.EMPTY, editOrigins = emptyMap())
         assertSame(edited, RollingRunoutPlanner.clearOverride(edited, stopNow))
         assertSame(edited, RollingRunoutPlanner.withDefaultFocusStep(edited, stopNow))
 
@@ -1641,6 +1923,407 @@ class RollingRunoutPlannerTest {
 
         val s2 = RollingRunoutPlanner.acceptAndAdvance(s1)
         assertEquals(product(assertNotNull(s2.window).steps), assertNotNull(s2.window).cumulativeRunoutProbability, 1e-12)
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Full-rack plan length
+    // ---------------------------------------------------------------------------------------------
+
+    private val tenBallRules = GameRulesState(GameType.TEN_BALL)
+
+    private fun extendToComplete(initial: RollingPlanState, maxCalls: Int = 20): RollingPlanState {
+        var current = initial
+        var calls = 0
+        while (!current.windowComplete && calls < maxCalls) {
+            val next = RollingRunoutPlanner.extendWindow(current, maxNewSteps = 1)
+            calls++
+            if (next === current) break
+            current = next
+        }
+        return current
+    }
+
+    /** First 9-ball layout whose full-rack chain completes all 9 balls. */
+    private val fullRackNineBallLayout: TableLayout by lazy {
+        val candidates = nineBallCandidates + (1..25).map { PlannerScenarios.randomLayout(7100 + it, (0..9).toList()) }
+        candidates.firstOrNull { layout ->
+            val started = RollingRunoutPlanner.start(layout, nineBallRules, profile, fullRack = true)
+            if (started.window?.steps?.size != RollingRunoutPlanner.MAX_HORIZON || started.windowComplete) return@firstOrNull false
+            val full = extendToComplete(started)
+            full.windowComplete && targets(full.window) == (1..9).toList()
+        } ?: fail("No candidate 9-ball layout runs cleanly to the 9-ball in full-rack mode")
+    }
+
+    /** First 10-ball layout whose full-rack chain completes all 10 balls. */
+    private val fullRackTenBallLayout: TableLayout by lazy {
+        val candidates = (1..40).map { PlannerScenarios.randomLayout(7200 + it, (0..10).toList()) }
+        candidates.firstOrNull { layout ->
+            val started = RollingRunoutPlanner.start(layout, tenBallRules, profile, fullRack = true)
+            if (started.window?.steps?.size != RollingRunoutPlanner.MAX_HORIZON || started.windowComplete) return@firstOrNull false
+            val full = extendToComplete(started)
+            full.windowComplete && targets(full.window) == (1..10).toList()
+        } ?: fail("No candidate 10-ball layout runs cleanly to the 10-ball in full-rack mode")
+    }
+
+    /** First 8-ball solids layout with 6 solids, 2 stripes and the 8 whose full-rack chain clears all 6 solids and the 8. */
+    private val fullRackEightBallSolidsLayout: TableLayout by lazy {
+        val numbers = listOf(0, 1, 2, 3, 4, 5, 6, 8, 10, 12)
+        val candidates = (1..40).map { PlannerScenarios.randomLayout(7300 + it, numbers) }
+        candidates.firstOrNull { layout ->
+            val started = RollingRunoutPlanner.start(layout, solidsRules, profile, fullRack = true)
+            if (started.window?.steps?.size != RollingRunoutPlanner.MAX_HORIZON || started.windowComplete) return@firstOrNull false
+            val full = extendToComplete(started)
+            val steps = full.window?.steps.orEmpty()
+            full.windowComplete &&
+                steps.size == 7 &&
+                steps.last().targetBall.number == 8 &&
+                steps.dropLast(1).map { it.targetBall.number }.toSet() == (1..6).toSet()
+        } ?: fail("No candidate 8-ball solids layout clears 6 solids and ends on the 8 in full-rack mode")
+    }
+
+    @Test
+    fun fullRackNineBallAndTenBallExtendProgressivelyToRackCompletion() {
+        for ((name, layout, rules, expectedBalls) in listOf(
+            listOf("9-ball", fullRackNineBallLayout, nineBallRules, (1..9).toList()),
+            listOf("10-ball", fullRackTenBallLayout, tenBallRules, (1..10).toList()),
+        )) {
+            @Suppress("UNCHECKED_CAST")
+            val label = name as String
+            val tableLayout = layout as TableLayout
+            val gameRules = rules as GameRulesState
+            @Suppress("UNCHECKED_CAST")
+            val expected = expectedBalls as List<Int>
+
+            val started = RollingRunoutPlanner.start(tableLayout, gameRules, profile, horizon = 2, fullRack = true)
+            assertTrue(started.fullRack, "$label: fullRack set")
+            assertFalse(started.deepAnalysis, "$label: deepAnalysis cleared")
+            assertFalse(started.windowComplete, "$label: initial 5-shot window is not yet complete")
+            assertEquals(RollingRunoutPlanner.MAX_HORIZON, started.window?.steps?.size, "$label: horizon ignored and taken as 5")
+
+            var state = started
+            var previousSize = assertNotNull(state.window).steps.size
+            while (!state.windowComplete) {
+                state = RollingRunoutPlanner.extendWindow(state, maxNewSteps = 1)
+                val size = assertNotNull(state.window).steps.size
+                assertEquals(previousSize + 1, size, "$label: progressive extension adds one step at a time")
+                previousSize = size
+            }
+
+            assertTrue(state.windowComplete, "$label: windowComplete set at end of rack")
+            assertSame(state, RollingRunoutPlanner.extendWindow(state), "$label: already-complete window is a no-op")
+            val fullWindow = assertNotNull(state.window)
+            assertEquals(expected, targets(fullWindow), "$label: every object ball once in legal order")
+            assertEquals((1..expected.size).toList(), fullWindow.steps.map { it.stepNumber }, "$label: gap-free numbering")
+            PlannerScenarios.assertPlanInvariants(fullWindow, tableLayout, gameRules, "$label full-rack window")
+
+            // Walking the last step reaches isRackComplete on the session state.
+            val lastStep = fullWindow.steps.last()
+            val afterLastLayout = assertNotNull(lastStep.resultingLayout)
+            val afterLastRules = fullWindow.steps.fold(gameRules) { acc, step ->
+                MultiShotPlanner.rulesAfterPotting(acc, step.targetBall)
+            }
+            val terminalState = state.copy(acceptedSteps = fullWindow.steps, window = null)
+            assertTrue(terminalState.isRackComplete, "$label: accepting through the last window step completes the rack")
+            assertEquals(afterLastLayout, terminalState.focusLayout)
+            assertEquals(afterLastRules, terminalState.focusRules)
+        }
+    }
+
+    @Test
+    fun fullRackChainPropertyMatchesFreshStartFromPreviousStepTable() {
+        for ((label, layout, rules) in listOf(
+            Triple("9-ball", fullRackNineBallLayout, nineBallRules),
+            Triple("10-ball", fullRackTenBallLayout, tenBallRules),
+        )) {
+            val started = RollingRunoutPlanner.start(layout, rules, profile, fullRack = true)
+            val full = extendToComplete(started)
+            val steps = assertNotNull(full.window).steps
+            assertTrue(steps.size > RollingRunoutPlanner.MAX_HORIZON, "$label: must have extended steps")
+
+            // Every adjacent pair is physically continuous.
+            for ((a, b) in steps.zipWithNext()) {
+                assertEquals(
+                    0.0,
+                    b.compensatedAim.geometricAim.cueBallPos.distanceTo(landing(a)),
+                    1e-9,
+                    "$label: step ${b.stepNumber} starts where step ${a.stepNumber} lands",
+                )
+            }
+
+            // Every extended step k equals step 1 of a fresh start from the table step k-1 leaves.
+            var rulesBefore = rules
+            for (index in steps.indices) {
+                val step = steps[index]
+                if (index >= RollingRunoutPlanner.MAX_HORIZON) {
+                    val prevTable = assertNotNull(steps[index - 1].resultingLayout)
+                    val fresh = RollingRunoutPlanner.start(prevTable, rulesBefore, profile, fullRack = true)
+                    val freshFirst = assertNotNull(fresh.focusStep, "$label: fresh start at step ${step.stepNumber}")
+                    assertTrue(
+                        sameChoice(freshFirst, step),
+                        "$label: step ${step.stepNumber} must equal step 1 of a fresh start from step ${step.stepNumber - 1}'s table",
+                    )
+                    assertEquals(
+                        0.0,
+                        landing(freshFirst).distanceTo(landing(step)),
+                        1e-9,
+                        "$label: step ${step.stepNumber} landing matches fresh start",
+                    )
+                }
+                rulesBefore = MultiShotPlanner.rulesAfterPotting(rulesBefore, step.targetBall)
+            }
+        }
+    }
+
+    @Test
+    fun shouldStopDuringExtensionReturnsInputStateUnchangedAndCachesNothing() {
+        val started = RollingRunoutPlanner.start(fullRackNineBallLayout, nineBallRules, profile, fullRack = true)
+        assertFalse(started.windowComplete)
+        val cacheSizeBefore = started.cache.size
+
+        // Immediate stop.
+        val stoppedImmediate = RollingRunoutPlanner.extendWindow(started, maxNewSteps = 1, shouldStop = stopNow)
+        assertSame(started, stoppedImmediate)
+        assertEquals(cacheSizeBefore, stoppedImmediate.cache.size)
+        assertFalse(stoppedImmediate.windowComplete)
+
+        // Mid-search stop across single-step and multi-step extensions.
+        for (polls in listOf(1, 5, 25, 120)) {
+            val stoppedSingle = RollingRunoutPlanner.extendWindow(started, maxNewSteps = 1, shouldStop = stopAfter(polls))
+            assertSame(started, stoppedSingle, "Stopped after $polls polls (maxNewSteps = 1)")
+            assertEquals(cacheSizeBefore, stoppedSingle.cache.size)
+        }
+        val stoppedMulti = RollingRunoutPlanner.extendWindow(started, maxNewSteps = 4, shouldStop = stopAfter(20))
+        assertSame(started, stoppedMulti, "Stopped mid-way through multi-step extension")
+        assertEquals(cacheSizeBefore, stoppedMulti.cache.size)
+
+        // Extending cleanly afterwards produces the exact same full-rack window as a fresh session.
+        val freshFull = extendToComplete(RollingRunoutPlanner.start(fullRackNineBallLayout, nineBallRules, profile, fullRack = true))
+        val resumedFull = extendToComplete(started)
+        assertSamePlan(freshFull.window, resumedFull.window)
+    }
+
+    private fun fullRackStabilityFixture(
+        scenario: String,
+        matches: (fresh: PlannedShotStep, shown: PlannedShotStep, ratio: Double) -> Boolean,
+    ): StabilityFixture {
+        for (layout in nineBallCandidates) {
+            val s0 = RollingRunoutPlanner.start(layout, nineBallRules, profile, fullRack = true)
+            val shown1 = s0.focusStep ?: continue
+            val tableAfterOne = shown1.resultingLayout ?: continue
+            if (!s0.canAdvance || s0.window?.steps?.size != RollingRunoutPlanner.MAX_HORIZON) continue
+            val fresh = MultiShotPlanner.planRunout(
+                tableAfterOne, nineBallRules, profile, RollingRunoutPlanner.MAX_HORIZON,
+            ).firstOrNull() ?: continue
+            if (fresh.steps.size != RollingRunoutPlanner.MAX_HORIZON) continue
+            val freshFirst = fresh.steps.first()
+            for (pocket in PocketId.entries) for (speed in searchSpeeds) for (tip in searchTips) {
+                val shownNext = MultiShotPlanner.planRunout(
+                    layout = tableAfterOne,
+                    rulesState = nineBallRules,
+                    playerProfile = profile,
+                    horizonShots = RollingRunoutPlanner.MAX_HORIZON,
+                    customFirstShotTip = tip,
+                    customFirstShotSpeedUnits = speed,
+                    customFirstShotPocketId = pocket,
+                    customFirstShotTargetBallNumber = freshFirst.targetBall.number,
+                ).firstOrNull() ?: continue
+                val shownFirst = shownNext.steps.first()
+                if (!shownFirst.uncertainty.targetBallPotted || shownNext.steps.size != RollingRunoutPlanner.MAX_HORIZON) continue
+                if (sameChoice(freshFirst, shownFirst) || shownNext.expectedValueScore <= 0.0) continue
+                val ratio = fresh.expectedValueScore / shownNext.expectedValueScore
+                if (!matches(freshFirst, shownFirst, ratio)) continue
+                val shownWindow = assertNotNull(s0.window).copy(
+                    steps = listOf(shown1) + shownNext.steps.take(RollingRunoutPlanner.MAX_HORIZON - 1)
+                        .map { it.copy(stepNumber = it.stepNumber + 1) },
+                )
+                return StabilityFixture(s0.copy(window = shownWindow), fresh, shownNext)
+            }
+        }
+        fail("No candidate base layout offers a full-rack shown continuation for '$scenario'; refresh the fixtures")
+    }
+
+    @Test
+    fun acceptAndAdvanceInFullRackKeepsAcceptedStepsFrozenAndObeysStabilityRule() {
+        // Frozen accepted steps across advancing and extending.
+        val s0 = extendToComplete(RollingRunoutPlanner.start(fullRackNineBallLayout, nineBallRules, profile, fullRack = true))
+        val s1 = RollingRunoutPlanner.acceptAndAdvance(s0)
+        val frozenFirst = s1.acceptedSteps.single()
+        val s1Extended = extendToComplete(s1)
+        val s2 = RollingRunoutPlanner.acceptAndAdvance(s1Extended)
+        assertSame(frozenFirst, s1Extended.acceptedSteps.first())
+        assertSame(frozenFirst, s2.acceptedSteps.first())
+        assertSame(s2.acceptedSteps[1], extendToComplete(s2).acceptedSteps[1])
+        assertEquals((1..9).toList(), extendToComplete(s2).allSteps.map { it.stepNumber })
+        assertEquals((1..9).toList(), extendToComplete(s2).allSteps.map { it.targetBall.number })
+
+        // Within 5%: shown continuation is kept.
+        val keptFix = fullRackStabilityFixture(kept) { _, _, ratio -> ratio < 1.05 }
+        val keptShownSecond = assertNotNull(keptFix.seeded.window).steps[1]
+        val keptAdvanced = RollingRunoutPlanner.acceptAndAdvance(keptFix.seeded)
+        val keptWindow = assertNotNull(keptAdvanced.window)
+        assertTrue(keptAdvanced.fullRack)
+        assertTrue(sameChoice(keptShownSecond, keptWindow.steps.first()), "Kept within 5% in full-rack mode")
+        assertTrue(keptAdvanced.updatedStepNumbers.isEmpty())
+        assertTrue(keptAdvanced.refinedStepNumbers.isEmpty())
+
+        // >= 5% better on same target & pocket: refined, not updated.
+        val refinedFix = fullRackStabilityFixture(refined) { fresh, shown, ratio ->
+            ratio >= 1.05 && fresh.targetBall.number == shown.targetBall.number && fresh.pocketId == shown.pocketId
+        }
+        val refinedAdvanced = RollingRunoutPlanner.acceptAndAdvance(refinedFix.seeded)
+        assertTrue(sameChoice(refinedFix.fresh.steps.first(), assertNotNull(refinedAdvanced.window).steps.first()))
+        assertTrue(2 in refinedAdvanced.refinedStepNumbers)
+        assertFalse(2 in refinedAdvanced.updatedStepNumbers)
+
+        // >= 5% better on different pocket: updated, not refined.
+        val updatedFix = fullRackStabilityFixture(updated) { fresh, shown, ratio ->
+            ratio >= 1.05 && (fresh.targetBall.number != shown.targetBall.number || fresh.pocketId != shown.pocketId)
+        }
+        val updatedAdvanced = RollingRunoutPlanner.acceptAndAdvance(updatedFix.seeded)
+        assertEquals(updatedFix.fresh.steps.first().pocketId, assertNotNull(updatedAdvanced.window).steps.first().pocketId)
+        assertTrue(2 in updatedAdvanced.updatedStepNumbers)
+        assertFalse(2 in updatedAdvanced.refinedStepNumbers)
+    }
+
+    @Test
+    fun withHorizonTurnsFullRackOffAndWithFullRackTogglesAndClearsDeepAnalysis() {
+        val full = extendToComplete(
+            RollingRunoutPlanner.start(fullRackNineBallLayout, nineBallRules, profile, horizon = 3, fullRack = true),
+        )
+        assertTrue(full.fullRack)
+        assertFalse(full.deepAnalysis)
+        assertEquals(9, full.window?.steps?.size)
+
+        // withHorizon(3) from full rack (even when stored horizon was already 3) turns fullRack off and returns 3 steps.
+        val three = RollingRunoutPlanner.withHorizon(full, 3)
+        assertFalse(three.fullRack)
+        assertTrue(three.windowComplete)
+        assertEquals(3, three.horizon)
+        assertEquals(listOf(1, 2, 3), targets(three.window))
+        assertSame(three, RollingRunoutPlanner.extendWindow(three), "extendWindow is a no-op when fullRack is false")
+
+        // withFullRack(true) switches back on; withFullRack(false) returns to stored horizon.
+        val backToFull = RollingRunoutPlanner.withFullRack(three, true)
+        assertTrue(backToFull.fullRack)
+        assertFalse(backToFull.deepAnalysis)
+        assertFalse(backToFull.windowComplete)
+        assertEquals(RollingRunoutPlanner.MAX_HORIZON, backToFull.window?.steps?.size)
+        assertSame(backToFull, RollingRunoutPlanner.withFullRack(backToFull, true))
+
+        val backToThree = RollingRunoutPlanner.withFullRack(backToFull, false)
+        assertFalse(backToThree.fullRack)
+        assertTrue(backToThree.windowComplete)
+        assertEquals(3, backToThree.horizon)
+        assertEquals(listOf(1, 2, 3), targets(backToThree.window))
+
+        // Deep analysis and full rack are exclusive: full rack wins and deep is cleared.
+        val exclusiveStart = RollingRunoutPlanner.start(
+            fullRackNineBallLayout, nineBallRules, profile, horizon = 2, deepAnalysis = true, fullRack = true,
+        )
+        assertTrue(exclusiveStart.fullRack)
+        assertFalse(exclusiveStart.deepAnalysis)
+        assertEquals(RollingRunoutPlanner.MAX_HORIZON, exclusiveStart.window?.steps?.size)
+
+        val deep = RollingRunoutPlanner.start(fullRackNineBallLayout, nineBallRules, profile, horizon = 2, deepAnalysis = true)
+        assertTrue(deep.deepAnalysis && !deep.fullRack)
+        val fullWins = RollingRunoutPlanner.withFullRack(deep, true)
+        assertTrue(fullWins.fullRack)
+        assertFalse(fullWins.deepAnalysis)
+        assertEquals(RollingRunoutPlanner.MAX_HORIZON, fullWins.window?.steps?.size)
+
+        // shouldStop on withFullRack returns input state unchanged.
+        val freshThree = RollingRunoutPlanner.start(fullRackNineBallLayout, nineBallRules, profile, horizon = 3)
+        assertSame(freshThree, RollingRunoutPlanner.withFullRack(freshThree, true, shouldStop = stopNow))
+    }
+
+    @Test
+    fun fullRackEightBallWithAssignedGroupEndsAtTheEight() {
+        val started = RollingRunoutPlanner.start(fullRackEightBallSolidsLayout, solidsRules, profile, fullRack = true)
+        assertTrue(started.fullRack)
+        assertFalse(started.windowComplete)
+        assertEquals(RollingRunoutPlanner.MAX_HORIZON, started.window?.steps?.size)
+
+        val full = extendToComplete(started)
+        assertTrue(full.windowComplete)
+        val steps = assertNotNull(full.window).steps
+        assertEquals(7, steps.size, "6 solids plus the 8-ball: ${targets(full.window)}")
+        assertTrue(steps.dropLast(1).all { it.targetBall.isSolid }, "Only solids before the 8: ${targets(full.window)}")
+        assertEquals((1..6).toSet(), steps.dropLast(1).map { it.targetBall.number }.toSet())
+        assertEquals(8, steps.last().targetBall.number, "Window ends on the 8-ball")
+        PlannerScenarios.assertPlanInvariants(assertNotNull(full.window), fullRackEightBallSolidsLayout, solidsRules)
+    }
+
+    @Test
+    fun fullRackBackEditChooseAlternativeAndRebaseKeepConsistency() {
+        val s0 = extendToComplete(RollingRunoutPlanner.start(fullRackNineBallLayout, nineBallRules, profile, fullRack = true))
+        val s1 = RollingRunoutPlanner.acceptAndAdvance(s0)
+
+        // Prev restores the extended 9-step window and windowComplete; Next round-trips back to s1.
+        val back = RollingRunoutPlanner.back(s1)
+        assertEquals(s0.window, back.window)
+        assertTrue(back.windowComplete)
+        val forward = RollingRunoutPlanner.acceptAndAdvance(back)
+        assertEquals(s1, forward)
+
+        // Editing step 1 drops inconsistent extended steps and lets extendWindow rebuild them.
+        val s0Five = RollingRunoutPlanner.start(fullRackNineBallLayout, nineBallRules, profile, fullRack = true)
+        val edit = findEdit(s0Five)
+        val edited = RollingRunoutPlanner.setOverride(s0, edit)
+        assertTrue(edited.fullRack)
+        assertTrue(edited.isFocusEdited)
+        assertEquals(edit, edited.focusOverride)
+        if (!edited.windowComplete) {
+            assertEquals(RollingRunoutPlanner.MAX_HORIZON, edited.window?.steps?.size)
+            val rebuilt = extendToComplete(edited)
+            assertTrue(rebuilt.windowComplete)
+            val steps = assertNotNull(rebuilt.window).steps
+            for ((a, b) in steps.zipWithNext()) {
+                assertEquals(0.0, b.compensatedAim.geometricAim.cueBallPos.distanceTo(landing(a)), 1e-9)
+            }
+        }
+
+        // chooseAlternative on an open 8-ball table in full-rack mode switches without searching and updates windowComplete.
+        val openFull = (listOf(fullRackEightBallSolidsLayout) + eightBallCandidates)
+            .map {
+                RollingRunoutPlanner.start(
+                    it, GameRulesState(GameType.EIGHT_BALL, EightBallGroup.OPEN), profile, fullRack = true,
+                )
+            }
+            .firstOrNull { it.window != null && it.alternatives.isNotEmpty() }
+            ?: fail("No candidate open 8-ball table offers alternatives in full-rack mode")
+        val extendedOpen = extendToComplete(openFull)
+        val alt = assertNotNull(extendedOpen.alternatives.firstOrNull())
+        val picked = RollingRunoutPlanner.chooseAlternative(extendedOpen, alt)
+        assertTrue(picked.fullRack)
+        assertEquals(extendedOpen.cache.size, picked.cache.size, "No search during chooseAlternative")
+        val pickedFull = extendToComplete(picked)
+        assertTrue(pickedFull.windowComplete)
+        for ((a, b) in assertNotNull(pickedFull.window).steps.zipWithNext()) {
+            assertEquals(0.0, b.compensatedAim.geometricAim.cueBallPos.distanceTo(landing(a)), 1e-9)
+        }
+
+        // Consistent tail is preserved when the seam table is unchanged.
+        val s1Extended = extendToComplete(s1)
+        val seamIndex = RollingRunoutPlanner.MAX_HORIZON - 1
+        val expectedTailCount = assertNotNull(s1Extended.window).steps.size
+        // Construct a state where s0's window tail from step 2 onward matches s1Extended's exact prefix + tail.
+        val s0WithMatchingTail = s0.copy(
+            window = assertNotNull(s0.window).copy(
+                steps = listOf(assertNotNull(s0.window).steps.first()) + assertNotNull(s1Extended.window).steps,
+            ),
+        )
+        val preserved = RollingRunoutPlanner.acceptAndAdvance(s0WithMatchingTail)
+        assertTrue(preserved.windowComplete, "Consistent tail reaching the 9-ball is kept without needing extendWindow")
+        assertEquals(expectedTailCount, preserved.window?.steps?.size)
+        assertEquals(targets(s1Extended.window), targets(preserved.window))
+        assertTrue(seamIndex < assertNotNull(preserved.window).steps.size)
+
+        // rebase keeps fullRack mode on and starts a fresh 5-shot window.
+        val rebased = RollingRunoutPlanner.rebase(s1Extended, movedBall8(s1Extended.focusLayout))
+        assertTrue(rebased.fullRack)
+        assertTrue(rebased.acceptedSteps.isEmpty())
+        assertFalse(rebased.windowComplete)
+        assertEquals(RollingRunoutPlanner.MAX_HORIZON, rebased.window?.steps?.size)
     }
 
     // ---------------------------------------------------------------------------------------------

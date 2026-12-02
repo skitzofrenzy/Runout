@@ -36,7 +36,8 @@ object RulesSearchEngine {
     /**
      * Searches [entries] filtered by [gameFilter] for [query], expanding billiard synonyms and
      * ranking results by relevance (`title` / `keywords` > `summary` > `plainAnswer`).
-     * When [query] is blank, returns all entries matching [gameFilter].
+     * When [query] is blank, returns all entries matching [gameFilter]. An entry written once for all
+     * pool games ([RulesGame.ALL_POOL]) matches the 8-Ball, 9-Ball and 10-Ball filters.
      */
     fun search(
         query: String,
@@ -46,7 +47,7 @@ object RulesSearchEngine {
         val filtered = if (gameFilter == null) {
             entries
         } else {
-            entries.filter { it.game == gameFilter }
+            entries.filter { it.game.isShownUnder(gameFilter) }
         }
         if (query.isBlank()) return filtered
 

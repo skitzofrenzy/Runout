@@ -7,7 +7,9 @@ import com.runout.engine.model.PocketId
 import com.runout.engine.model.PocketSpec
 import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.AimGeometry
+import com.runout.engine.physics.EntryWindow
 import com.runout.engine.physics.GhostBallAiming
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.PocketGeometry
 import com.runout.engine.physics.TipOffset
 import com.runout.engine.planner.ExecutionErrorModel
@@ -95,12 +97,16 @@ class MakeProbabilityTest {
 
     /**
      * Straight-in pot into the foot-left corner with [cueToObject] metres between the ball centres and [objectToMouth]
-     * metres from the object ball to the mouth, at the corner's slow-ball jaw tolerance (a pocket-speed stroke).
+     * metres from the object ball to the mouth, through the window of a ball arriving at a soft pace (a pocket-speed
+     * stroke).
      */
     private fun drill(cueToObject: Double, objectToMouth: Double, profile: PlayerProfile): Double {
         val (aim, _) = cornerShot(objectToMouth, cueToObject - 2.0 * r, 0.0)
-        return ExecutionErrorModel.directionalMakeProbability(aim, footLeft, r, r, footLeft.jawToleranceSlow, profile.aimErrorStdRad)
+        return ExecutionErrorModel.directionalMakeProbability(aim, footLeft, r, r, softWindow(aim.objectBallPos), profile.aimErrorStdRad)
     }
+
+    private fun softWindow(objectPos: Vec2): EntryWindow =
+        PocketEntry.window(table, objectPos, footLeft, r, PocketEntry.ARRIVAL_SPEED_KNOTS_MPS[PocketEntry.SOFT_KNOT])
 
     private fun assertNear(expected: Double, actual: Double, tolerance: Double, what: String) =
         assertTrue(abs(actual - expected) <= tolerance, "$what: expected about $expected, was $actual")
@@ -155,23 +161,25 @@ class MakeProbabilityTest {
     fun heatZoneOneShotAndSearchUseTheSameDirectionalProbability() {
         val s = cornerShot(0.8, 0.8, 25.0)
         val sigma = intermediate.aimErrorStdRad
+        val windows = PocketEntry.Cache(table)
         val direct = ExecutionErrorModel.directionalMakeProbability(
-            s.first, footLeft, r, r, PocketGeometry.jawTolerance(footLeft, PocketGeometry.NOMINAL_ARRIVAL_SPEED_MPS), sigma,
+            s.first, footLeft, r, r, windows.near(s.first.objectBallPos, footLeft, r, PocketGeometry.NOMINAL_ARRIVAL_SPEED_MPS), sigma,
         )
-        assertEquals(direct, HeatZoneGenerator.shotQuality(s.first, footLeft, sigma), 1e-12)
+        assertEquals(direct, HeatZoneGenerator.shotQuality(s.first, footLeft, sigma, windows = windows), 1e-12)
     }
 
     @Test
     fun anOffCentreAimIsIntegratedOverTheLopsidedWindow() {
         // Aim at the near jaw side of the window: the mass falls off on one side only, so it is below the centred value.
         val (aim, objectBall) = cornerShot(0.8, 0.8, 0.0)
-        val window = PocketGeometry.entryWindow(objectBall.position, footLeft, r, 0.6)
+        val window = softWindow(objectBall.position)
+        val edge = window.direction(window.arcs.first().lo)
         val offAim = GhostBallAiming.computeAimGeometryToPoint(
             Ball(0, aim.cueBallPos, r), objectBall,
-            objectBall.position + window.limitA.rotate(0.3 * (window.bisector.angleTo(window.limitA))) * 0.8,
+            objectBall.position + edge.rotate(0.3 * (window.bisector.angleTo(edge))) * 0.8,
         )
-        val centred = ExecutionErrorModel.directionalMakeProbability(aim, footLeft, r, r, 0.6, 0.004)
-        val off = ExecutionErrorModel.directionalMakeProbability(offAim, footLeft, r, r, 0.6, 0.004)
+        val centred = ExecutionErrorModel.directionalMakeProbability(aim, footLeft, r, r, window, 0.004)
+        val off = ExecutionErrorModel.directionalMakeProbability(offAim, footLeft, r, r, window, 0.004)
         assertTrue(off < centred, "off-centre $off must be below centred $centred")
         assertTrue(off > 0.0)
     }

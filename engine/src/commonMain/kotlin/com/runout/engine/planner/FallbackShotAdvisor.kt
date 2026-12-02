@@ -2,6 +2,7 @@ package com.runout.engine.planner
 
 import com.runout.engine.math.Vec2
 import com.runout.engine.model.Ball
+import com.runout.engine.model.CushionId
 import com.runout.engine.model.EightBallGroup
 import com.runout.engine.model.GameRulesState
 import com.runout.engine.model.GameType
@@ -16,6 +17,7 @@ import com.runout.engine.physics.BallMotion
 import com.runout.engine.physics.BallState
 import com.runout.engine.physics.CueBallSpinPreset
 import com.runout.engine.physics.GhostBallAiming
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.PocketGeometry
 import com.runout.engine.physics.SpinPhysics
 import com.runout.engine.physics.TableCollisionSimulator
@@ -69,6 +71,8 @@ data class FallbackLine(val from: Vec2, val to: Vec2, val role: FallbackLineRole
  * @property reason One plain-English sentence.
  * @property cueBallRest Where the cue ball comes to rest on a safety (nominal stroke); `null` otherwise.
  * @property resultingLayout The table a safety leaves (nominal stroke); `null` otherwise.
+ * @property safetySuccess How well a safety works over sampled executions of the stroke ([RunoutOdds.safetySuccess], a
+ * fixed seed so that the figure is stable); `null` for a combination or a kick.
  */
 data class FallbackAdvice(
     val kind: FallbackKind,
@@ -82,6 +86,7 @@ data class FallbackAdvice(
     val reason: String,
     val cueBallRest: Vec2? = null,
     val resultingLayout: TableLayout? = null,
+    val safetySuccess: SafetySuccess? = null,
 )
 
 /**
@@ -122,6 +127,9 @@ data class FallbackAdvice(
  * cushion after the contact. The leave is scored by the share of the opponent's (target ball, pocket) pairs that are
  * hidden from where the cue ball stops ([HeatZoneGenerator.isPointOccludedForPocket] on the resulting table); the
  * outcome probability is the share of nine perturbed strokes (speed and line of contact) that leave every pair hidden.
+ *
+ * In all three the cue-line error is the player's spread at the speed of the stroke ([PlayerProfile.cueLineSpreadAt]),
+ * and only speeds up to the player's controlled-speed ceiling ([PlayerProfile.maxControlledSpeedMps]) are tried.
  */
 object FallbackShotAdvisor {
     /** Make probability at which a combination is preferred over a safety. A modelling choice. */
@@ -138,18 +146,26 @@ object FallbackShotAdvisor {
 
     private const val MAX_FIRST_CUT_RAD: Double = 75.0 * PI / 180.0
     private const val MAX_SECOND_CUT_RAD: Double = 60.0 * PI / 180.0
-    private val COMBINATION_SPEED_UNITS: List<Double> = listOf(3.0, 4.5, 6.0)
-    private const val MEDIUM_SPEED_UNITS: Double = 4.5
+    private val COMBINATION_SPEED_UNITS: List<Double> = listOf(4.5, 5.5, 7.0, 8.0)
+    private const val MEDIUM_SPEED_UNITS: Double = 6.0
     private const val NEAR_TIE_FRACTION: Double = 0.002
 
-    private val KICK_SPEED_UNITS: List<Double> = listOf(4.0, 5.5)
+    private val KICK_SPEED_UNITS: List<Double> = listOf(6.5, 8.0)
     private const val KICK_SCAN_HALF_WIDTH_RAD: Double = 12.0 * PI / 180.0
     private const val KICK_SCAN_STEP_RAD: Double = 0.25 * PI / 180.0
 
     private val SAFETY_LINE_OFFSETS_DEG: List<Double> = listOf(0.0, 20.0, -20.0, 40.0, -40.0, 60.0, -60.0)
-    private val SAFETY_SPEED_UNITS: List<Double> = listOf(2.0, 3.5, 5.0)
+    private val SAFETY_SPEED_UNITS: List<Double> = listOf(3.5, 5.0, 6.0, 7.5)
+    private const val PREFERRED_SAFETY_SPEED_UNITS: Double = 5.0
     private val SAFETY_TIPS: List<TipOffset> = listOf(TipOffset(), TipOffset(sideRatio = 0.0, verticalRatio = -0.30))
     private const val SAFETY_ROBUSTNESS_CHECKS: Int = 3
+
+    /** Seed of the sampled executions behind [FallbackAdvice.safetySuccess], fixed so that a card shows a stable number. */
+    private const val SAFETY_SUCCESS_SEED: Long = 7_121L
+
+    /** Candidate speeds from [grid] capped at the player's controlled-speed ceiling ([PlayerProfile.maxControlledSpeedMps]). */
+    private fun suggestedSpeeds(grid: List<Double>, profile: PlayerProfile): List<Double> =
+        profile.suggestedSpeedUnits(grid)
 
     /** Three-point Gauss-Hermite rule over the player's speed error, as in [ExecutionErrorModel.makeProbability]. */
     private val SPEED_NODES: DoubleArray = doubleArrayOf(0.0, sqrt(3.0), -sqrt(3.0))
@@ -233,9 +249,10 @@ object FallbackShotAdvisor {
         first: Ball,
         second: Ball,
         pocket: PocketSpec,
+        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
     ): CombinationGeometry? {
         val table = layout.table
-        val aimPoint = PocketGeometry.aimPoint(second.position, pocket, second.radiusMeters)
+        val aimPoint = PocketGeometry.aimPoint(second.position, pocket, second.radiusMeters, windows = windows)
         val secondDir = (aimPoint - second.position).normalized()
         val firstGhost = second.position - secondDir * (first.radiusMeters + second.radiusMeters)
         val firstLeg = firstGhost - first.position
@@ -262,11 +279,12 @@ object FallbackShotAdvisor {
         legal: List<Ball>,
         weakPotPercent: Int?,
     ): FallbackAdvice? {
+        val windows = PocketEntry.Cache(layout.table)
         var best: FallbackAdvice? = null
         for (first in legal) {
             for (second in allowedSecondBalls(layout, rules, first)) {
                 for (pocket in layout.table.pockets) {
-                    val advice = evaluateCombination(layout, profile, cue, first, second, pocket, weakPotPercent) ?: continue
+                    val advice = evaluateCombination(layout, profile, cue, first, second, pocket, weakPotPercent, windows) ?: continue
                     if (best == null || advice.outcomeProbability > best.outcomeProbability + 1e-12) best = advice
                 }
             }
@@ -282,11 +300,12 @@ object FallbackShotAdvisor {
         second: Ball,
         pocket: PocketSpec,
         weakPotPercent: Int?,
+        windows: PocketEntry.Cache = PocketEntry.Cache(layout.table),
     ): FallbackAdvice? {
         if (first.number == second.number) return null
         val table = layout.table
-        if (!PocketGeometry.entryWindow(second.position, pocket, second.radiusMeters, pocket.jawToleranceSlow).isOpen) return null
-        val geometry = combinationGeometry(layout, cue.position, cue.radiusMeters, first, second, pocket) ?: return null
+        if (!PocketEntry.canPot(second.position, pocket, second.radiusMeters, windows = windows)) return null
+        val geometry = combinationGeometry(layout, cue.position, cue.radiusMeters, first, second, pocket, windows) ?: return null
         val others = layout.objectBalls()
         val clear = GhostBallAiming.isSegmentClear(second.position, geometry.secondAimPoint, second.radiusMeters,
             others.filter { it.number != second.number && it.number != first.number }) &&
@@ -296,14 +315,16 @@ object FallbackShotAdvisor {
                 others.filter { it.number != first.number })
         if (!clear) return null
 
-        val sigma = profile.aimErrorStdRad.coerceAtLeast(1e-4)
+        val speeds = suggestedSpeeds(COMBINATION_SPEED_UNITS, profile)
         var bestP = 0.0
-        var bestSpeed = COMBINATION_SPEED_UNITS.first()
+        var bestSpeed = speeds.first()
         var bestAim = geometry
-        for (speedUnits in COMBINATION_SPEED_UNITS) {
+        for (speedUnits in speeds) {
             val speed = profile.speedForUnits(speedUnits)
             val compensated = compensateThrow(table, cue, first, second, geometry, speed) ?: continue
-            val p = combinationProbability(table, profile, cue, first, second, pocket, geometry, compensated, speed, sigma)
+            if (table.hardShotLimitMps != null && strokeExceedsHardShotLimit(layout, cue, first, compensated, speed)) continue
+            val sigma = profile.cueLineSpreadAt(speed)
+            val p = combinationProbability(table, profile, cue, first, second, pocket, geometry, compensated, speed, sigma, windows)
             // Equal chances (within 0.2 %): the pace closer to medium.
             val clearlyBetter = p > bestP * (1.0 + NEAR_TIE_FRACTION) + 1e-12
             val asGoodAndCalmer = p >= bestP * (1.0 - NEAR_TIE_FRACTION) &&
@@ -332,6 +353,28 @@ object FallbackShotAdvisor {
             reason = "${lead("No direct pot", weakPotPercent)}: play ball #${first.number} into ball #${second.number} " +
                 "and send #${second.number} into the ${pocket.id.displayName} pocket ($pct% to make).",
         )
+    }
+
+    /**
+     * True when the centre-ball stroke of [geometry] at [speedMps], simulated over the whole of [layout], sends a ball
+     * into a cushion faster than the table's hard-shot limit.
+     */
+    private fun strokeExceedsHardShotLimit(
+        layout: TableLayout,
+        cue: Ball,
+        first: Ball,
+        geometry: CombinationGeometry,
+        speedMps: Double,
+    ): Boolean {
+        val table = layout.table
+        val aim = GhostBallAiming.computeAimGeometryToPoint(
+            cueBall = cue,
+            objectBall = first,
+            targetPoint = first.position + geometry.firstDirection,
+            otherBalls = layout.balls,
+            table = table,
+        )
+        return table.ballLeavesTable(TableCollisionSimulator.simulatePostImpact(layout, first, aim, speedMps, TipOffset()))
     }
 
     /** The combination advice for one choice of balls and pocket, or `null` when it cannot be played (clear legs, cuts). */
@@ -363,8 +406,10 @@ object FallbackShotAdvisor {
         val geometry = combinationGeometry(layout, cue.position, cue.radiusMeters, first, second, pocket) ?: return 0.0
         val speed = profile.speedForUnits(speedUnits)
         val compensated = compensateThrow(layout.table, cue, first, second, geometry, speed) ?: return 0.0
-        val sigma = profile.aimErrorStdRad.coerceAtLeast(1e-4)
-        return combinationProbability(layout.table, profile, cue, first, second, pocket, geometry, compensated, speed, sigma)
+        val sigma = profile.cueLineSpreadAt(speed)
+        return combinationProbability(
+            layout.table, profile, cue, first, second, pocket, geometry, compensated, speed, sigma, PocketEntry.Cache(layout.table),
+        )
     }
 
     /**
@@ -459,8 +504,9 @@ object FallbackShotAdvisor {
 
     /**
      * Make probability of a combination at [cueSpeedMps]: for each speed of the player's speed error, whether the
-     * second ball reaches the pocket's capture line, and the normal mass of cue-line angles (standard deviation
-     * [sigma]) whose second-ball direction lies inside the entry window at its arrival-speed tolerance.
+     * second ball reaches the pocket's mouth line, and the normal mass of cue-line angles (standard deviation
+     * [sigma]) whose second-ball direction lies inside the entry window for its arrival speed ([PocketEntry.window],
+     * shared between the two window speeds around it as in [ExecutionErrorModel.makeSpeedNodes]; [windows] keeps them).
      *
      * [nominal] is the geometry without throw and [compensated] the one the player aims (see [compensateThrow]). The
      * ball speeds come from the compensated contacts. The cue-line error is measured around the cue line of
@@ -478,11 +524,11 @@ object FallbackShotAdvisor {
         compensated: CombinationGeometry,
         cueSpeedMps: Double,
         sigma: Double,
+        windows: PocketEntry.Cache,
     ): Double {
         val motion = BallMotion(table.cloth)
         val secondLine = (second.position - compensated.firstGhost).normalized()
-        val drop = PocketGeometry.distanceToCaptureLine(second.position, nominal.secondDirection, pocket, second.radiusMeters)
-            ?: second.position.distanceTo(nominal.secondAimPoint)
+        val drop = PocketEntry.distanceToMouthLine(second.position, nominal.secondDirection, pocket) ?: 0.0
         val speedError = ExecutionErrorModel.speedErrorFraction(profile)
         var total = 0.0
         for (i in SPEED_NODES.indices) {
@@ -490,21 +536,18 @@ object FallbackShotAdvisor {
             val firstArrival = firstBallArrival(table, cue, first, compensated, speed) ?: continue
             val struck = BallBallContact.resolve(firstArrival, BallState(second.position), secondLine).struck
             val arrival = travel(motion, struck, drop) ?: continue
-            val window = PocketGeometry.entryWindow(
-                second.position, pocket, second.radiusMeters, PocketGeometry.jawTolerance(pocket, arrival.velocity.length()),
-            )
-            if (!window.isOpen) continue
-            total += SPEED_WEIGHTS[i] * massInside(sigma) { offset ->
-                val d = modelledSecondDirection(cue, first, second, nominal, offset)
-                d != null && insideWindow(d, window)
+            val (lower, upper, upperShare) = PocketEntry.knotsFor(arrival.velocity.length())
+            for ((knot, share) in arrayOf(lower to 1.0 - upperShare, upper to upperShare)) {
+                if (knot < 0 || share <= 0.0) continue
+                val window = windows.at(second.position, pocket, second.radiusMeters, knot)
+                if (!window.isOpen) continue
+                total += SPEED_WEIGHTS[i] * share * massInside(sigma) { offset ->
+                    val d = modelledSecondDirection(cue, first, second, nominal, offset)
+                    d != null && window.contains(d)
+                }
             }
         }
         return total.coerceIn(0.0, 1.0)
-    }
-
-    private fun insideWindow(direction: Vec2, window: PocketGeometry.EntryWindow): Boolean {
-        val span = window.limitA.cross(window.limitB)
-        return window.limitA.cross(direction) * span >= 0.0 && direction.cross(window.limitB) * span >= 0.0
     }
 
     /**
@@ -541,36 +584,29 @@ object FallbackShotAdvisor {
     // Kick
     // ---------------------------------------------------------------------------------------------
 
-    private enum class Cushion(val label: String) {
-        HEAD("head"),
-        FOOT("foot"),
-        LEFT("left long"),
-        RIGHT("right long"),
-    }
-
     /** Point [p] mirrored in the line the cue ball's centre follows along [cushion]. */
-    private fun mirror(p: Vec2, cushion: Cushion, layout: TableLayout, r: Double): Vec2 {
+    private fun mirror(p: Vec2, cushion: CushionId, layout: TableLayout, r: Double): Vec2 {
         val table = layout.table
         return when (cushion) {
-            Cushion.HEAD -> Vec2(2.0 * r - p.x, p.y)
-            Cushion.FOOT -> Vec2(2.0 * (table.lengthMeters - r) - p.x, p.y)
-            Cushion.LEFT -> Vec2(p.x, 2.0 * r - p.y)
-            Cushion.RIGHT -> Vec2(p.x, 2.0 * (table.widthMeters - r) - p.y)
+            CushionId.HEAD -> Vec2(2.0 * r - p.x, p.y)
+            CushionId.FOOT -> Vec2(2.0 * (table.lengthMeters - r) - p.x, p.y)
+            CushionId.LEFT -> Vec2(p.x, 2.0 * r - p.y)
+            CushionId.RIGHT -> Vec2(p.x, 2.0 * (table.widthMeters - r) - p.y)
         }
     }
 
-    private fun onCushion(p: Vec2, cushion: Cushion, layout: TableLayout, r: Double): Boolean {
+    private fun onCushion(p: Vec2, cushion: CushionId, layout: TableLayout, r: Double): Boolean {
         val table = layout.table
         return when (cushion) {
-            Cushion.HEAD -> p.x <= r + CUSHION_TOLERANCE_METERS
-            Cushion.FOOT -> p.x >= table.lengthMeters - r - CUSHION_TOLERANCE_METERS
-            Cushion.LEFT -> p.y <= r + CUSHION_TOLERANCE_METERS
-            Cushion.RIGHT -> p.y >= table.widthMeters - r - CUSHION_TOLERANCE_METERS
+            CushionId.HEAD -> p.x <= r + CUSHION_TOLERANCE_METERS
+            CushionId.FOOT -> p.x >= table.lengthMeters - r - CUSHION_TOLERANCE_METERS
+            CushionId.LEFT -> p.y <= r + CUSHION_TOLERANCE_METERS
+            CushionId.RIGHT -> p.y >= table.widthMeters - r - CUSHION_TOLERANCE_METERS
         }
     }
 
     private fun touchesCushion(p: Vec2, layout: TableLayout, r: Double): Boolean =
-        Cushion.entries.any { onCushion(p, it, layout, r) }
+        CushionId.entries.any { onCushion(p, it, layout, r) }
 
     /** Where a kick along [direction] at [speedMps] meets the cushion and then [target], or `null` if it does not. */
     private class KickTrace(val cushionPoint: Vec2, val contactPoint: Vec2)
@@ -579,11 +615,11 @@ object FallbackShotAdvisor {
         layout: TableLayout,
         cue: Ball,
         target: Ball,
-        cushion: Cushion,
+        cushion: CushionId,
         direction: Vec2,
         speedMps: Double,
     ): KickTrace? {
-        val path = TableCollisionSimulator.traceCueBall(
+        val measured = TableCollisionSimulator.traceCueBallMeasured(
             table = layout.table,
             cueState = BallState(cue.position, direction * speedMps),
             cueRadius = cue.radiusMeters,
@@ -593,6 +629,9 @@ object FallbackShotAdvisor {
             obstacleBalls = listOf(target),
             maxCushions = 1,
         )
+        // A kick that sends a ball into a cushion faster than the table's hard-shot limit is not offered.
+        if (layout.table.exceedsHardShotLimit(measured.maxCushionImpactSpeedMps)) return null
+        val path = measured.trajectory
         if (path.hitsScratchPocket != null || path.ballContacts < 1 || path.cushionContacts < 1) return null
         val vertices = path.points
         val contactIndex = vertices.indexOfFirst {
@@ -627,16 +666,16 @@ object FallbackShotAdvisor {
         legal: List<Ball>,
         weakPotPercent: Int?,
     ): FallbackAdvice? {
-        val sigma = profile.aimErrorStdRad.coerceAtLeast(1e-4)
         val speedError = ExecutionErrorModel.speedErrorFraction(profile)
         val steps = (KICK_SCAN_HALF_WIDTH_RAD / KICK_SCAN_STEP_RAD).roundToInt()
         var best: FallbackAdvice? = null
         for (target in legal) {
-            for (cushion in Cushion.entries) {
+            for (cushion in CushionId.entries) {
                 val mirrored = mirror(target.position, cushion, layout, cue.radiusMeters)
                 val centre = (mirrored - cue.position).normalized()
-                for (speedUnits in KICK_SPEED_UNITS) {
+                for (speedUnits in suggestedSpeeds(KICK_SPEED_UNITS, profile)) {
                     val speed = profile.speedForUnits(speedUnits)
+                    val sigma = profile.cueLineSpreadAt(speed)
                     // Which scan directions make a legal hit, at the nominal speed and at the two speed-error nodes.
                     val hits = Array(SPEED_NODES.size) { node ->
                         val s = speed * (1.0 + SPEED_NODES[node] * speedError)
@@ -753,7 +792,10 @@ object FallbackShotAdvisor {
         return hidden.toDouble() / total
     }
 
-    /** The table a safety stroke leaves, or `null` when the stroke is not a legal safety. */
+    /**
+     * The table a safety stroke leaves, or `null` when the stroke is not a legal safety (a scratch, a ball dropped, no
+     * ball reaching a cushion) or sends a ball into a cushion faster than the table's hard-shot limit.
+     */
     private fun safetyResult(
         layout: TableLayout,
         target: Ball,
@@ -763,6 +805,7 @@ object FallbackShotAdvisor {
     ): TableLayout? {
         val sim = TableCollisionSimulator.simulatePostImpact(layout, target, aim, speedMps, tip)
         if (sim.cueBallStoppedBeforeImpact || sim.cueBallTrajectory.hitsScratchPocket != null) return null
+        if (layout.table.ballLeavesTable(sim)) return null
         if (sim.targetBallPotted || sim.disturbedBalls.any { it.pocketedIn != null }) return null
         // After the contact some ball must reach a cushion.
         val r = layout.table.ballRadiusMeters
@@ -791,9 +834,10 @@ object FallbackShotAdvisor {
             val hidden: Double,
         )
         val candidates = ArrayList<Candidate>()
+        val safetySpeeds = suggestedSpeeds(SAFETY_SPEED_UNITS, profile)
         for (target in legal) {
             for ((offset, aim) in safetyAims(layout, cue, target)) {
-                for (speedUnits in SAFETY_SPEED_UNITS) {
+                for (speedUnits in safetySpeeds) {
                     for (tip in SAFETY_TIPS) {
                         val after = safetyResult(layout, target, aim, profile.speedForUnits(speedUnits), tip) ?: continue
                         candidates += Candidate(target, offset, aim, speedUnits, tip, after, hiddenShare(after, rules))
@@ -804,16 +848,16 @@ object FallbackShotAdvisor {
         if (candidates.isEmpty()) return null
         candidates.sortWith(
             compareByDescending<Candidate> { it.hidden }
-                .thenBy { abs(it.speedUnits - 3.5) }
+                .thenBy { abs(it.speedUnits - PREFERRED_SAFETY_SPEED_UNITS) }
                 .thenBy { abs(it.offset) }
                 .thenBy { it.tip.magnitudeRatio },
         )
-        val sigma = profile.aimErrorStdRad.coerceAtLeast(1e-4)
         val speedError = ExecutionErrorModel.speedErrorFraction(profile)
         var chosen: Candidate? = null
         var chosenP = -1.0
         for (candidate in candidates.take(SAFETY_ROBUSTNESS_CHECKS)) {
             // Nine perturbed strokes: speed error and an error in the line of contact (as a cue-line error).
+            val sigma = profile.cueLineSpreadAt(profile.speedForUnits(candidate.speedUnits))
             var p = 0.0
             for (i in SPEED_NODES.indices) for (j in SPEED_NODES.indices) {
                 val speed = profile.speedForUnits(candidate.speedUnits) * (1.0 + SPEED_NODES[i] * speedError)
@@ -841,7 +885,7 @@ object FallbackShotAdvisor {
             "${lead("Ball #${pick.target.number} has no pot", weakPotPercent)}: hit it $hit at speed ${PlayerProfile.formatSpeedUnits(pick.speedUnits)} " +
                 "to leave your opponent as little as possible (${percent(pick.hidden)}% of the pots blocked)."
         }
-        return FallbackAdvice(
+        val advice = FallbackAdvice(
             kind = FallbackKind.SAFETY,
             targetBallNumbers = listOf(pick.target.number),
             pocketId = null,
@@ -857,6 +901,9 @@ object FallbackShotAdvisor {
             reason = sentence,
             cueBallRest = rest,
             resultingLayout = pick.after,
+        )
+        return advice.copy(
+            safetySuccess = RunoutOdds.safetySuccess(advice, layout, rules, profile, seed = SAFETY_SUCCESS_SEED),
         )
     }
 

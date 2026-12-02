@@ -285,13 +285,13 @@ class MultiShotStrategyTest {
             layout = openNineBallLayout(),
             horizonShots = 2,
             customFirstShotTip = tip,
-            customFirstShotSpeedScale = 4,
+            customFirstShotSpeedScale = 7,
         )
 
         assertTrue(plans.isNotEmpty())
         for (plan in plans) {
             val first = plan.steps.first()
-            assertEquals(4, first.recommendedSpeedScale)
+            assertEquals(7, first.recommendedSpeedScale)
             assertEquals(tip, first.recommendedTip)
         }
     }
@@ -497,8 +497,8 @@ class MultiShotStrategyTest {
             ball(9, 2.35, 0.68),
         )
         // The easy leave is a stun hit over the short 0.45 m to the object ball: the tip that gives no spin at contact
-        // at this stroke speed (a centre-ball hit would already be rolling by then).
-        val easySpeedUnits = 5.0
+        // at this stroke speed (~2.05 m/s, unit 7.5; a centre-ball hit would already be rolling by then).
+        val easySpeedUnits = 7.5
         val easyGhostDistance = GhostBallAiming.computeAimGeometry(
             cueBall = easyLayout.cueBall()!!,
             objectBall = easyLayout.ballByNumber(1)!!,
@@ -528,11 +528,13 @@ class MultiShotStrategyTest {
         assertTrue(easyPos >= 0.65, "Open short stun leave should be Easy (>= 0.65), was $easyPos")
         assertEquals(ShotDifficultyTier.EASY, easyStep.positionDifficulty)
 
-        // Same easy pot, but forced max speed + full side+draw english leaving long across-table shape behind blockers
+        // Same easy pot, but forced max speed + full side+draw english leaving long across-table shape behind blockers.
+        // The forced draw comes back to about (1.09, 1.01); ball 5 sits 0.25 m off the left long cushion, a long way
+        // from there across the table and close to the rail, so the leave on it is hard, not a gift.
         val demandingLayout = layoutOf(
             ball(0, 1.92, 0.60),
             ball(1, 2.28, 0.24),
-            ball(5, 1.15, 0.55),
+            ball(5, 0.95, 0.25),
             ball(9, 0.38, 0.95),
         )
         val hardPlan = assertNotNull(

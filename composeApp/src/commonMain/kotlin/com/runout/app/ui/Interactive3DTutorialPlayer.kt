@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,17 +22,18 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +51,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -65,6 +70,7 @@ import com.runout.engine.model.PocketId
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
 import com.runout.engine.physics.Camera3DOrbitSpec
+import com.runout.engine.physics.PocketGeometry
 import com.runout.engine.physics.Projected3DPoint
 import com.runout.engine.physics.ShotAnimationPhase
 import com.runout.engine.physics.ShotAnimationTimeline
@@ -126,8 +132,9 @@ fun PhasedInteractiveTutorialViewer(
     targetBallNumber: Int,
     pocketId: PocketId,
     recommendedTipOffset: TipOffset = TipOffset(),
-    recommendedSpeedScale: Int = 5,
+    recommendedSpeedScale: Double = 5.0,
     ballSet: BallSetProfile = BallSetProfile.standardPool(),
+    displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     modifier: Modifier = Modifier,
     initialPhase: TutorialPresentationPhase = TutorialPresentationPhase.PHASE_1_TEXT_AND_DIAGRAMS,
 ) {
@@ -183,6 +190,7 @@ fun PhasedInteractiveTutorialViewer(
                         tipOffset = recommendedTipOffset,
                         speedScale = recommendedSpeedScale,
                         ballSet = ballSet,
+                        displayMode = displayMode,
                     )
                 }
 
@@ -194,6 +202,7 @@ fun PhasedInteractiveTutorialViewer(
                         initialTipOffset = recommendedTipOffset,
                         initialSpeedScale = recommendedSpeedScale,
                         ballSet = ballSet,
+                        displayMode = displayMode,
                     )
                 }
             }
@@ -212,8 +221,9 @@ fun WalkthroughTextAndDiagramViewer(
     targetBallNumber: Int,
     pocketId: PocketId,
     tipOffset: TipOffset,
-    speedScale: Int,
+    speedScale: Double,
     ballSet: BallSetProfile = BallSetProfile.standardPool(),
+    displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     modifier: Modifier = Modifier,
 ) {
     val effectiveStages = remember(stages) {
@@ -223,8 +233,11 @@ fun WalkthroughTextAndDiagramViewer(
     val safeStageIndex = selectedStageIndex.coerceIn(0, (effectiveStages.size - 1).coerceAtLeast(0))
     val selectedStage = effectiveStages[safeStageIndex]
 
-    val cueSpeedMps = remember(speedScale) {
-        PlayerProfile().speedForScale(speedScale.coerceIn(1, 10))
+    val snappedSpeedUnits = remember(speedScale) {
+        PlayerProfile.snapSpeedUnits(speedScale)
+    }
+    val cueSpeedMps = remember(snappedSpeedUnits) {
+        PlayerProfile.speedForUnits(snappedSpeedUnits)
     }
     val timeline = remember(layout, targetBallNumber, pocketId, cueSpeedMps, tipOffset) {
         ShotTimelineAnimator.buildTimeline(
@@ -235,8 +248,8 @@ fun WalkthroughTextAndDiagramViewer(
             tip = tipOffset,
         )
     }
-    val sampledFrame = remember(timeline, selectedStage.frameProgress) {
-        timeline?.sampleAtProgress(selectedStage.frameProgress)
+    val sampledFrame = remember(timeline, selectedStage) {
+        timeline?.let { it.sampleAtTime(stageMomentSeconds(it, selectedStage)) }
     }
 
     Column(
@@ -287,7 +300,19 @@ fun WalkthroughTextAndDiagramViewer(
                 )
             }
             Text(
-                text = "Target #$targetBallNumber -> ${pocketId.displayName}  •  ${speedScale}/10",
+                text = "Target #$targetBallNumber -> ${pocketId.displayName}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = formatSpeedReadout(snappedSpeedUnits, layout.table, displayMode),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (timeline != null) {
+            Text(
+                text = shotOutcomeLabel(timeline),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -346,19 +371,22 @@ fun Interactive3DTableWithFrameSlider(
     targetBallNumber: Int,
     pocketId: PocketId,
     initialTipOffset: TipOffset = TipOffset(),
-    initialSpeedScale: Int = 5,
+    initialSpeedScale: Double = 5.0,
     ballSet: BallSetProfile = BallSetProfile.standardPool(),
+    displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     modifier: Modifier = Modifier,
 ) {
     var activeTip by remember(layout, targetBallNumber, pocketId, initialTipOffset) {
         mutableStateOf(initialTipOffset)
     }
-    var activeSpeedScale by remember(layout, targetBallNumber, pocketId, initialSpeedScale) {
-        mutableIntStateOf(initialSpeedScale.coerceIn(1, 10))
+    var activeSpeedUnits by remember(layout, targetBallNumber, pocketId, initialSpeedScale) {
+        mutableStateOf(PlayerProfile.snapSpeedUnits(initialSpeedScale))
     }
     var frameProgress by remember(layout, targetBallNumber, pocketId) {
         mutableStateOf(0.0f)
     }
+    var isPlaying by remember(layout, targetBallNumber, pocketId) { mutableStateOf(false) }
+    var playbackSpeed by remember { mutableStateOf(PlaybackSpeed.REAL_TIME) }
     var activePreset by remember(layout, targetBallNumber, pocketId) {
         mutableStateOf<CameraPreset3D?>(CameraPreset3D.CORNER)
     }
@@ -366,8 +394,8 @@ fun Interactive3DTableWithFrameSlider(
         mutableStateOf(Camera3DOrbitSpec.cornerIsometricView())
     }
 
-    val cueSpeedMps = remember(activeSpeedScale) {
-        PlayerProfile().speedForScale(activeSpeedScale)
+    val cueSpeedMps = remember(activeSpeedUnits) {
+        PlayerProfile.speedForUnits(activeSpeedUnits)
     }
     val timeline = remember(layout, targetBallNumber, pocketId, cueSpeedMps, activeTip) {
         ShotTimelineAnimator.buildTimeline(
@@ -380,6 +408,28 @@ fun Interactive3DTableWithFrameSlider(
     }
     val frame = remember(timeline, frameProgress) {
         timeline?.sampleAtProgress(frameProgress.toDouble())
+    }
+
+    // Playback runs on the frame clock: the shot advances by the real time that passed, times the playback speed.
+    LaunchedEffect(isPlaying, playbackSpeed, timeline) {
+        val playing = timeline ?: return@LaunchedEffect
+        if (!isPlaying) return@LaunchedEffect
+        var lastNanos = withFrameNanos { it }
+        while (true) {
+            val nowNanos = withFrameNanos { it }
+            val next = advanceProgress(
+                progress = frameProgress.toDouble(),
+                elapsedSeconds = (nowNanos - lastNanos) / 1_000_000_000.0,
+                speed = playbackSpeed,
+                totalSeconds = playing.totalDurationSeconds,
+            )
+            lastNanos = nowNanos
+            frameProgress = next.toFloat()
+            if (next >= 1.0) {
+                isPlaying = false
+                break
+            }
+        }
     }
 
     Column(
@@ -484,18 +534,43 @@ fun Interactive3DTableWithFrameSlider(
                 )
             }
 
-            Slider(
+            RunoutSlider(
                 value = frameProgress,
-                onValueChange = { frameProgress = it.coerceIn(0.0f, 1.0f) },
+                onValueChange = {
+                    isPlaying = false
+                    frameProgress = it.coerceIn(0.0f, 1.0f)
+                },
                 valueRange = 0.0f..1.0f,
-                modifier = Modifier.fillMaxWidth(),
+                steps = 0,
+                valueText = { formatTimelineBubble(it, totalSecs) },
+                label = "Timeline",
                 colors = SliderDefaults.colors(
                     thumbColor = DiagramCueAccent,
                     activeTrackColor = DiagramCueAccent,
                     inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
                 ),
+                accent = DiagramCueAccent,
             )
         }
+
+        PlaybackControlsRow(
+            isPlaying = isPlaying,
+            atEnd = frameProgress >= 1.0f,
+            enabled = timeline != null,
+            speed = playbackSpeed,
+            onTogglePlay = {
+                if (isPlaying) {
+                    isPlaying = false
+                } else {
+                    if (frameProgress >= 1.0f) frameProgress = 0.0f
+                    isPlaying = true
+                }
+            },
+            onSpeedChange = { playbackSpeed = it },
+            onNextEvent = {
+                timeline?.let { frameProgress = progressOfNextEvent(it, frameProgress.toDouble()).toFloat() }
+            },
+        )
 
         Row(
             modifier = Modifier
@@ -504,21 +579,50 @@ fun Interactive3DTableWithFrameSlider(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             val impactProgress = (timeline?.impactProgressFraction?.toFloat() ?: 0.35f).coerceIn(0.0f, 1.0f)
-            QuickStepButton(label = "|< Strike (0%)", onClick = { frameProgress = 0.0f })
+            QuickStepButton(
+                label = "|< Strike (0%)",
+                onClick = {
+                    isPlaying = false
+                    frameProgress = 0.0f
+                },
+            )
             QuickStepButton(
                 label = "-5% Frame",
-                onClick = { frameProgress = (frameProgress - 0.05f).coerceIn(0.0f, 1.0f) },
+                onClick = {
+                    isPlaying = false
+                    frameProgress = (frameProgress - 0.05f).coerceIn(0.0f, 1.0f)
+                },
             )
             QuickStepButton(
                 label = "Impact",
                 accent = true,
-                onClick = { frameProgress = impactProgress },
+                onClick = {
+                    isPlaying = false
+                    frameProgress = impactProgress
+                },
             )
             QuickStepButton(
                 label = "+5% Frame",
-                onClick = { frameProgress = (frameProgress + 0.05f).coerceIn(0.0f, 1.0f) },
+                onClick = {
+                    isPlaying = false
+                    frameProgress = (frameProgress + 0.05f).coerceIn(0.0f, 1.0f)
+                },
             )
-            QuickStepButton(label = "End (100%) >|", onClick = { frameProgress = 1.0f })
+            QuickStepButton(
+                label = "End (100%) >|",
+                onClick = {
+                    isPlaying = false
+                    frameProgress = 1.0f
+                },
+            )
+        }
+
+        if (timeline != null) {
+            Text(
+                text = shotOutcomeLabel(timeline),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         Surface(
@@ -549,7 +653,14 @@ fun Interactive3DTableWithFrameSlider(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Cue Ball: ${formatDecimal(cueSpeed, 1)} m/s",
+                    text = if (displayMode == AppDisplayMode.PRO) {
+                        "Cue Ball: ${formatDecimal(cueSpeed, 2)} m/s"
+                    } else if (cueSpeed <= 0.01) {
+                        "Cue Ball: Stopped"
+                    } else {
+                        val liveUnits = PlayerProfile.unitsForSpeed(cueSpeed)
+                        "Cue Ball: Speed ${PlayerProfile.formatSpeedUnits(liveUnits)}"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = DiagramCueAccent,
@@ -559,10 +670,17 @@ fun Interactive3DTableWithFrameSlider(
 
         SpinAndSpeedControlsRow(
             activeTip = activeTip,
-            activeSpeedScale = activeSpeedScale,
-            cueSpeedMps = cueSpeedMps,
-            onUpdateTip = { activeTip = it },
-            onUpdateSpeedScale = { activeSpeedScale = it },
+            activeSpeedUnits = activeSpeedUnits,
+            tableSpec = layout.table,
+            displayMode = displayMode,
+            onUpdateTip = {
+                isPlaying = false
+                activeTip = it
+            },
+            onUpdateSpeedUnits = {
+                isPlaying = false
+                activeSpeedUnits = PlayerProfile.snapSpeedUnits(it)
+            },
         )
     }
 }
@@ -570,11 +688,13 @@ fun Interactive3DTableWithFrameSlider(
 @Composable
 private fun SpinAndSpeedControlsRow(
     activeTip: TipOffset,
-    activeSpeedScale: Int,
-    cueSpeedMps: Double,
+    activeSpeedUnits: Double,
+    tableSpec: TableSpec,
+    displayMode: AppDisplayMode,
     onUpdateTip: (TipOffset) -> Unit,
-    onUpdateSpeedScale: (Int) -> Unit,
+    onUpdateSpeedUnits: (Double) -> Unit,
 ) {
+    val snappedSpeed = PlayerProfile.snapSpeedUnits(activeSpeedUnits)
     val isStun = abs(activeTip.clampedVerticalRatio) <= 0.12
     val isFollow = activeTip.clampedVerticalRatio > 0.12
     val isDraw = activeTip.clampedVerticalRatio < -0.12
@@ -620,40 +740,195 @@ private fun SpinAndSpeedControlsRow(
             )
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Speed:",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            listOf(3, 5, 8).forEach { scale ->
-                val isSelected = activeSpeedScale == scale
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { onUpdateSpeedScale(scale) },
-                    label = {
-                        Text(
-                            text = "$scale/10",
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = DiagramPotGold.copy(alpha = 0.22f),
-                        selectedLabelColor = DiagramPotGold,
-                    ),
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatSpeedReadout(snappedSpeed, tableSpec, displayMode),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                RunoutStepper(
+                    onDecrease = { onUpdateSpeedUnits(PlayerProfile.steppedSpeedUnits(snappedSpeed, -1)) },
+                    onIncrease = { onUpdateSpeedUnits(PlayerProfile.steppedSpeedUnits(snappedSpeed, 1)) },
+                    canDecrease = snappedSpeed > PlayerProfile.MIN_SPEED_UNITS + 0.01,
+                    canIncrease = snappedSpeed < PlayerProfile.MAX_SPEED_UNITS - 0.01,
+                    decreaseLabel = SPEED_DECREASE_LABEL,
+                    increaseLabel = SPEED_INCREASE_LABEL,
                 )
             }
-            Text(
-                text = "(Active: $activeSpeedScale/10 = ${formatDecimal(cueSpeedMps, 2)} m/s)",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            RunoutSlider(
+                value = snappedSpeed.toFloat(),
+                onValueChange = { raw -> onUpdateSpeedUnits(raw.toDouble()) },
+                valueRange = PlayerProfile.MIN_SPEED_UNITS.toFloat()..PlayerProfile.MAX_SPEED_UNITS.toFloat(),
+                steps = PlayerProfile.SPEED_UNITS.size - 2,
+                valueText = { formatSpeedBubble(it.toDouble(), displayMode) },
+                label = SPEED_SLIDER_LABEL,
+                stateDescription = { formatSpeedStateDescription(it.toDouble(), displayMode) },
+                colors = SliderDefaults.colors(
+                    thumbColor = DiagramPotGold,
+                    activeTrackColor = DiagramPotGold,
+                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                ),
+                accent = DiagramPotGold,
             )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Quick marks:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                listOf(3.0 to "3 (Soft)", 5.0 to "5 (Lag)", 8.0 to "8 (Firm)").forEach { (units, label) ->
+                    val isSelected = abs(snappedSpeed - units) < 0.01
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onUpdateSpeedUnits(units) },
+                        label = {
+                            Text(
+                                text = label,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = DiagramPotGold.copy(alpha = 0.22f),
+                            selectedLabelColor = DiagramPotGold,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Playback speeds of the shot animation: real time, or the same motion played faster. */
+internal enum class PlaybackSpeed(val factor: Double, val label: String) {
+    REAL_TIME(1.0, "1×"),
+    DOUBLE(2.0, "2×"),
+    QUADRUPLE(4.0, "4×"),
+}
+
+/** Longest stretch of real time one frame may advance the shot by, seconds: a stalled frame does not skip ahead. */
+private const val MAX_PLAYBACK_STEP_SECONDS: Double = 0.1
+
+/**
+ * Progress `0.0..1.0` after [elapsedSeconds] of real time at [speed], for a shot lasting [totalSeconds]. Progress is
+ * linear in time, so at 1× a shot of `T` seconds takes `T` seconds to play.
+ */
+internal fun advanceProgress(progress: Double, elapsedSeconds: Double, speed: PlaybackSpeed, totalSeconds: Double): Double {
+    if (!(totalSeconds > 0.0)) return 1.0
+    val step = elapsedSeconds.coerceIn(0.0, MAX_PLAYBACK_STEP_SECONDS) * speed.factor
+    return (progress + step / totalSeconds).coerceIn(0.0, 1.0)
+}
+
+/** Progress of the first event of [timeline] after [progress], or the end (`1.0`) when none is left. */
+internal fun progressOfNextEvent(timeline: ShotAnimationTimeline, progress: Double): Double {
+    val next = timeline.nextEventTimeAfter(timeline.timeAtProgress(progress)) ?: return 1.0
+    return timeline.progressAtTime(next)
+}
+
+/** Seconds after the contact at which the "impact and throw" stage is shown: the object ball has just left. */
+private const val STAGE_THROW_SECONDS: Double = 0.03
+
+/** Share of the cue stroke at which the "aim line and strike" stage is shown: the stick at its furthest back. */
+private const val STAGE_STRIKE_SHARE: Double = 0.6
+
+/**
+ * Time in seconds, on [timeline], of the moment [stage] shows. The first and last stage keep the start and the end of
+ * the shot. The aim-and-strike stage shows the stick at the top of its backswing and the impact stage the contact, as
+ * the simulation times them, because a fixed share of a shot that lasts as long as its balls roll no longer falls on
+ * them. Any other stage keeps its authored share of the shot.
+ */
+internal fun stageMomentSeconds(timeline: ShotAnimationTimeline, stage: WalkthroughVisualStage): Double = when {
+    stage.frameProgress <= 0.0 -> 0.0
+    stage.frameProgress >= 1.0 -> timeline.totalDurationSeconds
+    stage.stageNumber == 2 -> timeline.strikeDurationSeconds * STAGE_STRIKE_SHARE
+    stage.stageNumber == 3 -> (timeline.impactTimeSeconds + STAGE_THROW_SECONDS).coerceAtMost(timeline.totalDurationSeconds)
+    else -> timeline.timeAtProgress(stage.frameProgress)
+}
+
+/** One line on what the simulation does with the shot: whether the ball drops, whether the cue ball scratches. */
+internal fun shotOutcomeLabel(timeline: ShotAnimationTimeline): String {
+    val ball = "#${timeline.targetBall.number}"
+    val pocketed = timeline.targetPocketedIn
+    val head = when {
+        !timeline.reachesObjectBall -> "Simulation: the cue ball stops short of $ball"
+        pocketed == timeline.pocket.id -> "Simulation: $ball drops in the ${timeline.pocket.id.displayName} pocket"
+        pocketed != null -> "Simulation: $ball drops in the ${pocketed.displayName} pocket, not the one aimed at"
+        else -> "Simulation: $ball misses the pocket"
+    }
+    val scratch = if (timeline.cueBallScratches) "; the cue ball scratches" else ""
+    val cut = if (timeline.truncated) ". Later ball-to-ball contacts are not simulated" else ""
+    return "$head$scratch$cut"
+}
+
+@Composable
+private fun PlaybackControlsRow(
+    isPlaying: Boolean,
+    atEnd: Boolean,
+    enabled: Boolean,
+    speed: PlaybackSpeed,
+    onTogglePlay: () -> Unit,
+    onSpeedChange: (PlaybackSpeed) -> Unit,
+    onNextEvent: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedButton(
+            onClick = onTogglePlay,
+            enabled = enabled,
+            modifier = Modifier.heightIn(min = 48.dp),
+            border = BorderStroke(1.dp, DiagramCueAccent),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = DiagramCueAccent),
+        ) {
+            Text(
+                text = if (isPlaying) "Pause" else if (atEnd) "Replay" else "Play",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        PlaybackSpeed.entries.forEach { option ->
+            FilterChip(
+                selected = option == speed,
+                onClick = { onSpeedChange(option) },
+                modifier = Modifier.heightIn(min = 48.dp),
+                label = {
+                    Text(
+                        text = option.label,
+                        fontWeight = if (option == speed) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = DiagramCueAccent.copy(alpha = 0.22f),
+                    selectedLabelColor = DiagramCueAccent,
+                ),
+            )
+        }
+        OutlinedButton(
+            onClick = onNextEvent,
+            enabled = enabled && !atEnd,
+            modifier = Modifier.heightIn(min = 48.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+        ) {
+            Text(text = "Next event >", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -729,7 +1004,7 @@ private fun Stage2DVisualDiagramCanvas(
             woodInner = DiagramRailWoodInner,
             cloth = DiagramFeltBed,
             cushion = DiagramCushionCloth,
-            throat = DiagramPocketHole,
+            hole = DiagramPocketHole,
             holeRim = DiagramPocketRim,
         )
 
@@ -1033,12 +1308,6 @@ private fun DrawScope.draw3DTableStructure(
         proj(l, w, 0.036, 0.0),
         proj(0.0, w, 0.036, 0.0),
     )
-    val clothBed = listOf(
-        proj(0.0, 0.0, 0.0, 0.0),
-        proj(l, 0.0, 0.0, 0.0),
-        proj(l, w, 0.0, 0.0),
-        proj(0.0, w, 0.0, 0.0),
-    )
 
     val pitch = cameraSpec.pitchRadians.coerceIn(0.12, 1.53)
     val yaw = cameraSpec.yawRadians
@@ -1049,7 +1318,8 @@ private fun DrawScope.draw3DTableStructure(
     val outerScreen = outerRail.map(toScreen)
     val skirtScreen = outerSkirt.map(toScreen)
     val cushionTopScreen = innerCushionTop.map(toScreen)
-    val clothScreen = clothBed.map(toScreen)
+    // The cloth runs into each mouth up to its fall edge.
+    val clothScreen = clothOutline(table).map { toScreen(proj(it.x, it.y, 0.0, 0.0)) }
 
     drawFilledQuad(points = skirtScreen, fillColor = Color(0x66000000))
     val skirtVisibility = listOf(
@@ -1112,29 +1382,11 @@ private fun DrawScope.draw3DTableStructure(
         )
     }
 
-    // Pocket openings cut into the rail: the throat between the facings and the hole behind the nose line
-    val railTopZ = 0.037
+    // Pocket openings cut into the rail: the cloth between the facings up to the fall edge, at slate level
     for (pocket in table.pockets) {
-        val isTarget = pocket.id == targetPocketId
         drawFilledQuad(
-            points = pocketThroat(table, pocket).map { toScreen(proj(it.x, it.y, railTopZ, 0.0)) },
-            fillColor = DiagramPocketHole,
-        )
-        val holePoints = (0 until 24).map { i ->
-            val angle = (2.0 * PI * i) / 24
-            toScreen(
-                proj(
-                    pocket.holeCenter.x + pocket.holeRadiusMeters * cos(angle),
-                    pocket.holeCenter.y + pocket.holeRadiusMeters * sin(angle),
-                    railTopZ,
-                    0.0,
-                ),
-            )
-        }
-        drawFilledQuad(
-            points = holePoints,
-            fillColor = DiagramPocketHole,
-            strokeColor = if (isTarget) DiagramPotGold else DiagramPocketRim,
+            points = pocketShelf(pocket).map { toScreen(proj(it.x, it.y, 0.0, 0.0)) },
+            fillColor = DiagramFeltBed,
         )
     }
 
@@ -1167,6 +1419,35 @@ private fun DrawScope.draw3DTableStructure(
             fillColor = DiagramCushionCloth,
             strokeColor = Color(0x44000000),
         )
+    }
+    // The holes behind the fall edges, over the cushion strips' ends, each with a thin darker line along its edge
+    val fallEdgeColor = fallEdgeShadeOf(DiagramFeltBed)
+    for (pocket in table.pockets) {
+        val isTarget = pocket.id == targetPocketId
+        val holePoints = (0 until 24).map { i ->
+            val angle = (2.0 * PI * i) / 24
+            toScreen(
+                proj(
+                    pocket.holeCenter.x + pocket.holeRadiusMeters * cos(angle),
+                    pocket.holeCenter.y + pocket.holeRadiusMeters * sin(angle),
+                    0.0,
+                    0.0,
+                ),
+            )
+        }
+        drawFilledQuad(
+            points = holePoints,
+            fillColor = DiagramPocketHole,
+            strokeColor = if (isTarget) DiagramPotGold else DiagramPocketRim,
+        )
+        val edge = fallEdgeArc(
+            pocket,
+            PocketGeometry.facing(pocket, pocket.jawTipA),
+            PocketGeometry.facing(pocket, pocket.jawTipB),
+        ).map { toScreen(proj(it.x, it.y, 0.0, 0.0)) }
+        for (i in 0 until edge.size - 1) {
+            drawLine(color = fallEdgeColor, start = edge[i], end = edge[i + 1], strokeWidth = 1.2f)
+        }
     }
     for (pocket in table.pockets) {
         if (pocket.id != targetPocketId) continue
@@ -1562,6 +1843,10 @@ private fun defaultFallbackStages(): List<WalkthroughVisualStage> = listOf(
         frameProgress = 1.0,
     ),
 )
+
+/** The text of the timeline slider's bubble: the time into the replay at [progress] (0 to 1), e.g. `"1.24 s"`. */
+internal fun formatTimelineBubble(progress: Float, totalSeconds: Double): String =
+    "${formatDecimal(progress.coerceIn(0f, 1f) * totalSeconds, 2)} s"
 
 private fun formatDecimal(value: Double, decimals: Int): String {
     if (!value.isFinite()) return "0"

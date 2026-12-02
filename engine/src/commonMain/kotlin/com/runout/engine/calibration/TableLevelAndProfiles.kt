@@ -98,17 +98,21 @@ data class SavedTableProfile(
      * that of [currentTable] when both are the same [TableSpec.kind] (a pocket choice is not part of a calibration).
      * A current table with a custom pocket set keeps those pockets when it is also the same size. A table of the
      * other kind gets the profile's own pockets.
+     *
+     * The hard-shot limit ([TableSpec.hardShotLimitMps]) is that of the profile's table when it has one, else the limit
+     * of [currentTable]: a limit the player reported belongs to the physical table, and a calibration does not measure it.
      */
     fun toEffectiveTableSpec(currentTable: TableSpec): TableSpec {
         val effective = toEffectiveTableSpec()
         if (currentTable.kind != effective.kind) return effective
         val currentPreset = currentTable.pocketPreset
-        return when {
+        val applied = when {
             currentPreset != null -> effective.withPocketPreset(currentPreset)
             currentTable.lengthMeters == effective.lengthMeters && currentTable.widthMeters == effective.widthMeters ->
                 effective.copy(pockets = currentTable.pockets, pocketPreset = null)
             else -> effective
         }
+        return applied.withHardShotLimit(effective.hardShotLimitMps ?: currentTable.hardShotLimitMps)
     }
 }
 

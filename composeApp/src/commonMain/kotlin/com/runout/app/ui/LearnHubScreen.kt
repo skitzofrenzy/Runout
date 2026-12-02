@@ -1,6 +1,7 @@
 package com.runout.app.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -14,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,10 +34,13 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +49,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.runout.app.storage.LocalRunoutStorage
+import com.runout.app.storage.currentEpochMillis
 import com.runout.app.tools.EightBallWalkthrough
 import com.runout.app.tools.InteractiveTutorial
 import com.runout.app.tools.PracticeDrillSpec
@@ -52,6 +60,7 @@ import com.runout.engine.model.BallSetProfile
 import com.runout.engine.model.GameRulesState
 import com.runout.engine.model.TableLayout
 import kotlin.math.round
+import kotlinx.coroutines.launch
 
 enum class LearnSubTab(val label: String) {
     WALKTHROUGHS("Walkthroughs"),
@@ -72,11 +81,29 @@ fun LearnHubScreen(
     onOpenTutorial: (InteractiveTutorial) -> Unit,
     onLoadDrillIntoPlanner: (TableLayout, GameRulesState) -> Unit,
     modifier: Modifier = Modifier,
+    onSetUpWithCamera: (PracticeDrillSpec) -> Unit = {},
+    focusedDrillId: String? = null,
+    onFocusedDrillShown: () -> Unit = {},
 ) {
+    // A drill the training plan sent the player to: it is marked and brought into view, and stays marked while this tab is open.
+    var highlightedDrillId by remember { mutableStateOf(focusedDrillId) }
+    LaunchedEffect(focusedDrillId) {
+        if (focusedDrillId != null) {
+            highlightedDrillId = focusedDrillId
+            onFocusedDrillShown()
+        }
+    }
     val walkthroughs = remember { TutorialsAndDrillsCatalog.eightBallWalkthroughs() }
     val tutorials = remember { TutorialsAndDrillsCatalog.allTutorials() }
     val drills = remember { TutorialsAndDrillsCatalog.allDrills() }
-    var practiceLogs by remember { mutableStateOf(TutorialsAndDrillsCatalog.defaultPracticeLogs()) }
+    val storage = LocalRunoutStorage.current
+    val scope = rememberCoroutineScope()
+    val samplePracticeLogs = remember { TutorialsAndDrillsCatalog.defaultPracticeLogs() }
+    val sampleLogIds = remember(samplePracticeLogs) { samplePracticeLogs.map { it.id }.toSet() }
+    val persistedLogs by storage.practiceLog.observeAll().collectAsState(initial = emptyList())
+    val practiceLogs = remember(persistedLogs, samplePracticeLogs) {
+        persistedLogs + samplePracticeLogs
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         TabRow(
@@ -259,8 +286,15 @@ fun LearnHubScreen(
                     LearnDrillsSection(
                         drills = drills,
                         practiceLogs = practiceLogs,
-                        onAddLog = { entry -> practiceLogs = listOf(entry) + practiceLogs },
+                        sampleLogIds = sampleLogIds,
+                        onAddLog = { entry ->
+                            scope.launch {
+                                storage.practiceLog.add(entry)
+                            }
+                        },
                         onLoadDrillIntoPlanner = onLoadDrillIntoPlanner,
+                        onSetUpWithCamera = onSetUpWithCamera,
+                        highlightedDrillId = highlightedDrillId,
                     )
                 }
             }
@@ -452,14 +486,20 @@ fun TutorialDetailPlayerScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LearnDrillsSection(
     drills: List<PracticeDrillSpec>,
     practiceLogs: List<PracticeLogEntry>,
+    sampleLogIds: Set<String>,
     onAddLog: (PracticeLogEntry) -> Unit,
     onLoadDrillIntoPlanner: (TableLayout, GameRulesState) -> Unit,
+    onSetUpWithCamera: (PracticeDrillSpec) -> Unit,
+    highlightedDrillId: String? = null,
 ) {
-    var selectedDrillIndex by remember { mutableIntStateOf(0) }
+    var selectedDrillIndex by remember(highlightedDrillId) {
+        mutableIntStateOf(drills.indexOfFirst { it.id == highlightedDrillId }.coerceAtLeast(0))
+    }
     val safeIndex = selectedDrillIndex.coerceIn(0, (drills.size - 1).coerceAtLeast(0))
     val activeDrill = drills.getOrNull(safeIndex)
     var logAttempts by remember(activeDrill?.id) {
@@ -486,11 +526,20 @@ private fun LearnDrillsSection(
             )
             Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Card)) {
                 drills.forEach { drill ->
+                    val isHighlighted = drill.id == highlightedDrillId
+                    val bringIntoView = remember { BringIntoViewRequester() }
+                    LaunchedEffect(isHighlighted) {
+                        if (isHighlighted) bringIntoView.bringIntoView()
+                    }
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView),
                         shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
+                        border = if (isHighlighted) {
+                            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
+                        },
                     ) {
                         Column(
                             modifier = Modifier
@@ -522,6 +571,14 @@ private fun LearnDrillsSection(
                                     color = MaterialTheme.colorScheme.tertiary,
                                 )
                             }
+                            if (isHighlighted) {
+                                Text(
+                                    text = "Suggested for you",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                             Text(
                                 text = drill.title,
                                 style = MaterialTheme.typography.titleSmall,
@@ -542,6 +599,14 @@ private fun LearnDrillsSection(
                                     .height(48.dp),
                             ) {
                                 Text("Load Drill on Table", fontWeight = FontWeight.SemiBold)
+                            }
+                            OutlinedButton(
+                                onClick = { onSetUpWithCamera(drill) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                            ) {
+                                Text("Set up with camera", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -610,7 +675,7 @@ private fun LearnDrillsSection(
                     onClick = {
                         onAddLog(
                             PracticeLogEntry(
-                                id = "log-${practiceLogs.size + 1}",
+                                id = "log-${currentEpochMillis()}-${practiceLogs.size + 1}",
                                 drillId = activeDrill.id,
                                 drillTitle = activeDrill.title,
                                 dateIso = "Today",
@@ -632,16 +697,39 @@ private fun LearnDrillsSection(
             }
 
             practiceLogs.forEach { entry ->
+                val isSample = entry.id in sampleLogIds
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = entry.drillTitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
+                    Row(
                         modifier = Modifier.weight(1f),
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = entry.drillTitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (isSample) {
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                            ) {
+                                Text(
+                                    text = "Sample",
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = "${entry.successes}/${entry.attempts}",
                         style = MaterialTheme.typography.labelMedium,

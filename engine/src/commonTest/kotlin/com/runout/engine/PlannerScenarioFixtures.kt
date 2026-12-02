@@ -74,10 +74,13 @@ internal object PlannerScenarios {
         9 to (0.80 at 0.90),
     )
 
-    /** S4: ball 1 sits 0.36 m from the left side pocket on a line 28° off the cushion; the cue ball is nearly straight behind it. */
+    /**
+     * S4: ball 1 sits 0.60 m from the left side pocket on a line 28° off the cushion; the cue ball is nearly straight
+     * behind it. The pot is long enough that, even played softly (a soft stroke is the steadier one), it is not Easy.
+     */
     val shallowSide: TableLayout = layout(
-        0 to (0.56 at 0.38),
-        1 to (0.95 at 0.17),
+        0 to (0.34 at 0.49),
+        1 to (0.73 at 0.28),
         2 to (1.80 at 0.80),
         9 to (0.70 at 1.00),
     )

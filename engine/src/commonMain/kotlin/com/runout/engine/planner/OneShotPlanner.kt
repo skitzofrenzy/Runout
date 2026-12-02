@@ -11,7 +11,9 @@ import com.runout.engine.physics.AimGeometry
 import com.runout.engine.physics.CueBallPath
 import com.runout.engine.physics.CueBallSpinPreset
 import com.runout.engine.physics.GhostBallAiming
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.SpinPhysics
+import com.runout.engine.physics.TableCollisionSimulator
 import com.runout.engine.physics.TrajectoryPath
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -39,6 +41,9 @@ import kotlin.math.roundToInt
  * - **scratch** is [ALL_SCRATCH_PENALTY_FACTOR] when the cue ball's path scratches; **draw** is
  *   `1 - `[LOW_DRAW_SCORE_PENALTY] for a draw stroke by a player with little draw; **reach** is `1 - 0.35` when the
  *   cue ball would stop short of the object ball.
+ *
+ * A table with a hard-shot limit ([TableSpec.hardShotLimitMps]) drops every stroke whose simulation has a ball meet a
+ * cushion faster than the limit, so a pot with no stroke under it is not recommended.
  */
 object OneShotPlanner {
     private val SPIN_CANDIDATES: List<CueBallSpinPreset> = listOf(
@@ -47,7 +52,7 @@ object OneShotPlanner {
         CueBallSpinPreset.DRAW,
     )
 
-    private val CANDIDATE_SPEED_UNITS: List<Double> = listOf(2.5, 3.5, 4.5, 5.5, 7.0)
+    private val CANDIDATE_SPEED_UNITS: List<Double> = listOf(2.0, 3.5, 5.0, 6.0, 7.5, 8.5)
 
     private const val DEFAULT_CUE_SPEED_MPS: Double = 2.0
     private const val ALL_SCRATCH_PENALTY_FACTOR: Double = 0.15
@@ -56,7 +61,7 @@ object OneShotPlanner {
     private const val LOW_DRAW_RATIO_THRESHOLD: Double = 0.8
     private const val LOW_DRAW_SCORE_PENALTY: Double = 0.15
     private const val STOPPED_SHORT_PENALTY: Double = 0.35
-    private const val PREFERRED_DEFAULT_SPEED_UNITS: Double = 4.5
+    private const val PREFERRED_DEFAULT_SPEED_UNITS: Double = 5.0
     private const val MIN_MAKE_PROBABILITY: Double = 1e-6
 
     fun rankShots(
@@ -73,6 +78,7 @@ object OneShotPlanner {
 
         val table = layout.table
         val tableCenter = Vec2(table.lengthMeters * 0.5, table.widthMeters * 0.5)
+        val windows = PocketEntry.Cache(table)
         val halfDiagonal = hypot(table.lengthMeters * 0.5, table.widthMeters * 0.5).coerceAtLeast(1e-6)
         val candidateScalesAndSpeeds = resolveCandidateSpeeds(
             defaultCueSpeedMps = defaultCueSpeedMps,
@@ -105,6 +111,7 @@ object OneShotPlanner {
                 val isSettingUpFinalBall = nextTargets.size == 1 &&
                     nextTargets.first().number == rulesState.gameType.requiredEndBallNumber
                 val bestCandidate = selectBestSpinAndSpeed(
+                    windows = windows,
                     cueBall = cueBall,
                     targetBall = targetBall,
                     pocket = pocket,
@@ -162,10 +169,10 @@ object OneShotPlanner {
             listOf(clampedScale.toDouble() to playerProfile.speedForScale(clampedScale))
         }
         defaultCueSpeedMps != DEFAULT_CUE_SPEED_MPS -> {
-            listOf(playerProfile.scaleForSpeed(defaultCueSpeedMps).toDouble() to defaultCueSpeedMps)
+            listOf(playerProfile.unitsForSpeed(defaultCueSpeedMps) to defaultCueSpeedMps)
         }
-        else -> CANDIDATE_SPEED_UNITS.map { units ->
-            units to playerProfile.speedForUnits(units)
+        else -> {
+            playerProfile.suggestedSpeedUnits(CANDIDATE_SPEED_UNITS).map { units -> units to playerProfile.speedForUnits(units) }
         }
     }
 
@@ -189,6 +196,7 @@ object OneShotPlanner {
         remainingLayout: TableLayout,
         nextTargets: List<Ball>,
         aimErrorStdRad: Double,
+        windows: PocketEntry.Cache,
     ): NextShotEvaluation? {
         if (nextTargets.isEmpty()) return null
         val table = remainingLayout.table
@@ -206,10 +214,11 @@ object OneShotPlanner {
                     pocket = nextPocket,
                     otherBalls = remainingLayout.balls,
                     table = table,
+                    windows = windows,
                 )
                 if (!nextAim.isShotPlayable) continue
 
-                val nextScore = HeatZoneGenerator.shotQuality(nextAim, nextPocket, aimErrorStdRad, remainingLayout.balls)
+                val nextScore = HeatZoneGenerator.shotQuality(nextAim, nextPocket, aimErrorStdRad, remainingLayout.balls, windows)
                 if (best == null || nextScore > best.score) {
                     best = NextShotEvaluation(
                         nextBallNumber = nextBall.number,
@@ -236,6 +245,7 @@ object OneShotPlanner {
         isSettingUpFinalBall: Boolean,
         playerProfile: PlayerProfile,
         candidateScalesAndSpeeds: List<Pair<Double, Double>>,
+        windows: PocketEntry.Cache,
     ): CandidateEvaluation? {
         var best: CandidateEvaluation? = null
         val positionWeight = if (isSettingUpFinalBall) FINAL_BALL_POSITION_BONUS_WEIGHT else POSITION_BONUS_WEIGHT
@@ -263,6 +273,11 @@ object OneShotPlanner {
                     cueToGhostDistanceMeters = aim.cueToGhostDistanceMeters,
                     table = table,
                 ) ?: continue
+                // A table with a hard-shot limit: a stroke that sends any ball into a cushion faster than it is dropped.
+                if (table.hardShotLimitMps != null) {
+                    val simulation = TableCollisionSimulator.simulatePostImpact(layout, targetBall, aim, speedMps, tip)
+                    if (table.ballLeavesTable(simulation)) continue
+                }
                 val chosenPath = paths.getValue(spin)
                 val scratches = chosenPath.hitsScratchPocket != null
                 val cueStop = chosenPath.points.lastOrNull() ?: aim.ghostBallCenter
@@ -282,6 +297,7 @@ object OneShotPlanner {
                         remainingLayout = remainingLayout,
                         nextTargets = nextTargets,
                         aimErrorStdRad = playerProfile.aimErrorStdRad,
+                        windows = windows,
                     )
                 } else {
                     null
@@ -297,6 +313,7 @@ object OneShotPlanner {
                     tip = tip,
                     playerProfile = playerProfile,
                     otherBalls = layout.balls,
+                    windows = windows,
                 ).coerceAtLeast(MIN_MAKE_PROBABILITY)
                 val centreFactor = 0.90 + 0.10 * centerCloseness
                 val positionValue = if (bestNext != null) {
@@ -316,7 +333,7 @@ object OneShotPlanner {
                         val ease = (
                             1.0 -
                                 0.05 * (chosenPath.cushionContacts - 1).coerceAtLeast(0) -
-                                0.02 * abs(speedUnits - 4.0) -
+                                0.02 * abs(speedUnits - PREFERRED_DEFAULT_SPEED_UNITS) -
                                 (if (spin == CueBallSpinPreset.DRAW) 0.04 else 0.0)
                             ).coerceIn(0.70, 1.0)
                         bestNext.score * comfort * ease
@@ -335,7 +352,7 @@ object OneShotPlanner {
                     // The game ball: no position to play for, only an easy pace and no draw.
                     (
                         1.0 -
-                            0.015 * abs(speedUnits - 4.0) -
+                            0.015 * abs(speedUnits - PREFERRED_DEFAULT_SPEED_UNITS) -
                             (if (spin == CueBallSpinPreset.DRAW) 0.02 else 0.0)
                         ).coerceIn(0.85, 1.0)
                 } else {

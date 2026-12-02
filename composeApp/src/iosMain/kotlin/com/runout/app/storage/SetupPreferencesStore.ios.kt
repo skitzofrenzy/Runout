@@ -15,16 +15,28 @@ actual fun rememberSetupPreferencesStore(): SetupPreferencesStore = remember {
                 return null
             }
             val map = buildMap {
-                for (key in SavedSetupPreferences.ALL_KEYS) {
+                for (key in SavedSetupPreferences.ALL_KEYS + SavedSetupPreferences.LEGACY_KEYS) {
                     defaults.stringForKey("$SETUP_KEY_PREFIX$key")?.let { put(key, it) }
                 }
             }
-            return SavedSetupPreferences.fromKeyValueMap(map)
+            val (preferences, didMigrate) = SavedSetupPreferences.migrateIfNeeded(map) ?: return null
+            if (didMigrate) {
+                save(preferences)
+            }
+            return preferences
         }
 
         override fun save(preferences: SavedSetupPreferences) {
-            for ((key, value) in preferences.toKeyValueMap()) {
+            val encoded = preferences.toKeyValueMap()
+            for ((key, value) in encoded) {
                 defaults.setObject(value, forKey = "$SETUP_KEY_PREFIX$key")
+            }
+            for (key in SavedSetupPreferences.LEGACY_KEYS) {
+                defaults.removeObjectForKey("$SETUP_KEY_PREFIX$key")
+            }
+            // Optional values left out of the map (no speed preference, plan length by skill) are cleared.
+            for (key in SavedSetupPreferences.ALL_KEYS) {
+                if (key !in encoded) defaults.removeObjectForKey("$SETUP_KEY_PREFIX$key")
             }
         }
 
@@ -37,6 +49,28 @@ actual fun rememberSetupPreferencesStore(): SetupPreferencesStore = remember {
         override fun saveAcceptedTermsVersion(version: String) {
             defaults.setObject("true", forKey = "$SETUP_KEY_PREFIX${TermsAcceptanceKeys.KEY_TERMS_ACCEPTED}")
             defaults.setObject(version, forKey = "$SETUP_KEY_PREFIX${TermsAcceptanceKeys.KEY_TERMS_VERSION}")
+        }
+
+        override fun loadWorkingTableJson(): String? =
+            defaults.stringForKey("$SETUP_KEY_PREFIX${WorkingTableKeys.KEY_WORKING_TABLE}")
+
+        override fun saveWorkingTableJson(json: String?) {
+            if (json == null) {
+                defaults.removeObjectForKey("$SETUP_KEY_PREFIX${WorkingTableKeys.KEY_WORKING_TABLE}")
+            } else {
+                defaults.setObject(json, forKey = "$SETUP_KEY_PREFIX${WorkingTableKeys.KEY_WORKING_TABLE}")
+            }
+        }
+
+        override fun loadPathChipPositionText(): String? =
+            defaults.stringForKey("$SETUP_KEY_PREFIX${PathChipKeys.KEY_PATH_CHIP_POSITION}")
+
+        override fun savePathChipPositionText(text: String?) {
+            if (text == null) {
+                defaults.removeObjectForKey("$SETUP_KEY_PREFIX${PathChipKeys.KEY_PATH_CHIP_POSITION}")
+            } else {
+                defaults.setObject(text, forKey = "$SETUP_KEY_PREFIX${PathChipKeys.KEY_PATH_CHIP_POSITION}")
+            }
         }
     }
 }

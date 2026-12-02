@@ -394,59 +394,67 @@ class LandingZoneAndPhysicsAuditTest {
         assertTrue(halfTableAim.isShotPlayable)
 
         val maxDrawTip = TipOffset(sideRatio = 0.0, verticalRatio = -0.45)
-        val speed25Mps = profile.speedForUnits(2.5)
-        val preAt25 = SpinPhysics.computePreImpactCueState(
-            cueSpeedMps = speed25Mps,
+        val mediumSpeedMps = profile.speedForUnits(5.5)
+        val preAtMedium = SpinPhysics.computePreImpactCueState(
+            cueSpeedMps = mediumSpeedMps,
             tip = maxDrawTip,
             cueToGhostDistanceMeters = halfTableAim.cueToGhostDistanceMeters,
             table = table,
         )
-        assertTrue(preAt25.initialSpinFactorK < -1.0, "Strike starts with max backspin")
+        assertTrue(preAtMedium.initialSpinFactorK < -1.0, "Strike starts with max backspin")
         assertEquals(
             SpinPhysics.ImpactSpinState.NATURAL_FORWARD_ROLL,
-            preAt25.state,
-            "At speed 2.5 over half-table (1.27m), max draw must wear off through stun into forward roll",
+            preAtMedium.state,
+            "At speed 5.5 (~1.15 m/s) over half-table (1.27m), max draw must wear off through stun into forward roll",
         )
-        assertTrue(preAt25.impactSpeedMps > 0.0)
+        assertTrue(preAtMedium.impactSpeedMps > 0.0)
 
-        val pathAt25 = SpinPhysics.traceCueBallPathWithSpin(halfTableAim, speed25Mps, maxDrawTip, table, r)
-        val projAt25 = (pathAt25.points.last() - halfTableAim.ghostBallCenter).dot(halfTableAim.objectBallDirection)
-        assertTrue(projAt25 > 0.0, "Post-impact cue ball at speed 2.5 must roll forward (+x), got $projAt25")
+        val pathAtMedium = SpinPhysics.traceCueBallPathWithSpin(halfTableAim, mediumSpeedMps, maxDrawTip, table, r)
+        val projAtMedium = (pathAtMedium.points.last() - halfTableAim.ghostBallCenter).dot(halfTableAim.objectBallDirection)
+        assertTrue(projAtMedium > 0.0, "Post-impact cue ball at speed 5.5 must roll forward (+x), got $projAtMedium")
 
-        // At firm speed 6.5 over the same 1.27m distance, backspin survives and draws backward
-        val speed65Mps = profile.speedForUnits(6.5)
-        val preAt65 = SpinPhysics.computePreImpactCueState(
-            cueSpeedMps = speed65Mps,
+        // At firm speed 9.0 (~3.15 m/s) over the same 1.27m distance, backspin survives and draws backward
+        val firmSpeedMps = profile.speedForUnits(9.0)
+        val preAtFirm = SpinPhysics.computePreImpactCueState(
+            cueSpeedMps = firmSpeedMps,
             tip = maxDrawTip,
             cueToGhostDistanceMeters = halfTableAim.cueToGhostDistanceMeters,
             table = table,
         )
-        assertEquals(SpinPhysics.ImpactSpinState.BACKSPIN_DRAW, preAt65.state)
-        val pathAt65 = SpinPhysics.traceCueBallPathWithSpin(halfTableAim, speed65Mps, maxDrawTip, table, r)
-        val projAt65 = (pathAt65.points.last() - halfTableAim.ghostBallCenter).dot(halfTableAim.objectBallDirection)
-        val expectedAt65 = straightDrawTravel(preAt65)
-        assertTrue(expectedAt65 < 0.0, "Backspin at contact must outweigh the speed the cue ball keeps")
-        assertEquals(expectedAt65, projAt65, 1e-6, "At speed 6.5 over 1.27m, max draw must pull backward as the slide law says")
+        assertEquals(SpinPhysics.ImpactSpinState.BACKSPIN_DRAW, preAtFirm.state)
+        val pathAtFirm = SpinPhysics.traceCueBallPathWithSpin(halfTableAim, firmSpeedMps, maxDrawTip, table, r)
+        val projAtFirm = (pathAtFirm.points.last() - halfTableAim.ghostBallCenter).dot(halfTableAim.objectBallDirection)
+        val expectedAtFirm = straightDrawTravel(preAtFirm)
+        assertTrue(expectedAtFirm < 0.0, "Backspin at contact must outweigh the speed the cue ball keeps")
+        assertEquals(expectedAtFirm, projAtFirm, 1e-6, "At speed 9.0 over 1.27m, max draw must pull backward as the slide law says")
 
-        // At close range (0.22 m), even speed 2.5 holds backspin and draws backward
-        val closeCue = Ball(0, ghost - Vec2(0.22, 0.0), r)
+        // At close range (0.18 m), even speed 5.5 holds backspin (k about -0.5 at contact) and draws backward
+        val closeCue = Ball(0, ghost - Vec2(0.18, 0.0), r)
         val closeAim = GhostBallAiming.computeAimGeometry(closeCue, obj, pocket, listOf(closeCue, obj), table = table)
-        val closePath25 = SpinPhysics.traceCueBallPathWithSpin(closeAim, speed25Mps, maxDrawTip, table, r)
-        val closeProj25 = (closePath25.points.last() - closeAim.ghostBallCenter).dot(closeAim.objectBallDirection)
-        val closePre25 = SpinPhysics.computePreImpactCueState(speed25Mps, maxDrawTip, closeAim.cueToGhostDistanceMeters, table)
-        val expectedClose = straightDrawTravel(closePre25)
+        val closePathMedium = SpinPhysics.traceCueBallPathWithSpin(closeAim, mediumSpeedMps, maxDrawTip, table, r)
+        val closeProjMedium = (closePathMedium.points.last() - closeAim.ghostBallCenter).dot(closeAim.objectBallDirection)
+        val closePreMedium = SpinPhysics.computePreImpactCueState(mediumSpeedMps, maxDrawTip, closeAim.cueToGhostDistanceMeters, table)
+        val expectedClose = straightDrawTravel(closePreMedium)
         assertTrue(expectedClose < 0.0)
-        assertEquals(expectedClose, closeProj25, 1e-6, "Close-range speed 2.5 max draw must still draw back")
+        assertEquals(expectedClose, closeProjMedium, 1e-6, "Close-range speed 5.5 max draw must still draw back")
     }
 
     /**
      * Distance a cue ball that arrives straight on with [pre]'s speed and spin ends up from the contact point, along
-     * the object ball's line (negative: drawn back). It keeps (1 - e)/2 of its approach speed and all of its spin;
-     * the slide changes its speed to (5 v' + 2 w) / 7, and it then rolls to rest.
+     * the object ball's line (negative: drawn back). It keeps (1 - e)/2 of its approach speed and its spin `k v` less
+     * what friction at the contact takes, `5/2 * min(mu(|k| v) * (1 + e)/2 * v, |k| v / 7)`; the slide changes its
+     * speed to (5 v' + 2 w) / 7, and it then rolls to rest.
      */
     private fun straightDrawTravel(pre: SpinPhysics.PreImpactCueState): Double {
-        val vKept = 0.5 * (1.0 - MotionPhysics.BALL_BALL_RESTITUTION) * pre.impactSpeedMps
-        val wKept = pre.impactSpinFactorK * pre.impactSpeedMps
+        val e = MotionPhysics.BALL_BALL_RESTITUTION
+        val v = pre.impactSpeedMps
+        val vKept = 0.5 * (1.0 - e) * v
+        val spin = pre.impactSpinFactorK * v
+        val friction = minOf(
+            SpinPhysics.ballBallFrictionAtSlidingSpeed(kotlin.math.abs(spin)) * 0.5 * (1.0 + e) * v,
+            kotlin.math.abs(spin) / 7.0,
+        )
+        val wKept = spin - kotlin.math.sign(spin) * 2.5 * friction
         val slideDecel = table.cloth.slidingFrictionMuS * MotionPhysics.GRAVITY_M_S2
         val slip = vKept - wKept
         val slideTime = 2.0 * kotlin.math.abs(slip) / (7.0 * slideDecel)
@@ -496,10 +504,10 @@ class LandingZoneAndPhysicsAuditTest {
         val plans = MultiShotPlanner.planRunout(
             layout = layout,
             rulesState = GameRulesState(GameType.NINE_BALL),
-            customFirstShotSpeedUnits = 3.5,
+            customFirstShotSpeedUnits = 6.5,
         )
         assertTrue(plans.isNotEmpty())
-        assertEquals(3.5, plans.first().steps.first().recommendedSpeedUnits, 1e-9)
+        assertEquals(6.5, plans.first().steps.first().recommendedSpeedUnits, 1e-9)
     }
 
     @Test
@@ -550,7 +558,7 @@ class LandingZoneAndPhysicsAuditTest {
         val aim = GhostBallAiming.computeAimGeometry(cue, obj, pocket, layout.balls, table = table)
         assertTrue(aim.isShotPlayable, "Thin cut should be geometrically playable")
 
-        // Soft speed 1.0 reaches the nearby object ball (0.28m away), but transferred speed (cos 53°)
+        // Soft speed 3.5 (~0.65 m/s) reaches the nearby object ball (0.28m away), but transferred speed (cos 53°)
         // plus initial 5/7 skid friction leaves ball #9 well short of the 1.65m distant pocket!
         val softSandboxPlans = MultiShotPlanner.planRunout(
             layout = layout,
@@ -558,7 +566,7 @@ class LandingZoneAndPhysicsAuditTest {
             playerProfile = profile,
             customFirstShotTargetBallNumber = 9,
             customFirstShotPocketId = PocketId.FOOT_RIGHT,
-            customFirstShotSpeedUnits = 1.0,
+            customFirstShotSpeedUnits = 3.5,
             customFirstShotTip = TipOffset(0.0, 0.0),
             allowHighScratchFirstShot = true,
         )
@@ -586,7 +594,7 @@ class LandingZoneAndPhysicsAuditTest {
 
         val note = SpinPhysics.describeShotPowerAndSpin(
             tip = TipOffset(0.0, 0.0),
-            cueSpeedMps = profile.speedForUnits(1.0),
+            cueSpeedMps = profile.speedForUnits(3.5),
             aim = aim,
             pocket = pocket,
             table = table,
@@ -594,32 +602,32 @@ class LandingZoneAndPhysicsAuditTest {
         )
         assertTrue(note.contains("stops short", ignoreCase = true), "Coaching note should flag short roll: $note")
 
-        // Default planner (allowHighScratchFirstShot = false) must reject the underpowered 1.0 speed
+        // Default planner (allowHighScratchFirstShot = false) must reject the underpowered 3.5 speed
         val filteredAuto = MultiShotPlanner.planRunout(
             layout = layout,
             rulesState = GameRulesState(GameType.NINE_BALL),
             playerProfile = profile,
             customFirstShotPocketId = PocketId.FOOT_RIGHT,
-            customFirstShotSpeedUnits = 1.0,
+            customFirstShotSpeedUnits = 3.5,
             allowHighScratchFirstShot = false,
         )
         assertTrue(filteredAuto.isEmpty(), "Auto planner must never recommend a shot that stops short of the pocket")
 
-        // Firm speed 5.5 on the exact same cut transfers enough momentum to pot ball #9 cleanly
+        // Firm speed 8.0 (~2.36 m/s) on the exact same cut transfers enough momentum to pot ball #9 cleanly
         val firmPlans = MultiShotPlanner.planRunout(
             layout = layout,
             rulesState = GameRulesState(GameType.NINE_BALL),
             playerProfile = profile,
             customFirstShotTargetBallNumber = 9,
             customFirstShotPocketId = PocketId.FOOT_RIGHT,
-            customFirstShotSpeedUnits = 5.5,
+            customFirstShotSpeedUnits = 8.0,
             customFirstShotTip = TipOffset(0.0, 0.0),
             allowHighScratchFirstShot = true,
         )
         assertTrue(firmPlans.isNotEmpty())
         val firmStep = firmPlans.first().steps.single()
         val firmSim = assertNotNull(firmStep.uncertainty.postShotSimulation)
-        assertTrue(firmSim.targetBallPotted, "Firm speed 5.5 must transfer enough speed to pot ball #9")
+        assertTrue(firmSim.targetBallPotted, "Firm speed 8.0 must transfer enough speed to pot ball #9")
         assertNull(firmSim.resultingLayout.ballByNumber(9), "Potted ball #9 must be removed from resultingLayout")
     }
 }

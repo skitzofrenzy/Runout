@@ -179,7 +179,7 @@ object ShotPathWaypoints {
             speedInMps = pre.impactSpeedMps,
             speedOutMps = post.launchSpeedMps,
             verticalSpinBefore = pre.impactSpinFactorK,
-            verticalSpinAfter = post.impactSpinFactorK,
+            verticalSpinAfter = post.spinFactorAfterContactK,
             regimeBefore = pre.state,
             otherBallNumber = targetBallNumber,
             objectBallSpeedMps = post.objectBallSpeedMps,
@@ -226,7 +226,7 @@ object ShotPathWaypoints {
                         distanceAlongPathMeters = along,
                         speedInMps = ev.speedInMps,
                         speedOutMps = ev.speedOutMps,
-                        verticalSpinBefore = post.impactSpinFactorK,
+                        verticalSpinBefore = post.spinFactorAfterContactK,
                         verticalSpinAfter = ev.verticalSpinAfter,
                         cutAngleRadians = abs(aim.cutAngleRadians),
                     )

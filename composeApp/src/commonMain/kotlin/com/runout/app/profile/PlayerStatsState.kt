@@ -1,0 +1,469 @@
+package com.runout.app.profile
+
+import com.runout.app.navigation.DrillGuideAim
+import com.runout.app.navigation.DrillGuideSource
+import com.runout.app.planning.TableFeedbackEffects
+import com.runout.app.planning.toEngineSpeedFeel
+import com.runout.app.storage.ShotHistoryRepository
+import com.runout.app.storage.TableFeedbackRepository
+import com.runout.app.storage.db.dto.ShotAttemptPayloads
+import com.runout.engine.calibration.SavedTableProfile
+import com.runout.engine.model.PlayerProfile
+import com.runout.engine.model.PocketId
+import com.runout.engine.model.ShaftType
+import com.runout.engine.model.TableSpec
+import com.runout.engine.profile.AimErrorEstimator
+import com.runout.engine.profile.AimErrorFit
+import com.runout.engine.profile.FoulKind
+import com.runout.engine.profile.FoulSummary
+import com.runout.engine.profile.MissReason
+import com.runout.engine.profile.PlayerStats
+import com.runout.engine.profile.PlayerStatsAggregator
+import com.runout.engine.profile.ShotAttemptRecord
+import com.runout.engine.profile.ShotClassifier
+import com.runout.engine.profile.SpeedEstimate
+import com.runout.engine.profile.SpeedTendency
+import com.runout.engine.profile.TableSpeedFeel as EngineTableSpeedFeel
+import com.runout.engine.profile.TrainingAdvice
+import com.runout.engine.profile.TrainingAdvisor
+import com.runout.engine.profile.TrainingDrill
+import com.runout.engine.profile.nominalTable
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * What the statistics read besides the shot records: the player's saved tables (the records name them by id), the
+ * aim error the player's profile starts from, and the shaft the player plays with.
+ */
+internal data class StatsInputs(
+    val tables: List<SavedTableProfile> = emptyList(),
+    val questionnaireAimErrorStdRad: Double = PlayerProfile.DEFAULT_AIM_ERROR_STD_RAD,
+    val shaftType: ShaftType = ShaftType.STANDARD,
+)
+
+/** A saved table the statistics can be limited to. */
+internal data class StatsTable(val id: String, val name: String)
+
+/** One drill of the training plan with the reason it was chosen. */
+internal data class TrainingPlanRow(val drillId: String, val drillTitle: String, val reason: String)
+
+/** The first drill of the training plan, as the Home screen shows it. */
+data class HomeTrainingPlan(val drillId: String, val drillTitle: String, val reason: String)
+
+/** Where the personal aim error stands: it is worked out after the first numbers and only when the Pro view asks. */
+internal sealed interface AimFitState {
+    /** Nobody has asked for it yet. */
+    data object NotRequested : AimFitState
+
+    /** Fewer than [AimErrorEstimator.MIN_RECORDS] shots with a known outcome ([have]). */
+    data class NeedsMore(val have: Int) : AimFitState
+
+    /** Being worked out. */
+    data object Computing : AimFitState
+
+    /** The fit and the shots it used. */
+    data class Ready(val fit: AimErrorFit) : AimFitState
+}
+
+/**
+ * Everything the My Stats & Training screen and the Home training card show.
+ *
+ * @property loaded False until the first numbers are in.
+ * @property working True while numbers are being worked out again.
+ * @property recordCount Shots saved on this device that could be read, over all tables.
+ * @property unreadable Saved shots that could not be read and were left out.
+ * @property tableFilter The saved table the numbers are limited to, or `null` for all tables.
+ * @property tables The saved tables to filter by.
+ * @property stats The statistics of the selected shots, `null` when none counts yet.
+ * @property counted Shots of the selection with a known outcome.
+ * @property speed The speed tendency of the selected table (or of all shots), `null` when none is known.
+ * @property speedByTable The speed tendency of every table that has one, by table id.
+ * @property advice What the advisor says about the selection.
+ * @property plan The drills the advisor recommends, with their titles.
+ * @property lastMiss The last missed shot of the selection.
+ * @property aim The personal aim error.
+ * @property planFit The aim error fitted to the shots of all tables, which plans may use. It is kept while a table is
+ * selected and while a new fit is being worked out, so that it only changes when a new fit is ready (or when too few
+ * shots remain); `null` until then.
+ */
+internal data class PlayerStatsUiState(
+    val loaded: Boolean = false,
+    val working: Boolean = false,
+    val recordCount: Int = 0,
+    val unreadable: Int = 0,
+    val tableFilter: String? = null,
+    val tables: List<StatsTable> = emptyList(),
+    val stats: PlayerStats? = null,
+    val counted: Int = 0,
+    val speed: SpeedEstimate? = null,
+    val speedByTable: Map<String, SpeedEstimate> = emptyMap(),
+    val advice: TrainingAdvice = TrainingAdvice(emptyList(), null, emptyList()),
+    val plan: List<TrainingPlanRow> = emptyList(),
+    val lastMiss: ShotAttemptRecord? = null,
+    val aim: AimFitState = AimFitState.NotRequested,
+    val planFit: AimErrorFit? = null,
+) {
+    /** True when nothing is recorded to show (no shot with a known outcome in the selection). */
+    val isEmpty: Boolean get() = loaded && counted == 0
+
+    /**
+     * True while the fit that plans may use is on its way: enough shots are recorded for one, there is none yet, and the
+     * numbers have not said that the shots cannot give one. It is false once the fit lands or is known to be out of reach.
+     */
+    val planFitPending: Boolean
+        get() = planFit == null && recordCount >= AimErrorEstimator.MIN_RECORDS && aim !is AimFitState.NeedsMore
+
+    /** The first drill of the plan for the Home screen, once enough shots are recorded; `null` otherwise. */
+    fun homeTrainingPlan(): HomeTrainingPlan? {
+        if (tableFilter != null || recordCount < HOME_PLAN_MIN_RECORDS) return null
+        val first = plan.firstOrNull() ?: return null
+        return HomeTrainingPlan(first.drillId, first.drillTitle, first.reason)
+    }
+
+    companion object {
+        /** Shots that have to be recorded before the Home screen offers the training plan. */
+        const val HOME_PLAN_MIN_RECORDS: Int = 20
+    }
+}
+
+/**
+ * The player's own numbers, worked out in memory from the shots recorded with Played. Nothing is stored: the records are
+ * read from [history] (and read again when one is added or removed), decoded off the main thread, and every number
+ * here is computed from them each time.
+ *
+ * The first numbers (statistics, speed tendency, advice, last miss) are worked out together; the personal aim error is
+ * worked out after them, and only once [requestAimFit] has been called. Records that cannot be decoded are skipped and
+ * counted in [PlayerStatsUiState.unreadable]. Only the [maxRecords] most recent records are used.
+ */
+internal class PlayerStatsState(
+    private val history: ShotHistoryRepository,
+    private val feedback: TableFeedbackRepository,
+    private val scope: CoroutineScope,
+    private val drills: List<TrainingDrill>,
+    private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val maxRecords: Int = MAX_RECORDS,
+) {
+    private val mutableState = MutableStateFlow(PlayerStatsUiState())
+
+    /** The numbers to show. */
+    val state: StateFlow<PlayerStatsUiState> = mutableState.asStateFlow()
+
+    private val filter = MutableStateFlow<String?>(null)
+    private val inputs = MutableStateFlow(StatsInputs())
+    private val aimWanted = MutableStateFlow(false)
+    private var job: Job? = null
+
+    // The speed tendency does not depend on the table filter: it is kept while the records and the tables stay the same.
+    private var tendencyCache: TendencyCache? = null
+
+    private class Loaded(val records: List<ShotAttemptRecord>, val unreadable: Int)
+
+    private class Request(
+        val loaded: Loaded,
+        val filter: String?,
+        val inputs: StatsInputs,
+        val aimWanted: Boolean,
+    )
+
+    private class TendencyCache(
+        val records: List<ShotAttemptRecord>,
+        val inputs: StatsInputs,
+        val feel: Map<String, EngineTableSpeedFeel>,
+        val tendency: SpeedTendency,
+    )
+
+    /** Starts reading the records; the numbers follow every change until [stop]. */
+    fun start() {
+        if (job?.isActive == true) return
+        job = scope.launch { observe() }
+    }
+
+    /** Stops reading the records. */
+    fun stop() {
+        job?.cancel()
+        job = null
+    }
+
+    /** Limits the numbers to the saved table [tableId], or to all tables for `null`. */
+    fun selectTable(tableId: String?) {
+        filter.value = tableId
+    }
+
+    /** Tells the state about the saved tables and the player's profile. */
+    fun updateInputs(newInputs: StatsInputs) {
+        inputs.value = newInputs
+    }
+
+    /** Asks for the personal aim error (Pro). It is worked out from then on. */
+    fun requestAimFit() {
+        aimWanted.value = true
+    }
+
+    private suspend fun observe() {
+        val loadedFlow = history.observeRecent(maxRecords)
+            .map { stored ->
+                val decoded = stored.map { ShotAttemptPayloads.decodeOrNull(it.payloadJson) }
+                Loaded(records = decoded.filterNotNull(), unreadable = decoded.count { it == null })
+            }
+            .flowOn(workDispatcher)
+        combine(loadedFlow, filter, inputs, aimWanted) { loaded, selected, readInputs, wantAim ->
+            Request(loaded, selected, readInputs, wantAim)
+        }.collectLatest { request -> compute(request) }
+    }
+
+    private suspend fun compute(request: Request) {
+        val records = request.loaded.records
+        val selected = request.filter
+        val tables = request.inputs.tables.map { StatsTable(it.id, it.profileName) }
+        mutableState.update {
+            it.copy(
+                working = true,
+                recordCount = records.size,
+                unreadable = request.loaded.unreadable,
+                tableFilter = selected,
+                tables = tables,
+            )
+        }
+        val feel = request.inputs.tables.mapNotNull { profile ->
+            feedback.latestFor(profile.id)?.speed?.let { profile.id to it.toEngineSpeedFeel() }
+        }.toMap()
+
+        val core = withContext(workDispatcher) { computeCore(records, selected, request.inputs, feel) }
+        mutableState.update {
+            it.copy(
+                loaded = true,
+                working = false,
+                stats = core.stats,
+                counted = core.counted,
+                speed = core.speed,
+                speedByTable = core.speedByTable,
+                advice = core.advice,
+                plan = core.plan,
+                lastMiss = core.lastMiss,
+                planFit = if (selected == null && core.counted < AimErrorEstimator.MIN_RECORDS) null else it.planFit,
+                aim = when {
+                    core.counted < AimErrorEstimator.MIN_RECORDS -> AimFitState.NeedsMore(core.counted)
+                    request.aimWanted -> AimFitState.Computing
+                    else -> AimFitState.NotRequested
+                },
+            )
+        }
+
+        if (request.aimWanted && core.counted >= AimErrorEstimator.MIN_RECORDS) {
+            val fit = withContext(workDispatcher) { fitAimError(records, selected, request.inputs) }
+            mutableState.update {
+                it.copy(
+                    aim = if (fit != null) AimFitState.Ready(fit) else AimFitState.NeedsMore(core.counted),
+                    planFit = if (selected == null) fit else it.planFit,
+                )
+            }
+        }
+    }
+
+    private class Core(
+        val stats: PlayerStats?,
+        val counted: Int,
+        val speed: SpeedEstimate?,
+        val speedByTable: Map<String, SpeedEstimate>,
+        val advice: TrainingAdvice,
+        val plan: List<TrainingPlanRow>,
+        val lastMiss: ShotAttemptRecord?,
+    )
+
+    private suspend fun computeCore(
+        records: List<ShotAttemptRecord>,
+        selected: String?,
+        readInputs: StatsInputs,
+        feel: Map<String, EngineTableSpeedFeel>,
+    ): Core {
+        val profiles = readInputs.tables.associateBy { it.id }
+        val tableFor = { record: ShotAttemptRecord -> tableForRecord(record, profiles) }
+        val inSelection = if (selected == null) records else records.filter { it.tableProfileId == selected }
+        val counted = inSelection.count { it.made != null }
+        if (counted == 0) {
+            return Core(null, 0, null, emptyMap(), TrainingAdvice(emptyList(), null, emptyList()), emptyList(), null)
+        }
+        currentCoroutineContext().ensureActive()
+        val stats = PlayerStatsAggregator.aggregate(records, selected, tableFor)
+        currentCoroutineContext().ensureActive()
+
+        val cached = tendencyCache
+        val tendency = if (cached != null && cached.records == records && cached.inputs == readInputs && cached.feel == feel) {
+            cached.tendency
+        } else {
+            val calibrated = readInputs.tables.filter { TableFeedbackEffects.isMeasured(it) }.map { it.id }.toSet()
+            SpeedTendency.of(records, tableFor, feel, calibrated, readInputs.shaftType).also {
+                tendencyCache = TendencyCache(records, readInputs, feel, it)
+            }
+        }
+        val speed = if (selected == null) tendency.overall else tendency.byTable[selected]
+        currentCoroutineContext().ensureActive()
+
+        val lastMiss = inSelection.filter { it.made == false }.maxByOrNull { it.recordedAtEpochMs }
+        val advice = TrainingAdvisor.advise(stats, speed, lastMiss, drills, onThisTable = selected != null)
+        val titles = drills.associate { it.id to it.title }
+        val plan = advice.items.mapNotNull { item ->
+            titles[item.drillId]?.let { TrainingPlanRow(item.drillId, it, item.reason) }
+        }
+        return Core(stats, counted, speed, tendency.byTable, advice, plan, lastMiss)
+    }
+
+    private fun fitAimError(records: List<ShotAttemptRecord>, selected: String?, readInputs: StatsInputs): AimErrorFit? {
+        val profiles = readInputs.tables.associateBy { it.id }
+        val inSelection = if (selected == null) records else records.filter { it.tableProfileId == selected }
+        return AimErrorEstimator.fit(
+            records = inSelection,
+            questionnaireAimErrorStdRad = readInputs.questionnaireAimErrorStdRad,
+            tableFor = { tableForRecord(it, profiles) },
+            shaftType = readInputs.shaftType,
+        )
+    }
+
+    companion object {
+        /** The most recent records the numbers are worked out from: older ones are left out to keep it quick. */
+        const val MAX_RECORDS: Int = 300
+    }
+}
+
+/**
+ * The table of [record] for the inferences: the record's own size and pockets with the cloth of its saved table. A table
+ * described only by feedback keeps the cloth it had before the feedback (the speed tendency is measured against the
+ * unadjusted table, and the feedback is passed on separately); a measured table keeps its measured cloth and ball friction.
+ */
+internal fun tableForRecord(record: ShotAttemptRecord, profiles: Map<String, SavedTableProfile>): TableSpec {
+    val nominal = record.nominalTable()
+    val profile = record.tableProfileId?.let { profiles[it] } ?: return nominal
+    return if (TableFeedbackEffects.isMeasured(profile)) {
+        nominal.copy(
+            cloth = profile.calibratedParams.cloth,
+            ballContact = nominal.ballContact.copy(frictionMu = profile.calibratedParams.ballBallFrictionMuB),
+        )
+    } else {
+        nominal.copy(cloth = profile.baseTableSpec.cloth)
+    }
+}
+
+/**
+ * The drill guide source for practising the shot of [record]: the table as it was before the shot, the planned target
+ * ball and pocket, under a title that names the kind of shot.
+ */
+internal fun practiseSourceFor(record: ShotAttemptRecord): DrillGuideSource.Layout {
+    val table = record.nominalTable()
+    val pocketId = PocketId.entries.getOrNull(record.planned.pocketIndex)
+    return DrillGuideSource.Layout(
+        layout = record.layoutBefore.toLayout(table),
+        aim = pocketId?.let { DrillGuideAim(record.planned.targetBall, it) },
+        title = "Practise: " + PlayerStatsText.lastMissName(record),
+    )
+}
+
+/** The words and numbers the My Stats & Training screen shows, kept apart from the layout so they can be tested. */
+internal object PlayerStatsText {
+    /** Fewest counted shots for a number to stand without a note that it rests on few shots. */
+    const val THIN_DATA_SHOTS: Int = 20
+
+    /** A speed that is off the plan by less than this share is called on plan. */
+    private const val ON_PLAN_MARGIN: Double = 0.08
+
+    /** [fraction] as a whole percent, e.g. "62 %". */
+    fun percent(fraction: Double): String = "${(fraction.coerceIn(0.0, 1.0) * 100.0).roundToInt()} %"
+
+    /** "Based on 12 shots" while [shots] is below [THIN_DATA_SHOTS], else `null`. */
+    fun basedOn(shots: Int): String? = when {
+        shots >= THIN_DATA_SHOTS -> null
+        shots == 1 -> "Based on 1 shot"
+        else -> "Based on $shots shots"
+    }
+
+    /**
+     * The fouls line of the numbers card, "Fouls: 4 of 40 shots, most often no cushion", or `null` while no counted shot
+     * has a foul. The kind is named only when [FoulSummary.mostCommon] has one.
+     */
+    fun foulsLine(fouls: FoulSummary): String? {
+        if (fouls.count == 0) return null
+        val shots = if (fouls.shots == 1) "1 shot" else "${fouls.shots} shots"
+        val most = fouls.mostCommon?.let { ", most often ${foulPhrase(it)}" }.orEmpty()
+        return "Fouls: ${fouls.count} of $shots$most"
+    }
+
+    private fun foulPhrase(kind: FoulKind): String = when (kind) {
+        FoulKind.SCRATCH -> "scratch"
+        FoulKind.NO_CUSHION -> "no cushion"
+        FoulKind.WRONG_BALL_FIRST -> "wrong ball first"
+        FoulKind.BALL_OFF_TABLE -> "ball off the table"
+        FoulKind.OTHER -> "other fouls"
+    }
+
+    /** The name of the shot type of the last miss, with a capital letter ("Long thin cut, firm speed"). */
+    fun lastMissName(record: ShotAttemptRecord): String =
+        ShotClassifier.plainName(ShotClassifier.classify(record)).replaceFirstChar { it.uppercase() }
+
+    /** What the player said about a miss, in one sentence, or `null` when they were not sure or did not say. */
+    fun missReasonSentence(reason: MissReason?): String? = when (reason) {
+        MissReason.THIN -> "You said you hit it too thin."
+        MissReason.THICK -> "You said you hit it too full."
+        MissReason.TOO_SOFT -> "You said it was too soft."
+        MissReason.TOO_HARD -> "You said it was too hard."
+        MissReason.RATTLED -> "You said it rattled in the pocket."
+        MissReason.NOT_SURE, null -> null
+    }
+
+    /** The tile value and the sentence for the speed tendency in plain words. */
+    class SpeedWords(val tile: String, val sentence: String)
+
+    /**
+     * The speed tendency in words. [estimate] is `null` or has fewer than [SpeedTendency.MIN_COUNT_FOR_ADVICE] shots when
+     * nothing can be said yet. "Long" means the cue ball runs further than planned.
+     */
+    fun speedWords(estimate: SpeedEstimate?, onThisTable: Boolean): SpeedWords {
+        if (estimate == null || estimate.count < SpeedTendency.MIN_COUNT_FOR_ADVICE) {
+            return SpeedWords(
+                tile = "–",
+                sentence = "Update the table after a few more shots to see how your speed compares with the plan.",
+            )
+        }
+        val away = estimate.medianRatio - 1.0
+        val where = if (onThisTable) " on this table" else ""
+        if (abs(away) < ON_PLAN_MARGIN - 1e-12) {
+            return SpeedWords(tile = "On plan", sentence = "Your speed matches the plan$where.")
+        }
+        val percent = (abs(away) * 100.0).roundToInt()
+        val direction = if (away > 0.0) "long" else "short"
+        return SpeedWords(
+            tile = "$percent % $direction",
+            sentence = "Your shots run about $percent % $direction$where.",
+        )
+    }
+
+    /** Radians as degrees with two decimals, e.g. "0.35°". For the Pro view only. */
+    fun degrees(radians: Double): String {
+        val hundredths = (radians * 180.0 / PI * 100.0).roundToInt()
+        val whole = hundredths / 100
+        val fraction = (hundredths % 100).toString().padStart(2, '0')
+        return "$whole.$fraction°"
+    }
+
+    /** The personal aim error with its interval, e.g. "0.35° (0.25° to 0.50°)". For the Pro view only. */
+    fun aimError(fit: AimErrorFit): String {
+        val low = (if (fit.lowAtGridEdge) "under " else "") + degrees(fit.aimErrorLowRad)
+        val high = (if (fit.highAtGridEdge) "over " else "") + degrees(fit.aimErrorHighRad)
+        return "${degrees(fit.aimErrorStdRad)} ($low to $high)"
+    }
+}

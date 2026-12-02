@@ -22,6 +22,7 @@ import com.runout.engine.physics.SpinPhysics.SpinRegimeChange
 import com.runout.engine.physics.TableCollisionSimulator
 import com.runout.engine.physics.TipOffset
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -164,7 +165,7 @@ class ShotPathWaypointsTest {
     fun slideEndsAtFiveSeventhsLawForSpinningStrikes() {
         val speed = 2.0
         // The slide ends at (5 + 2 k0) / 7 of the stroke speed, here for a light draw strike.
-        val tip = tipFor(-0.10 / 2.5)
+        val tip = tipFor(-0.10 * cos(TipOffset.DEFAULT_ELEVATION_RADIANS) / 2.5)
         val k0 = SpinPhysics.initialSpinFactorForTip(tip)
         assertEquals(-0.10, k0, 1e-9)
         val ends = SpinPhysics.preImpactRegimeBoundaries(speed, tip, table)
@@ -205,8 +206,11 @@ class ShotPathWaypointsTest {
         val contact = shot.waypoints.first { it.kind == PathWaypointKind.OBJECT_CONTACT }
         assertEquals(ImpactSpinState.BACKSPIN_DRAW, contact.regimeBefore)
         assertTrue(contact.verticalSpinBefore!! < -0.08)
-        // Backspin is kept through the collision.
-        assertEquals(contact.verticalSpinBefore!!, contact.verticalSpinAfter!!, 1e-12)
+        // Friction at the contact takes some of the backspin (and gives it to the object ball as topspin); the rest
+        // is kept: the spin left is the contact's, less draw than on arrival but still draw.
+        val post = SpinPhysics.computePostImpactCueState(shot.aim, 3.0, tip, table)
+        assertEquals(post.spinFactorAfterContactK, contact.verticalSpinAfter!!, 1e-12)
+        assertTrue(contact.verticalSpinAfter!! in contact.verticalSpinBefore!!..-0.08, "${contact.verticalSpinAfter}")
     }
 
     @Test
@@ -339,7 +343,9 @@ class ShotPathWaypointsTest {
 
     @Test
     fun scratchEndsWithScratchWaypointAndNoRestWaypoint() {
-        val shot = shoot(Vec2(1.20, 0.80), Vec2(2.20, 1.15), PocketId.FOOT_RIGHT, 3.5, tipFor(0.35))
+        // At 2.5 m/s the cue ball follows the object ball over the fall edge (at 3.5 m/s it meets a jaw facing and comes
+        // back out).
+        val shot = shoot(Vec2(1.20, 0.85), Vec2(2.20, 1.15), PocketId.FOOT_RIGHT, 2.5, tipFor(0.35))
         assertNotNull(shot.simulation.cueBallTrajectory.hitsScratchPocket, "scenario should scratch")
         assertEquals(PathWaypointKind.SCRATCH, shot.waypoints.last().kind)
         assertTrue(shot.waypoints.none { it.kind == PathWaypointKind.CUE_REST })

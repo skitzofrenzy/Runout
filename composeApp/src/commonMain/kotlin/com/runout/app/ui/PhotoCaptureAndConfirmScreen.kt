@@ -16,13 +16,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -87,20 +87,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.runout.app.camera.CaptureQualityReport
 import com.runout.app.camera.CapturedTablePhoto
 import com.runout.app.camera.ImportedPhotoFrame
+import com.runout.app.camera.PHOTO_ANALYSIS_FAILED_MESSAGE
 import com.runout.app.camera.PhotoCaptureEvaluator
 import com.runout.app.camera.PlatformCameraController
 import com.runout.app.camera.SampleCapturedPhotos
+import com.runout.app.camera.logPhotoFailure
 import com.runout.app.camera.rememberPlatformPhotoPicker
+import com.runout.app.camera.rememberTakePhotoFlow
 import com.runout.app.camera.toComposeImageBitmap
 import com.runout.engine.math.Vec2
 import com.runout.engine.model.AssumedSurfacePreset
+import com.runout.engine.model.Ball
 import com.runout.engine.model.BallPaletteColor
 import com.runout.engine.model.BallSetProfile
 import com.runout.engine.model.ClothParams
@@ -124,7 +127,7 @@ import com.runout.engine.vision.GameTypeSuggester
 import com.runout.engine.vision.GameTypeSuggestion
 import com.runout.engine.vision.IdentifiedBallResult
 import com.runout.engine.vision.LocalTapRescanResult
-import com.runout.engine.vision.PerspectiveHomography
+import com.runout.engine.vision.LocatedCandidate
 import com.runout.engine.vision.RawFrameDetectionSummary
 import com.runout.engine.vision.RawImageTableDetector
 import com.runout.engine.vision.TableQuadDetection
@@ -155,7 +158,6 @@ private val PHOTO_SURFACE_PRESET_LABELS: Map<AssumedSurfacePreset, String> = map
     AssumedSurfacePreset.SNOOKER_DIRECTIONAL to "Snooker Directional",
 )
 
-private val CORNER_LABELS = listOf("HL", "FL", "FR", "HR")
 private val EIGHT_BALL_CONFIRM_GROUPS = listOf(
     EightBallGroup.SOLIDS,
     EightBallGroup.STRIPES,
@@ -164,10 +166,10 @@ private val EIGHT_BALL_CONFIRM_GROUPS = listOf(
 )
 
 private val SuccessGreenColor = Color(0xFF4ADE80)
-private val WarningAmberColor = Color(0xFFFBBF24)
-private val ErrorRedColor = Color(0xFFF87171)
-private val ViewfinderBackdropColor = Color(0xFF070D17)
-private val GuideCyanColor = Color(0xFF38BDF8)
+internal val WarningAmberColor = Color(0xFFFBBF24)
+internal val ErrorRedColor = Color(0xFFF87171)
+internal val ViewfinderBackdropColor = Color(0xFF070D17)
+internal val GuideCyanColor = Color(0xFF38BDF8)
 
 private const val TARGET_RAW_PIXEL_MEDIAN_ERROR_MM: Double = 15.0
 internal const val BALL_REMOVAL_UNDO_TIMEOUT_MS: Long = 5_000L
@@ -238,11 +240,173 @@ internal data class BallRemovalUndoStack(
         if (entries.isEmpty()) this else copy(entries = emptyList())
 }
 
+/** What the photo scan is for. */
+enum class PhotoScanMode {
+    /** A table with new balls: check the corners and balls, then confirm the game and group. */
+    NEW_TABLE,
+
+    /** The table after a shot: balls keep the numbers they have on the expected table; there is no game step. */
+    UPDATE,
+}
+
+/**
+ * The cushion-nose corners of a scanned photo, in the order of [CapturedTablePhoto.detectedQuadCornersPx], with the size of
+ * the photo they were found in. They start the corners of the next photo when it has the same size.
+ */
+data class ScanCorners(
+    val cornersPx: List<Vec2>,
+    val imageWidthPx: Int,
+    val imageHeightPx: Int,
+)
+
+/** What the player says about an expected ball the photo did not show. */
+internal enum class MissingBallChoice {
+    /** It is still on the table (hidden or not found): it stays where it was. */
+    KEEP,
+
+    /** It went into a pocket: it is off the table. */
+    POTTED,
+
+    /** It left the table: it is off the table too, and the foul check starts from "Ball off the table". */
+    OFF_TABLE,
+}
+
+/** The text on an expected ball the photo did not show. */
+internal const val MISSING_BALL_QUESTION: String = "Not found — still on the table?"
+
+/**
+ * The corners a new photo starts with: [remembered] when the photo is [frameWidthPx] by [frameHeightPx] like the one they
+ * came from, else the [detected] ones.
+ */
+internal fun startingCorners(
+    detected: List<Vec2>,
+    frameWidthPx: Int?,
+    frameHeightPx: Int?,
+    remembered: ScanCorners?,
+): List<Vec2> {
+    remembered ?: return detected
+    if (remembered.cornersPx.size != 4 || detected.size != 4) return detected
+    if (frameWidthPx != remembered.imageWidthPx || frameHeightPx != remembered.imageHeightPx) return detected
+    return remembered.cornersPx
+}
+
+private const val EXTRA_BALL_CONFIDENCE = 0.5
+
+/**
+ * [rectification] with every ball numbered as the ball it is on the [expected] table
+ * ([BallIdentificationAndAssignment.assignToExpected]) in place of the colour-only numbers of the scan.
+ *
+ * A detection that is not where an expected ball is gets the number of an expected ball nothing else matched, when its colour
+ * is that ball's colour (a ball the shot sent far); otherwise the best unused number by colour. Such a ball, and a match with a
+ * poor colour fit, is marked for review so the player looks at it.
+ */
+internal fun renumberAgainstExpected(
+    rectification: VisionRectificationResult,
+    rawDetections: List<DetectedBallCandidate>,
+    expected: TableLayout,
+    ballSet: BallSetProfile,
+): VisionRectificationResult {
+    val detections = rawDetections.associateBy { it.id }
+    val located = rectification.identifiedBalls.mapNotNull { item ->
+        detections[item.candidateId]?.let { LocatedCandidate(it, item.ball.position) }
+    }
+    val assignment = BallIdentificationAndAssignment.assignToExpected(located, expected, ballSet)
+
+    val numbers = HashMap<Int, Int>()
+    val confidences = HashMap<Int, Double>()
+    val reviews = HashSet<Int>()
+    assignment.matches.forEach { match ->
+        numbers[match.candidateId] = match.ballNumber
+        confidences[match.candidateId] = match.confidence
+        if (match.needsUserReview) reviews.add(match.candidateId)
+    }
+    val used = numbers.values.toMutableSet()
+    val stillMissing = assignment.missingBallNumbers.toMutableList()
+    for (candidateId in assignment.extraCandidateIds) {
+        val candidate = detections[candidateId] ?: continue
+        val sameColour = stillMissing.filter { number ->
+            val colour = ballSet.colorForBall(number)
+            candidate.dominantColor == colour || candidate.secondaryColor == colour
+        }
+        val number = if (sameColour.isNotEmpty()) {
+            BallIdentificationAndAssignment.suggestBallNumberForCandidate(
+                candidate = candidate,
+                ballSet = ballSet,
+                excludedNumbers = (0..15).filter { it !in sameColour }.toSet(),
+            )
+        } else {
+            BallIdentificationAndAssignment.suggestBallNumberForCandidate(candidate, ballSet, excludedNumbers = used)
+        }
+        numbers[candidateId] = number
+        confidences[candidateId] = EXTRA_BALL_CONFIDENCE
+        reviews.add(candidateId)
+        used.add(number)
+        stillMissing.remove(number)
+    }
+
+    val identified = rectification.identifiedBalls.map { item ->
+        val number = numbers[item.candidateId] ?: return@map item
+        item.copy(
+            ball = item.ball.copy(number = number),
+            identificationConfidence = confidences[item.candidateId] ?: item.identificationConfidence,
+            needsUserReview = item.candidateId in reviews,
+        )
+    }
+    val layout = rectification.layout.copy(balls = identified.map { it.ball })
+    return rectification.copy(
+        layout = layout,
+        identifiedBalls = identified,
+        frozenBalls = BallIdentificationAndAssignment.detectFrozenBalls(layout),
+    )
+}
+
+/** The balls of [expected] that [layout] has no ball numbered like, in ascending order of number. */
+internal fun missingExpectedBalls(layout: TableLayout, expected: TableLayout): List<Ball> {
+    val present = layout.balls.map { it.number }.toSet()
+    return expected.balls.filter { it.number !in present }.sortedBy { it.number }
+}
+
+/** The numbers of the expected balls the photo did not show that [choices] says left the table (`0` is the cue ball). */
+internal fun ballsAnsweredOffTable(
+    layout: TableLayout,
+    expected: TableLayout,
+    choices: Map<Int, MissingBallChoice>,
+): Set<Int> =
+    missingExpectedBalls(layout, expected).map { it.number }.filter { choices[it] == MissingBallChoice.OFF_TABLE }.toSet()
+
+/**
+ * [layout] with each expected ball the photo did not show settled by [choices]: kept at its expected spot, or left off the
+ * table (potted, or off the table). `null` while one of them has no choice yet.
+ */
+internal fun layoutWithMissingBallsSettled(
+    layout: TableLayout,
+    expected: TableLayout,
+    choices: Map<Int, MissingBallChoice>,
+): TableLayout? {
+    val missing = missingExpectedBalls(layout, expected)
+    if (missing.any { it.number !in choices }) return null
+    val kept = missing.filter { choices[it.number] == MissingBallChoice.KEEP }
+    return layout.copy(balls = (layout.balls + kept).sortedBy { it.number })
+}
+
 private enum class PhotoWizardStep(val stepNumber: Int, val headline: String) {
     SOURCE_PICKER(1, "Choose a Table Photo"),
     REVIEW_TABLE(2, "Check Corners & Balls"),
     CONFIRM_GAME(3, "Confirm Game & Group"),
 }
+
+/** The wizard header for a step: the update has two steps, and its check step is "Check the table". */
+internal fun photoStepHeader(stepNumber: Int, headline: String, mode: PhotoScanMode): String = when (mode) {
+    PhotoScanMode.NEW_TABLE -> "Step $stepNumber of 3 • $headline"
+    PhotoScanMode.UPDATE ->
+        "Step $stepNumber of 2 • " + if (stepNumber == 2) UPDATE_CHECK_TITLE else headline
+}
+
+/** The title of the check step when the scan updates the table. */
+internal const val UPDATE_CHECK_TITLE: String = "Check the table"
+
+/** The button that hands the checked table back when the scan updates the table. */
+internal const val USE_THIS_TABLE_TEXT: String = "Use this table"
 
 private data class RawPixelDecodeState(
     val sourcePreset: CapturedTablePhoto,
@@ -258,7 +422,22 @@ private data class RawPixelDecodeState(
  * 1. Take Photo or Import from Gallery (or try a built-in sample)
  * 2. Check & drag the 4 table cushion corners and tap any ball to fix its number
  * 3. Confirm Game Type & 8-Ball Group (guarded by [PlanningReadinessValidator])
+ *
+ * In [PhotoScanMode.UPDATE] the photo is of the table after a shot and there are two steps: the balls are numbered as the
+ * balls of [expectedLayout] they sit on (by colour and distance, so every ball keeps its number), expected balls the photo
+ * does not show are settled one by one ("still on the table?"), and **Use this table** hands the layout to
+ * [onUpdatedLayout]. The game and group are not asked, and the ball set is the one in use.
+ *
+ * @param mode What the scan is for.
+ * @param expectedLayout The table the photo is compared with in [PhotoScanMode.UPDATE]; without one the scan is a new table.
+ * @param initialCorners The corners of the last scan: the corners of a new photo of the same size start there.
+ * @param initialPhoto A photo already read into memory (one shared to the app) to start with: it is analysed at once and
+ * the scan opens on the check step, as after a gallery import.
+ * @param onUpdatedLayout The checked table of an update, with the numbers of the balls the player answered "Off the table"
+ * for (`0` is the cue ball).
+ * @param onScanCornersUsed The corners and photo size of a scan the player has accepted, for [initialCorners] next time.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PhotoCaptureAndConfirmScreen(
     ballSet: BallSetProfile,
@@ -267,7 +446,16 @@ fun PhotoCaptureAndConfirmScreen(
     modifier: Modifier = Modifier,
     displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     defaultTableSpec: TableSpec = TableSpec.nineFootPool(),
+    mode: PhotoScanMode = PhotoScanMode.NEW_TABLE,
+    expectedLayout: TableLayout? = null,
+    initialCorners: ScanCorners? = null,
+    initialPhoto: ImportedPhotoFrame? = null,
+    onUpdatedLayout: (TableLayout, Set<Int>) -> Unit = { _, _ -> },
+    onScanCornersUsed: (ScanCorners) -> Unit = {},
 ) {
+    val expected = expectedLayout.takeIf { mode == PhotoScanMode.UPDATE }
+    val isUpdate = expected != null
+    val effectiveMode = if (isUpdate) PhotoScanMode.UPDATE else PhotoScanMode.NEW_TABLE
     val cameraController = remember { PlatformCameraController() }
     val presets = remember { SampleCapturedPhotos.allPresets() }
     var selectedPresetIndex by remember { mutableIntStateOf(0) }
@@ -281,7 +469,7 @@ fun PhotoCaptureAndConfirmScreen(
     var importedRawFrame by remember { mutableStateOf<ArgbImageFrame?>(null) }
     var importedQuads by remember { mutableStateOf<TableQuadDetection?>(null) }
     var importedClothSurface by remember { mutableStateOf<DetectedClothSurface?>(null) }
-    var pendingImportedFrame by remember { mutableStateOf<ImportedPhotoFrame?>(null) }
+    var pendingImportedFrame by remember { mutableStateOf(initialPhoto) }
     var importError by remember { mutableStateOf<String?>(null) }
     var activeBallSet by remember(ballSet) { mutableStateOf(ballSet) }
     var selectedRawClothCategory by remember { mutableStateOf(ClothHueCategory.BLUE) }
@@ -296,6 +484,8 @@ fun PhotoCaptureAndConfirmScreen(
             importError = message
         },
     )
+    val takePhoto = rememberTakePhotoFlow(launchCamera = photoPicker::launchCamera)
+    TakePhotoRationaleDialog(takePhoto)
 
     LaunchedEffect(pendingImportedFrame, ballSet, defaultTableSpec) {
         val imported = pendingImportedFrame ?: return@LaunchedEffect
@@ -320,20 +510,28 @@ fun PhotoCaptureAndConfirmScreen(
                 importedClothSurface = bundle.summary.clothSurface
                 importedRawFrame = imported.frame
                 selectedPhoto = bundle.photo
-                activeBallSet = bundle.inferredBallSet
+                if (!isUpdate) activeBallSet = bundle.inferredBallSet
                 importError = null
                 pendingImportedFrame = null
                 wizardStep = PhotoWizardStep.REVIEW_TABLE
             },
             onFailure = { err ->
-                importError = err.message ?: "Unable to analyze the selected table photo."
+                logPhotoFailure("photo could not be analysed", err)
+                importError = PHOTO_ANALYSIS_FAILED_MESSAGE
                 pendingImportedFrame = null
             },
         )
     }
 
     var overriddenQuadCornersPx by remember(selectedPhoto.id) {
-        mutableStateOf(selectedPhoto.detectedQuadCornersPx)
+        mutableStateOf(
+            startingCorners(
+                detected = selectedPhoto.detectedQuadCornersPx,
+                frameWidthPx = importedRawFrame?.width,
+                frameHeightPx = importedRawFrame?.height,
+                remembered = initialCorners,
+            ),
+        )
     }
 
     LaunchedEffect(importedRawFrame, overriddenQuadCornersPx, selectedPhoto.id) {
@@ -355,10 +553,12 @@ fun PhotoCaptureAndConfirmScreen(
         } ?: return@LaunchedEffect
         selectedPhoto = selectedPhoto.copy(rawDetections = summary.detectedCandidates)
         importedClothSurface = summary.clothSurface
-        activeBallSet = BallSetProfile.inferFromDetectedColors(
-            summary.detectedCandidates.map { it.dominantColor },
-            ballSet,
-        )
+        if (!isUpdate) {
+            activeBallSet = BallSetProfile.inferFromDetectedColors(
+                summary.detectedCandidates.map { it.dominantColor },
+                ballSet,
+            )
+        }
     }
     var candidateNumberOverrides by remember(selectedPhoto.id) {
         mutableStateOf<Map<Int, Int>>(emptyMap())
@@ -448,7 +648,14 @@ fun PhotoCaptureAndConfirmScreen(
         }
     }
 
-    val activeRectification = rectificationOutcome.getOrNull() ?: fallbackRectification
+    val scannedRectification = rectificationOutcome.getOrNull() ?: fallbackRectification
+    val activeRectification = remember(scannedRectification, selectedPhoto.rawDetections, expected, activeBallSet) {
+        if (scannedRectification != null && expected != null) {
+            renumberAgainstExpected(scannedRectification, selectedPhoto.rawDetections, expected, activeBallSet)
+        } else {
+            scannedRectification
+        }
+    }
     val isQuadGeometryInvalid = rectificationOutcome.isFailure
 
     val displayedBallsWithIdentity = remember(activeRectification, candidateNumberOverrides) {
@@ -458,6 +665,9 @@ fun PhotoCaptureAndConfirmScreen(
         }
     }
 
+    // The handlers below use states remembered per photo and values worked out during composition, so the screens get
+    // them as new lambdas, never as references (`::handleMoveBallCandidate`): a reference to a local function compares
+    // equal to every later one, and a screen that keeps the first it was given would act on an earlier photo.
     fun handleMoveBallCandidate(candidateId: Int, newImageCenterPx: Vec2) {
         ballRemovalUndoStack = ballRemovalUndoStack.clear()
         val clamped = Vec2(
@@ -644,6 +854,15 @@ fun PhotoCaptureAndConfirmScreen(
         BallIdentificationAndAssignment.detectFrozenBalls(finalLayout)
     }
 
+    // Expected balls the photo does not show, and what the player said about each; the choices belong to the photo.
+    val missingBalls = remember(finalLayout, expected) {
+        if (expected != null) missingExpectedBalls(finalLayout, expected) else emptyList()
+    }
+    var missingBallChoices by remember(selectedPhoto.id) { mutableStateOf<Map<Int, MissingBallChoice>>(emptyMap()) }
+    val settledUpdateLayout = remember(finalLayout, expected, missingBallChoices) {
+        if (expected != null) layoutWithMissingBallsSettled(finalLayout, expected, missingBallChoices) else null
+    }
+
     val medianErrorMm = remember(activeRectification, finalLayout, effectiveFrozenBalls, selectedPhoto) {
         val base = activeRectification ?: return@remember 0.0
         val overriddenResult = base.copy(
@@ -708,7 +927,7 @@ fun PhotoCaptureAndConfirmScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Step ${wizardStep.stepNumber} of 3 • ${wizardStep.headline}",
+                    text = photoStepHeader(wizardStep.stepNumber, wizardStep.headline, effectiveMode),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary,
@@ -749,7 +968,7 @@ fun PhotoCaptureAndConfirmScreen(
                     Button(
                         onClick = {
                             importError = null
-                            photoPicker.launchCamera()
+                            takePhoto.start()
                         },
                         enabled = pendingImportedFrame == null,
                         modifier = Modifier
@@ -776,6 +995,7 @@ fun PhotoCaptureAndConfirmScreen(
                     OutlinedButton(
                         onClick = {
                             importError = null
+                            takePhoto.clearDenial()
                             photoPicker.launchGallery()
                         },
                         enabled = pendingImportedFrame == null,
@@ -823,6 +1043,14 @@ fun PhotoCaptureAndConfirmScreen(
                         }
                     }
 
+                    TakePhotoDeniedCard(
+                        flow = takePhoto,
+                        onImport = {
+                            importError = null
+                            photoPicker.launchGallery()
+                        },
+                    )
+
                     if (importError != null) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
@@ -838,6 +1066,14 @@ fun PhotoCaptureAndConfirmScreen(
                             )
                         }
                     }
+                }
+
+                if (isUpdate) {
+                    Text(
+                        text = "Photograph the table as it is now. Every ball keeps the number it has on the table.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
 
                 // Quick Framing Tips
@@ -978,15 +1214,15 @@ fun PhotoCaptureAndConfirmScreen(
                     isRescanningArea = isRescanningArea,
                     onCornersChanged = { updated -> overriddenQuadCornersPx = updated },
                     onActiveCornerChanged = { idx -> activeCornerIndex = idx },
-                    onMoveBallCandidate = ::handleMoveBallCandidate,
+                    onMoveBallCandidate = { candidateId, centerPx -> handleMoveBallCandidate(candidateId, centerPx) },
                     onDraggedCandidateChanged = { id -> draggedCandidateId = id },
                     onSelectBallCandidate = { id ->
                         activeReassignCandidateId = if (activeReassignCandidateId == id) null else id
                     },
-                    onTapEmptyPhotoArea = ::handleTapEmptyPhotoArea,
-                    onReassignBallNumber = ::handleReassignBallCandidateNumber,
-                    onDeleteBallCandidate = ::handleDeleteBallCandidate,
-                    onClearAllBalls = ::handleClearAllBalls,
+                    onTapEmptyPhotoArea = { tapImagePx -> handleTapEmptyPhotoArea(tapImagePx) },
+                    onReassignBallNumber = { candidateId, number -> handleReassignBallCandidateNumber(candidateId, number) },
+                    onDeleteBallCandidate = { candidateId -> handleDeleteBallCandidate(candidateId) },
+                    onClearAllBalls = { handleClearAllBalls() },
                     onDismissFeedback = { rescanFeedbackMessage = null },
                     onResetCorners = {
                         overriddenQuadCornersPx = selectedPhoto.detectedQuadCornersPx
@@ -1011,8 +1247,8 @@ fun PhotoCaptureAndConfirmScreen(
                                 candidateId
                             }
                         },
-                        onReassignBallNumber = ::handleReassignBallCandidateNumber,
-                        onDeleteBallCandidate = ::handleDeleteBallCandidate,
+                        onReassignBallNumber = { candidateId, number -> handleReassignBallCandidateNumber(candidateId, number) },
+                        onDeleteBallCandidate = { candidateId -> handleDeleteBallCandidate(candidateId) },
                         onResetAllIdentities = {
                             ballRemovalUndoStack = ballRemovalUndoStack.clear()
                             candidateNumberOverrides = emptyMap()
@@ -1021,23 +1257,33 @@ fun PhotoCaptureAndConfirmScreen(
                     )
                 }
 
-                CollapsibleSectionCard(
-                    title = "Table Speed & Rail Bounce",
-                    summary = PHOTO_SURFACE_PRESET_LABELS[matchingAssumedSurfacePreset(selectedClothParams)] ?: "Custom Surface",
-                    initiallyExpanded = false,
-                ) {
-                    AssumedSurfaceControlCard(
-                        title = "Assumed Cloth Roll & Rail Density",
-                        subtitle = "Adjust cloth roll or cushion bounce if your photo comes from an unfamiliar table.",
-                        clothParams = selectedClothParams,
-                        presetLabels = PHOTO_SURFACE_PRESET_LABELS,
-                        rollStepperTitle = "Cloth Roll (μr)",
-                        railStepperTitle = "Rail Bounce (ec)",
-                        onUpdateClothParams = { updated ->
-                            selectedClothParams = updated
-                            isClothEdited = true
-                        },
+                if (isUpdate && missingBalls.isNotEmpty()) {
+                    MissingBallsCard(
+                        missingBalls = missingBalls,
+                        choices = missingBallChoices,
+                        onChoose = { number, choice -> missingBallChoices = missingBallChoices + (number to choice) },
                     )
+                }
+
+                if (!isUpdate) {
+                    CollapsibleSectionCard(
+                        title = "Table Speed & Rail Bounce",
+                        summary = PHOTO_SURFACE_PRESET_LABELS[matchingAssumedSurfacePreset(selectedClothParams)] ?: "Custom Surface",
+                        initiallyExpanded = false,
+                    ) {
+                        AssumedSurfaceControlCard(
+                            title = "Assumed Cloth Roll & Rail Density",
+                            subtitle = "Adjust cloth roll or cushion bounce if your photo comes from an unfamiliar table.",
+                            clothParams = selectedClothParams,
+                            presetLabels = PHOTO_SURFACE_PRESET_LABELS,
+                            rollStepperTitle = "Cloth Roll (μr)",
+                            railStepperTitle = "Rail Bounce (ec)",
+                            onUpdateClothParams = { updated ->
+                                selectedClothParams = updated
+                                isClothEdited = true
+                            },
+                        )
+                    }
                 }
 
                 if (displayMode == AppDisplayMode.PRO || !qualityReport.isAcceptable) {
@@ -1069,14 +1315,33 @@ fun PhotoCaptureAndConfirmScreen(
                     ) {
                         Text("Back", fontWeight = FontWeight.SemiBold)
                     }
-                    Button(
-                        onClick = { wizardStep = PhotoWizardStep.CONFIRM_GAME },
-                        enabled = activeRectification != null && !isQuadGeometryInvalid,
-                        modifier = Modifier
-                            .weight(2f)
-                            .height(52.dp),
-                    ) {
-                        Text("Next: Confirm Game", fontWeight = FontWeight.Bold)
+                    if (isUpdate) {
+                        Button(
+                            onClick = {
+                                val settled = settledUpdateLayout ?: return@Button
+                                importedRawFrame?.let { frame ->
+                                    onScanCornersUsed(ScanCorners(overriddenQuadCornersPx, frame.width, frame.height))
+                                }
+                                val offTable = expected?.let { ballsAnsweredOffTable(finalLayout, it, missingBallChoices) }.orEmpty()
+                                onUpdatedLayout(settled, offTable)
+                            },
+                            enabled = activeRectification != null && !isQuadGeometryInvalid && settledUpdateLayout != null,
+                            modifier = Modifier
+                                .weight(2f)
+                                .height(52.dp),
+                        ) {
+                            Text(USE_THIS_TABLE_TEXT, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Button(
+                            onClick = { wizardStep = PhotoWizardStep.CONFIRM_GAME },
+                            enabled = activeRectification != null && !isQuadGeometryInvalid,
+                            modifier = Modifier
+                                .weight(2f)
+                                .height(52.dp),
+                        ) {
+                            Text("Next: Confirm Game", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -1097,6 +1362,9 @@ fun PhotoCaptureAndConfirmScreen(
                     canConfirm = activeRectification != null && !isQuadGeometryInvalid &&
                         (planningReadiness.isReady || planningReadiness.missingBallNumbers.isNotEmpty()),
                     onConfirm = {
+                        importedRawFrame?.let { frame ->
+                            onScanCornersUsed(ScanCorners(overriddenQuadCornersPx, frame.width, frame.height))
+                        }
                         onConfirmScannedLayout(
                             finalLayout.copy(table = finalLayout.table.withClothParams(selectedClothParams)),
                             candidateRulesState,
@@ -1132,7 +1400,7 @@ fun PhotoCaptureAndConfirmScreen(
                 BallRemovalUndoBanner(
                     snapshot = activeUndo,
                     remainingUndoCount = ballRemovalUndoStack.entries.size,
-                    onUndo = ::handleUndoBallRemoval,
+                    onUndo = { handleUndoBallRemoval() },
                 )
             }
         }
@@ -1464,7 +1732,7 @@ private fun RawPixelFrameDecoderCard(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         val cornersText = summary.detectedQuadCornersPx.mapIndexed { idx, corner ->
-                            val label = CORNER_LABELS.getOrElse(idx) { "C$idx" }
+                            val label = TABLE_QUAD_CORNER_LABELS.getOrElse(idx) { "C$idx" }
                             "$label(${formatDecimal(corner.x, 1)}, ${formatDecimal(corner.y, 1)})"
                         }.joinToString("  •  ")
                         Text(
@@ -1841,13 +2109,11 @@ private fun InteractiveFramingGuideCard(
         photo.cornersNeedingReview.getOrElse(index) { false } &&
             quadCornersPx.getOrNull(index) == photo.detectedQuadCornersPx.getOrNull(index)
     }
-    val cornersToCheck = quadCornersPx.indices.filter(cornerNeedsReview).map { CORNER_LABELS.getOrElse(it) { "C$it" } }
+    val cornersToCheck = quadCornersPx.indices.filter(cornerNeedsReview).map { TABLE_QUAD_CORNER_LABELS.getOrElse(it) { "C$it" } }
     val frameWidthPx = photo.intrinsics.imageWidthPx.toFloat().coerceAtLeast(1f)
     val frameHeightPx = photo.intrinsics.imageHeightPx.toFloat().coerceAtLeast(1f)
-    val frameAspectRatio = frameWidthPx / frameHeightPx
 
     val textMeasurer = rememberTextMeasurer()
-    val density = LocalDensity.current
 
     val candidateLookup = remember(displayedBalls) {
         displayedBalls.associate { (result, effectiveNum) ->
@@ -1858,22 +2124,13 @@ private fun InteractiveFramingGuideCard(
         photo.rawDetections.filter { it.id in candidateLookup }
     }
 
-    val latestCorners by rememberUpdatedState(quadCornersPx)
     val latestCandidates by rememberUpdatedState(visibleRawCandidates)
     val latestFrameW by rememberUpdatedState(frameWidthPx)
     val latestFrameH by rememberUpdatedState(frameHeightPx)
-    val latestOnCornersChanged by rememberUpdatedState(onCornersChanged)
-    val latestOnActiveCornerChanged by rememberUpdatedState(onActiveCornerChanged)
     val latestOnMoveBallCandidate by rememberUpdatedState(onMoveBallCandidate)
     val latestOnDraggedCandidateChanged by rememberUpdatedState(onDraggedCandidateChanged)
     val latestOnSelectBallCandidate by rememberUpdatedState(onSelectBallCandidate)
     val latestOnTapEmptyPhotoArea by rememberUpdatedState(onTapEmptyPhotoArea)
-
-    val cornerHomography = remember(quadCornersPx, photo.tableSpec) {
-        runCatching {
-            PerspectiveHomography.fromTableQuad(quadCornersPx, photo.tableSpec)
-        }.getOrNull()
-    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1937,17 +2194,38 @@ private fun InteractiveFramingGuideCard(
                 onToggle = { TableBoxGuideSession.collapsed = !TableBoxGuideSession.collapsed },
             )
 
-            val tapModifier = Modifier.pointerInput(photo.id) {
-                detectTapGestures { tapOffset ->
-                    val canvasW = size.width.toFloat().coerceAtLeast(1f)
-                    val canvasH = size.height.toFloat().coerceAtLeast(1f)
+            val ballDrag = remember { object { var candidateId: Int? = null } }
+
+            TableQuadEditor(
+                cornersPx = quadCornersPx,
+                onCornersChange = onCornersChanged,
+                imageWidthPx = photo.intrinsics.imageWidthPx,
+                imageHeightPx = photo.intrinsics.imageHeightPx,
+                table = photo.tableSpec,
+                gestureKey = photo.id,
+                image = sourceImageBitmap,
+                drawPlaceholderBackdrop = {
+                    drawFramingGuideReticle(
+                        isAcceptable = qualityReport.isAcceptable,
+                        textMeasurer = textMeasurer,
+                        labelFontSp = 10.dp.toSp(),
+                    )
+                },
+                activeCornerIndex = activeCornerIndex,
+                onActiveCornerChange = onActiveCornerChanged,
+                isGeometryInvalid = isQuadGeometryInvalid,
+                cornerNeedsReview = cornerNeedsReview,
+                // Until the first corner drag, name what the box's sides follow.
+                showSideLabel = !TableBoxGuideSession.hasDraggedCorner && !isQuadGeometryInvalid,
+                onCornerDragStart = {
+                    TableBoxGuideSession.hasDraggedCorner = true
+                    latestOnDraggedCandidateChanged(null)
+                },
+                onBackgroundTap = { tapOffset, canvasSize ->
+                    val canvasW = canvasSize.width.coerceAtLeast(1f)
+                    val canvasH = canvasSize.height.coerceAtLeast(1f)
                     val scaleX = canvasW / latestFrameW
                     val scaleY = canvasH / latestFrameH
-
-                    val hitCorner = latestCorners.any { c ->
-                        hypot(tapOffset.x - c.x.toFloat() * scaleX, tapOffset.y - c.y.toFloat() * scaleY) <= 34f
-                    }
-                    if (hitCorner) return@detectTapGestures
 
                     val detRadiusPx = max(8f, minOf(canvasW, canvasH) * 0.030f)
                     val ballHitRadius = max(28f, detRadiusPx * 1.9f)
@@ -1970,196 +2248,50 @@ private fun InteractiveFramingGuideCard(
                         )
                         latestOnTapEmptyPhotoArea(tapImg)
                     }
-                }
-            }
-
-            val dragModifier = Modifier.pointerInput(photo.id) {
-                var draggedCorner: Int? = null
-                var draggedBallId: Int? = null
-                detectDragGestures(
-                    onDragStart = { startOffset ->
-                        val canvasW = size.width.toFloat().coerceAtLeast(1f)
-                        val canvasH = size.height.toFloat().coerceAtLeast(1f)
-                        val scaleX = canvasW / latestFrameW
-                        val scaleY = canvasH / latestFrameH
-                        val hitCornerIdx = latestCorners.indices
-                            .map { idx ->
-                                val c = latestCorners[idx]
-                                val cx = c.x.toFloat() * scaleX
-                                val cy = c.y.toFloat() * scaleY
-                                idx to hypot(startOffset.x - cx, startOffset.y - cy)
-                            }
-                            .filter { (_, dist) -> dist <= 40f }
-                            .minByOrNull { (_, dist) -> dist }
-                            ?.first
-
-                        if (hitCornerIdx != null) {
-                            TableBoxGuideSession.hasDraggedCorner = true
-                            draggedCorner = hitCornerIdx
-                            draggedBallId = null
-                            latestOnActiveCornerChanged(hitCornerIdx)
-                            latestOnDraggedCandidateChanged(null)
-                        } else {
-                            val detRadiusPx = max(8f, minOf(canvasW, canvasH) * 0.030f)
-                            val ballHitRadius = max(32f, detRadiusPx * 2.1f)
-                            val hitBall = latestCandidates
-                                .map { cand ->
-                                    val bx = cand.imageCenterPx.x.toFloat() * scaleX
-                                    val by = cand.imageCenterPx.y.toFloat() * scaleY
-                                    cand to hypot(startOffset.x - bx, startOffset.y - by)
-                                }
-                                .filter { (_, dist) -> dist <= ballHitRadius }
-                                .minByOrNull { (_, dist) -> dist }
-                                ?.first
-                            draggedCorner = null
-                            draggedBallId = hitBall?.id
-                            latestOnActiveCornerChanged(null)
-                            latestOnDraggedCandidateChanged(hitBall?.id)
-                            if (hitBall != null) {
-                                latestOnSelectBallCandidate(hitBall.id)
-                            }
+                },
+                onBackgroundDragStart = { startOffset, canvasSize ->
+                    val canvasW = canvasSize.width.coerceAtLeast(1f)
+                    val canvasH = canvasSize.height.coerceAtLeast(1f)
+                    val scaleX = canvasW / latestFrameW
+                    val scaleY = canvasH / latestFrameH
+                    val detRadiusPx = max(8f, minOf(canvasW, canvasH) * 0.030f)
+                    val ballHitRadius = max(32f, detRadiusPx * 2.1f)
+                    val hitBall = latestCandidates
+                        .map { cand ->
+                            val bx = cand.imageCenterPx.x.toFloat() * scaleX
+                            val by = cand.imageCenterPx.y.toFloat() * scaleY
+                            cand to hypot(startOffset.x - bx, startOffset.y - by)
                         }
-                    },
-                    onDrag = { change, dragAmount ->
-                        val canvasW = size.width.toFloat().coerceAtLeast(1f)
-                        val canvasH = size.height.toFloat().coerceAtLeast(1f)
-                        val dxImg = dragAmount.x.toDouble() * (latestFrameW.toDouble() / canvasW.toDouble())
-                        val dyImg = dragAmount.y.toDouble() * (latestFrameH.toDouble() / canvasH.toDouble())
-                        val idx = draggedCorner
-                        val ballId = draggedBallId
-                        if (idx != null) {
-                            change.consume()
-                            val current = latestCorners
-                            if (idx in current.indices) {
-                                val prev = current[idx]
-                                val updatedCorner = Vec2(
-                                    x = (prev.x + dxImg).coerceIn(0.0, latestFrameW.toDouble()),
-                                    y = (prev.y + dyImg).coerceIn(0.0, latestFrameH.toDouble()),
-                                )
-                                val nextList = current.toMutableList()
-                                nextList[idx] = updatedCorner
-                                latestOnCornersChanged(nextList)
-                            }
-                        } else if (ballId != null) {
-                            change.consume()
-                            val prev = latestCandidates.firstOrNull { it.id == ballId } ?: return@detectDragGestures
-                            latestOnMoveBallCandidate(
-                                ballId,
-                                Vec2(
-                                    x = (prev.imageCenterPx.x + dxImg).coerceIn(0.0, latestFrameW.toDouble()),
-                                    y = (prev.imageCenterPx.y + dyImg).coerceIn(0.0, latestFrameH.toDouble()),
-                                ),
-                            )
-                        }
-                    },
-                    onDragEnd = {
-                        draggedCorner = null
-                        draggedBallId = null
-                        latestOnActiveCornerChanged(null)
-                        latestOnDraggedCandidateChanged(null)
-                    },
-                    onDragCancel = {
-                        draggedCorner = null
-                        draggedBallId = null
-                        latestOnActiveCornerChanged(null)
-                        latestOnDraggedCandidateChanged(null)
-                    },
-                )
-            }
-
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(frameAspectRatio)
-                    .clip(RoundedCornerShape(10.dp))
-                    .then(dragModifier)
-                    .then(tapModifier),
-            ) {
-                val scaleX = size.width / frameWidthPx
-                val scaleY = size.height / frameHeightPx
-                fun toCanvas(imagePt: Vec2): Offset = Offset(
-                    x = (imagePt.x * scaleX).toFloat(),
-                    y = (imagePt.y * scaleY).toFloat(),
-                )
-
-                val detectionRadiusPx = max(8f, size.minDimension * 0.030f)
-                val ballFontSp = with(density) { (detectionRadiusPx * 0.95f).toSp() }
-                val handleLabelSp = with(density) { 10.dp.toSp() }
-
-                fun DrawScope.drawFramingScene() {
-                    // 1. Camera sensor backdrop (draw real photo if imported, else schematic reticle)
-                    drawRect(color = ViewfinderBackdropColor)
-                    if (sourceImageBitmap != null) {
-                        drawImage(
-                            image = sourceImageBitmap,
-                            dstSize = IntSize(
-                                width = size.width.roundToInt().coerceAtLeast(1),
-                                height = size.height.roundToInt().coerceAtLeast(1),
-                            ),
-                        )
-                    } else {
-                        drawFramingGuideReticle(
-                            isAcceptable = qualityReport.isAcceptable,
-                            textMeasurer = textMeasurer,
-                            labelFontSp = handleLabelSp,
-                        )
+                        .filter { (_, dist) -> dist <= ballHitRadius }
+                        .minByOrNull { (_, dist) -> dist }
+                        ?.first
+                    ballDrag.candidateId = hitBall?.id
+                    latestOnDraggedCandidateChanged(hitBall?.id)
+                    if (hitBall != null) {
+                        latestOnSelectBallCandidate(hitBall.id)
                     }
+                },
+                onBackgroundDrag = drag@{ change, dragImagePx ->
+                    val ballId = ballDrag.candidateId ?: return@drag
+                    change.consume()
+                    val prev = latestCandidates.firstOrNull { it.id == ballId } ?: return@drag
+                    latestOnMoveBallCandidate(
+                        ballId,
+                        Vec2(
+                            x = (prev.imageCenterPx.x + dragImagePx.x).coerceIn(0.0, latestFrameW.toDouble()),
+                            y = (prev.imageCenterPx.y + dragImagePx.y).coerceIn(0.0, latestFrameH.toDouble()),
+                        ),
+                    )
+                },
+                onBackgroundDragEnd = {
+                    ballDrag.candidateId = null
+                    latestOnDraggedCandidateChanged(null)
+                },
+                drawSceneExtras = { toCanvas ->
+                    val detectionRadiusPx = max(8f, size.minDimension * 0.030f)
+                    val ballFontSp = (detectionRadiusPx * 0.95f).toSp()
 
-                    // 2. Table surface quadrilateral connecting HL, FL, FR, HR
-                    if (quadCornersPx.size == 4) {
-                        val pts = quadCornersPx.map(::toCanvas)
-                        val quadPath = Path().apply {
-                            moveTo(pts[0].x, pts[0].y)
-                            lineTo(pts[1].x, pts[1].y)
-                            lineTo(pts[2].x, pts[2].y)
-                            lineTo(pts[3].x, pts[3].y)
-                            close()
-                        }
-                        drawPath(
-                            path = quadPath,
-                            color = if (sourceImageBitmap != null) Color(0x18137547) else Color(0x52137547),
-                        )
-                        drawPath(
-                            path = quadPath,
-                            color = if (isQuadGeometryInvalid) ErrorRedColor else GuideCyanColor,
-                            style = Stroke(
-                                width = 3.5f,
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round,
-                            ),
-                        )
-
-                        // Until the first corner drag, name what the box's sides follow.
-                        if (!TableBoxGuideSession.hasDraggedCorner && !isQuadGeometryInvalid) {
-                            drawSideAlignmentLabel(
-                                quadCanvasPts = pts,
-                                textMeasurer = textMeasurer,
-                                fontSizeSp = handleLabelSp,
-                            )
-                        }
-
-                        // Project table head string and centre line onto the angled view when valid
-                        if (cornerHomography != null) {
-                            drawProjectedTableGuides(
-                                homography = cornerHomography,
-                                photo = photo,
-                                toCanvas = ::toCanvas,
-                            )
-                        }
-
-                        // Corner marks: short ticks along both cushion noses meeting at each corner
-                        for (index in pts.indices) {
-                            drawCushionCornerMark(
-                                corner = pts[index],
-                                towardPrevious = pts[(index + 3) % 4],
-                                towardNext = pts[(index + 1) % 4],
-                                color = if (cornerNeedsReview(index)) WarningAmberColor else Color.White,
-                                dashed = cornerNeedsReview(index),
-                            )
-                        }
-                    }
-
-                    // 3. Simulated glare spots indicator when glare exceeds threshold
+                    // Simulated glare spots indicator when glare exceeds threshold
                     if (qualityReport.glareFraction > PhotoCaptureEvaluator.MAX_GLARE_FRACTION) {
                         val glareCenter = Offset(size.width * 0.56f, size.height * 0.42f)
                         drawCircle(
@@ -2178,7 +2310,7 @@ private fun InteractiveFramingGuideCard(
                         )
                     }
 
-                    // 4. Detected balls in image space
+                    // Detected balls in image space
                     for (candidate in photo.rawDetections) {
                         val center = toCanvas(candidate.imageCenterPx)
                         val match = candidateLookup[candidate.id]
@@ -2197,60 +2329,12 @@ private fun InteractiveFramingGuideCard(
                             fontSizeSp = ballFontSp,
                         )
                     }
-
-                    // 5. Draggable corner handles (HL, FL, FR, HR)
-                    quadCornersPx.forEachIndexed { index, cornerPx ->
-                        val label = CORNER_LABELS.getOrElse(index) { "C$index" }
-                        val center = toCanvas(cornerPx)
-                        val isActive = activeCornerIndex == index
-                        val handleColor = if (isActive) WarningAmberColor else GuideCyanColor
-                        drawCircle(
-                            color = handleColor.copy(alpha = if (isActive) 0.34f else 0.20f),
-                            radius = if (isActive) 22f else 17f,
-                            center = center,
-                        )
-                        drawCircle(
-                            color = handleColor,
-                            radius = if (isActive) 10f else 8f,
-                            center = center,
-                        )
-                        drawCircle(
-                            color = ViewfinderBackdropColor,
-                            radius = 3.5f,
-                            center = center,
-                        )
-                        val tagLayout = textMeasurer.measure(
-                            text = label,
-                            style = TextStyle(
-                                color = handleColor,
-                                fontSize = handleLabelSp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                        )
-                        val tagX = (center.x + 12f).coerceIn(
-                            4f,
-                            (size.width - tagLayout.size.width - 4f).coerceAtLeast(4f),
-                        )
-                        val tagY = (center.y - tagLayout.size.height - 8f).coerceIn(
-                            4f,
-                            (size.height - tagLayout.size.height - 4f).coerceAtLeast(4f),
-                        )
-                        drawText(
-                            textLayoutResult = tagLayout,
-                            topLeft = Offset(tagX, tagY),
-                        )
-                    }
-                }
-
-                drawFramingScene()
-
-                // Floating magnifying glass loupe when dragging either a table corner or a ball
-                val loupeTarget: Triple<Offset, String, Color>? = when {
-                    activeCornerIndex != null && activeCornerIndex in quadCornersPx.indices -> {
-                        val label = CORNER_LABELS.getOrElse(activeCornerIndex) { "C$activeCornerIndex" }
-                        Triple(toCanvas(quadCornersPx[activeCornerIndex]), "$label · where cushion edges cross", WarningAmberColor)
-                    }
-                    draggedCandidateId != null -> {
+                },
+                extraLoupeTarget = { toCanvas ->
+                    // Floating magnifying glass loupe when dragging a ball
+                    if (draggedCandidateId == null) {
+                        null
+                    } else {
                         val draggedCand = photo.rawDetections.firstOrNull { it.id == draggedCandidateId }
                         draggedCand?.let { cand ->
                             val num = candidateLookup[cand.id]?.second
@@ -2259,37 +2343,11 @@ private fun InteractiveFramingGuideCard(
                                 0 -> "Cue Ball"
                                 else -> "Ball #$num"
                             }
-                            Triple(toCanvas(cand.imageCenterPx), label, GuideCyanColor)
+                            QuadEditorLoupeTarget(toCanvas(cand.imageCenterPx), label, GuideCyanColor)
                         }
                     }
-                    else -> null
-                }
-
-                if (loupeTarget != null) {
-                    val (focusPos, badge, accent) = loupeTarget
-                    val loupeR = minOf(with(density) { 56.dp.toPx() }, size.minDimension * 0.25f)
-                    val clearance = with(density) { 42.dp.toPx() }
-                    val loupeCenter = computeLoupeCenter(
-                        targetCanvasPos = focusPos,
-                        canvasSize = size,
-                        loupeRadiusPx = loupeR,
-                        fingerClearancePx = clearance,
-                    )
-                    drawPrecisionLoupe(
-                        focusCanvasPos = focusPos,
-                        loupeCenter = loupeCenter,
-                        loupeRadiusPx = loupeR,
-                        zoom = 2.5f,
-                        accentColor = accent,
-                        badgeLabel = badge,
-                        showCenterRedDot = true,
-                        showCrosshair = true,
-                        textMeasurer = textMeasurer,
-                        labelFontSp = handleLabelSp,
-                        drawZoomedScene = { drawFramingScene() },
-                    )
-                }
-            }
+                },
+            )
 
             if (isQuadGeometryInvalid) {
                 Text(
@@ -2491,13 +2549,11 @@ private const val TABLE_BOX_TIP =
         "Use the magnifier while you drag. The short bright ticks mark the pocket mouths and should sit on " +
         "the ends of the cushions."
 
-private const val TABLE_BOX_SIDE_LABEL = "along the cushion's front edge"
-
-private val DiagramClothColor = Color(0xFF137547)
+internal val DiagramClothColor = Color(0xFF137547)
 private val DiagramCushionColor = Color(0xFF1C9A5E)
 
 /** In-memory state of the table-box guide for this app session. */
-private object TableBoxGuideSession {
+internal object TableBoxGuideSession {
     /** True once the player has hidden the guide. */
     var collapsed by mutableStateOf(false)
 
@@ -2510,7 +2566,7 @@ private object TableBoxGuideSession {
  * diagram of one corner. The header row (at least 48 dp tall) shows or hides the explanation.
  */
 @Composable
-private fun TableBoxGuide(expanded: Boolean, onToggle: () -> Unit) {
+internal fun TableBoxGuide(expanded: Boolean, onToggle: () -> Unit) {
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val labelSp = with(density) { 11.dp.toSp() }
@@ -2653,145 +2709,6 @@ private fun DrawScope.drawTableBoxCornerDiagram(textMeasurer: TextMeasurer, labe
             strokeWidth = 1.2f,
         )
         drawText(layout, topLeft = Offset(labelX, rowY - layout.size.height / 2f))
-    }
-}
-
-/**
- * Labels the longest side of the box on the photo so the player sees that the sides, not just the
- * corners, are what to line up.
- */
-private fun DrawScope.drawSideAlignmentLabel(
-    quadCanvasPts: List<Offset>,
-    textMeasurer: TextMeasurer,
-    fontSizeSp: TextUnit,
-) {
-    if (quadCanvasPts.size != 4) return
-    val side = quadCanvasPts.indices.maxByOrNull { i ->
-        val a = quadCanvasPts[i]
-        val b = quadCanvasPts[(i + 1) % 4]
-        hypot(b.x - a.x, b.y - a.y)
-    } ?: return
-    val a = quadCanvasPts[side]
-    val b = quadCanvasPts[(side + 1) % 4]
-    val mid = Offset((a.x + b.x) / 2f, (a.y + b.y) / 2f)
-    val centroid = Offset(quadCanvasPts.map { it.x }.average().toFloat(), quadCanvasPts.map { it.y }.average().toFloat())
-    val towardInside = Offset(centroid.x - mid.x, centroid.y - mid.y)
-    val len = hypot(towardInside.x, towardInside.y).coerceAtLeast(1f)
-    val layout = textMeasurer.measure(
-        text = TABLE_BOX_SIDE_LABEL,
-        style = TextStyle(color = GuideCyanColor, fontSize = fontSizeSp, fontWeight = FontWeight.SemiBold),
-    )
-    val pad = 4f
-    val anchor = Offset(mid.x + towardInside.x / len * 18f, mid.y + towardInside.y / len * 18f)
-    val left = (anchor.x - layout.size.width / 2f)
-        .coerceIn(pad, (size.width - layout.size.width - pad).coerceAtLeast(pad))
-    val top = (anchor.y - layout.size.height / 2f)
-        .coerceIn(pad, (size.height - layout.size.height - pad).coerceAtLeast(pad))
-    drawRoundRect(
-        color = ViewfinderBackdropColor.copy(alpha = 0.72f),
-        topLeft = Offset(left - pad, top - pad / 2f),
-        size = Size(layout.size.width + 2 * pad, layout.size.height + pad),
-        cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f),
-    )
-    drawText(layout, topLeft = Offset(left, top))
-}
-
-/**
- * Draws an L-shaped mark at a table [corner]: two short ticks running along the cushion noses
- * towards the neighbouring corners, so the player can see which two edges the corner joins.
- */
-private fun DrawScope.drawCushionCornerMark(
-    corner: Offset,
-    towardPrevious: Offset,
-    towardNext: Offset,
-    color: Color,
-    dashed: Boolean,
-) {
-    val maxTick = 28.dp.toPx()
-    for (target in listOf(towardPrevious, towardNext)) {
-        val dx = target.x - corner.x
-        val dy = target.y - corner.y
-        val length = hypot(dx, dy)
-        if (length < 1f) continue
-        val tick = minOf(maxTick, 0.16f * length)
-        drawLine(
-            color = color,
-            start = corner,
-            end = Offset(corner.x + dx / length * tick, corner.y + dy / length * tick),
-            strokeWidth = 3.5f,
-            cap = StrokeCap.Round,
-            pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f) else null,
-        )
-    }
-}
-
-private fun DrawScope.drawProjectedTableGuides(
-    homography: PerspectiveHomography,
-    photo: CapturedTablePhoto,
-    toCanvas: (Vec2) -> Offset,
-) {
-    fun safeProject(tablePt: Vec2): Offset? {
-        val img = homography.tableClothToImage(tablePt)
-        if (!img.x.isFinite() || !img.y.isFinite()) return null
-        if (abs(img.x) > 1e5 || abs(img.y) > 1e5) return null
-        return toCanvas(img)
-    }
-
-    val table = photo.tableSpec
-    val headStart = safeProject(Vec2(table.lengthMeters * 0.25, 0.0))
-    val headEnd = safeProject(Vec2(table.lengthMeters * 0.25, table.widthMeters))
-    if (headStart != null && headEnd != null) {
-        drawLine(
-            color = Color(0x66E2E8F0),
-            start = headStart,
-            end = headEnd,
-            strokeWidth = 1.4f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f),
-        )
-    }
-
-    val sideStart = safeProject(Vec2(table.lengthMeters * 0.5, 0.0))
-    val sideEnd = safeProject(Vec2(table.lengthMeters * 0.5, table.widthMeters))
-    if (sideStart != null && sideEnd != null) {
-        drawLine(
-            color = Color(0x44E2E8F0),
-            start = sideStart,
-            end = sideEnd,
-            strokeWidth = 1.2f,
-        )
-    }
-
-    val footSpot = safeProject(table.footSpot())
-    if (footSpot != null) {
-        drawCircle(
-            color = Color(0x88E2E8F0),
-            radius = 3.5f,
-            center = footSpot,
-        )
-    }
-
-    // Pocket mouths: a bright tick at each jaw tip and a thin line across the mouth, so the box can be
-    // checked against the cushion ends in the photo.
-    val tickHalf = 7.dp.toPx()
-    for (pocket in table.pockets) {
-        val a = safeProject(pocket.jawTipA) ?: continue
-        val b = safeProject(pocket.jawTipB) ?: continue
-        drawLine(color = Color(0x99FDE68A), start = a, end = b, strokeWidth = 1.2f)
-        val dx = b.x - a.x
-        val dy = b.y - a.y
-        val length = hypot(dx, dy)
-        if (length < 1f) continue
-        val nx = -dy / length * tickHalf
-        val ny = dx / length * tickHalf
-        for (tip in listOf(a, b)) {
-            drawLine(
-                color = Color(0xFFFDE68A),
-                start = Offset(tip.x - nx, tip.y - ny),
-                end = Offset(tip.x + nx, tip.y + ny),
-                strokeWidth = 3f,
-                cap = StrokeCap.Round,
-            )
-        }
     }
 }
 
@@ -2950,6 +2867,82 @@ private fun DrawScope.drawImageSpaceBall(
         style = Stroke(width = 1.2f),
     )
 }
+
+/**
+ * The expected balls the photo did not show, each with the question "Not found — still on the table?" and three answers,
+ * Keep at last position, It was potted and Off the table. Every answer is a tap of at least 48 dp; the chips wrap on a
+ * narrow screen. The last two both take the ball off the table; they differ in what the foul check starts from.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun MissingBallsCard(
+    missingBalls: List<Ball>,
+    choices: Map<Int, MissingBallChoice>,
+    onChoose: (ballNumber: Int, choice: MissingBallChoice) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, WarningAmberColor.copy(alpha = 0.55f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Card),
+        ) {
+            missingBalls.forEach { ball ->
+                key(ball.number) {
+                    val name = if (ball.isCueBall) "Cue ball" else "Ball #${ball.number}"
+                    val choice = choices[ball.number]
+                    Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
+                        Text(
+                            text = "$name: $MISSING_BALL_QUESTION",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
+                            verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
+                        ) {
+                            listOf(
+                                MissingBallChoice.KEEP to KEEP_MISSING_BALL_TEXT,
+                                MissingBallChoice.POTTED to POTTED_MISSING_BALL_TEXT,
+                                MissingBallChoice.OFF_TABLE to OFF_TABLE_MISSING_BALL_TEXT,
+                            ).forEach { (option, label) ->
+                                FilterChip(
+                                    selected = choice == option,
+                                    onClick = { onChoose(ball.number, option) },
+                                    modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (missingBalls.any { it.number !in choices }) {
+                Text(
+                    text = "Choose for each ball before using this table.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** The answer that keeps an expected ball the photo did not show where it was. */
+internal const val KEEP_MISSING_BALL_TEXT: String = "Keep at last position"
+
+/** The answer that takes an expected ball the photo did not show off the table because it went into a pocket. */
+internal const val POTTED_MISSING_BALL_TEXT: String = "It was potted"
+
+/** The answer that takes an expected ball the photo did not show off the table because it left the table. */
+internal const val OFF_TABLE_MISSING_BALL_TEXT: String = "Off the table"
 
 @Composable
 private fun RectificationAndIdentityCard(

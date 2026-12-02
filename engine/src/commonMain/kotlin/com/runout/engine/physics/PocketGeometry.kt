@@ -1,187 +1,258 @@
 package com.runout.engine.physics
 
 import com.runout.engine.math.Vec2
+import com.runout.engine.model.ClothParams
 import com.runout.engine.model.PocketKind
-import com.runout.engine.model.PocketPreset
 import com.runout.engine.model.PocketSpec
+import com.runout.engine.model.TableSpec
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * What the geometry of a real pocket ([PocketSpec]: two jaw tips, the mouth between them, the hole behind the nose
- * line) says about a ball heading for it. Pure functions, SI units.
+ * What the geometry of a real pocket ([PocketSpec]: two jaw tips, the mouth between them, the facings, the shelf and
+ * the fall edge) says about a ball heading for it. Pure functions, SI units.
  *
- * A ball drops when its centre passes between the jaw tips keeping a clearance of `jawTolerance * R` from each
- * ([entryWindow]); the tolerance depends on how fast it arrives ([jawTolerance]). The cushion noses are straight and
- * end at the tips, so a straight path that clears both tips by `R` also clears both cushions.
+ * - **The pocket itself.** Each jaw tip starts a facing ([facing]), a straight wall that runs back at the facing angle
+ *   until it meets the fall edge, an arc of radius [PocketSpec.holeRadiusMeters] around [PocketSpec.holeCenter] whose
+ *   nearest point lies on the pocket's axis at the shelf depth behind the mouth. The slate between the mouth, the
+ *   facings and the arc is the shelf, part of the playing surface ([PlayingSurface]). A ball drops when its centre
+ *   passes the fall edge ([isPastFallEdge]), at any speed.
+ * - **Straight entry.** [entryWindow] gives the lines from a ball that reach the fall edge without touching a facing
+ *   or a jaw tip, and [aimPoint] where to send the ball. The whole set of directions that pot a ball, with the
+ *   rebounds off the jaws and the speed it arrives at, is [PocketEntry.window].
  */
 object PocketGeometry {
+    /**
+     * Width of the cloth-covered cushion behind a facing, 2 in: the WPA allows 1 7/8 to 2 in and Alciatore's pocket
+     * proof (technical proof B.15) uses 2 in. It sets the facing's full length, `c / sin(alpha)` ([facingLength]).
+     */
+    const val CUSHION_WIDTH_METERS: Double = 0.0508
+
+    /**
+     * Restitution of a ball meeting a facing, as a multiple of the table's cushion restitution
+     * ([ClothParams.cushionRestitutionEc]). No source measures facings. Their rubber is thinner and somewhat harder
+     * than a cushion's, which argues for a restitution at or a little above the cushion's by an amount nothing yet
+     * sizes, so this starts equal to it: `1.0`, an estimate. Friction is the cushion's, since the same cloth covers
+     * both ([facingContactCloth]).
+     */
+    const val FACING_RESTITUTION_RATIO: Double = 1.0
+
+    /** The cloth and cushion parameters a facing contact uses on a table with [cloth]: see [FACING_RESTITUTION_RATIO]. */
+    fun facingContactCloth(cloth: ClothParams): ClothParams =
+        if (FACING_RESTITUTION_RATIO == 1.0) {
+            cloth
+        } else {
+            cloth.copy(
+                cushionRestitutionEc = (cloth.cushionRestitutionEc * FACING_RESTITUTION_RATIO)
+                    .coerceIn(ClothParams.MIN_CUSHION_RESTITUTION_EC, ClothParams.MAX_CUSHION_RESTITUTION_EC),
+            )
+        }
+
     /** Arrival speed assumed by callers that have no speed of their own (position maps, pocket counts), m/s. */
     const val NOMINAL_ARRIVAL_SPEED_MPS: Double = 1.5
 
     /**
-     * The directions from a ball centre that carry it into a pocket.
-     *
-     * [limitA] and [limitB] are the inner tangents from the ball centre to circles of radius `jawTolerance * R`
-     * around [PocketSpec.jawTipA] and [PocketSpec.jawTipB]; every direction between them passes both tips with at
-     * least that clearance. [bisector] lies halfway between them and [halfAngleRadians] is half the angle they span.
-     * [isOpen] is false when the limits cross (no direction clears both tips), when the ball is inside a clearance
-     * circle, or when it is not in front of the mouth; [halfAngleRadians] is then `0.0`.
+     * The straight lines from a ball of radius [ballRadius] at [ballCenter] into [pocket]: the directions in which its
+     * centre reaches the fall edge before the ball touches a facing or a jaw tip. Measured from the direction to the
+     * centre of the fall edge ([PocketSpec.holeCenter]), they are the directions that meet the fall-edge circle between
+     * the lines to the two jaw tips ([PocketEntry.mouthSpan]), less the directions that come within `R` of either tip
+     * and those that cross either facing's wall (the line `R` in front of the facing) outside the fall edge. Closed
+     * when no line clears the jaws, and for a ball whose centre has passed the fall edge. Pure geometry: whether the
+     * ball still has the speed to get there, and the lines that go in off a facing, are in [PocketEntry.window].
      */
-    data class EntryWindow(
-        val isOpen: Boolean,
-        val limitA: Vec2,
-        val limitB: Vec2,
-        val bisector: Vec2,
-        val halfAngleRadians: Double,
-    )
+    fun entryWindow(ballCenter: Vec2, pocket: PocketSpec, ballRadius: Double): EntryWindow {
+        val toHole = pocket.holeCenter - ballCenter
+        val holeDistance = toHole.length()
+        val base = if (holeDistance > 1e-12) toHole / holeDistance else pocket.axisIntoPocket
+        val holeRadius = pocket.holeRadiusMeters
+        if (holeDistance <= holeRadius) return EntryWindow(base, emptyList())
+        val reach = asin(holeRadius / holeDistance)
+        // Only lines between the jaw tips enter the mouth; the others meet a cushion first.
+        val span = PocketEntry.mouthSpan(ballCenter, pocket).arcs.firstOrNull() ?: return EntryWindow(base, emptyList())
+        var arcs = listOf(EntryWindow.Arc(maxOf(-reach, span.lo), minOf(reach, span.hi)))
+        if (arcs[0].hi <= arcs[0].lo) return EntryWindow(base, emptyList())
+        for (tip in arrayOf(pocket.jawTipA, pocket.jawTipB)) {
+            val toTip = tip - ballCenter
+            val tipDistance = toTip.length()
+            val angle = base.angleTo(toTip)
+            val half = if (tipDistance <= ballRadius) 0.5 * PI else asin(ballRadius / tipDistance)
+            arcs = EntryWindow.subtract(arcs, angle - half, angle + half)
 
-    /** Window of directions from [ballCenter] into [pocket] for a ball of radius [ballRadius]; see [EntryWindow]. */
-    fun entryWindow(
-        ballCenter: Vec2,
-        pocket: PocketSpec,
-        ballRadius: Double,
-        jawTolerance: Double = 1.0,
-    ): EntryWindow {
-        val toA = pocket.jawTipA - ballCenter
-        val toB = pocket.jawTipB - ballCenter
-        val dA = toA.length()
-        val dB = toB.length()
-        val towardMouth = (pocket.mouthCenter - ballCenter).normalized()
-        val inFront = (ballCenter - pocket.mouthCenter).dot(pocket.axisIntoPocket) < 0.0
-        if (dA < 1e-12 || dB < 1e-12) return EntryWindow(false, towardMouth, towardMouth, towardMouth, 0.0)
-        val dirA = toA / dA
-        val dirB = toB / dB
-        val span = dirA.angleTo(dirB)
-        val sign = if (span >= 0.0) 1.0 else -1.0
-        val clearance = jawTolerance.coerceAtLeast(0.0) * ballRadius
-        if (!inFront || clearance >= dA || clearance >= dB) {
-            return EntryWindow(false, dirA, dirB, dirA.rotate(span * 0.5), 0.0)
+            // The facing's wall: the part of the line R in front of it that lies outside the fall edge.
+            val facing = facing(pocket, tip)
+            if (facing.lengthMeters <= 0.0) continue
+            val n = facing.inwardNormal
+            val wallStart = facing.tip + n * ballRadius
+            if ((ballCenter - wallStart).dot(n) <= 0.0) continue
+            val wallLength = wallOutsideFallEdge(wallStart, facing.direction, facing.lengthMeters, pocket)
+            if (wallLength <= 0.0) continue
+            val a = base.angleTo(wallStart - ballCenter)
+            val b = base.angleTo(wallStart + facing.direction * wallLength - ballCenter)
+            arcs = EntryWindow.subtract(arcs, minOf(a, b), maxOf(a, b))
         }
-        val shrinkA = asin(clearance / dA)
-        val shrinkB = asin(clearance / dB)
-        val limitA = dirA.rotate(sign * shrinkA)
-        val limitB = dirB.rotate(-sign * shrinkB)
-        val width = abs(span) - shrinkA - shrinkB
-        val bisector = limitA.rotate(sign * width * 0.5)
-        return EntryWindow(
-            isOpen = width > 0.0,
-            limitA = limitA,
-            limitB = limitB,
-            bisector = bisector,
-            halfAngleRadians = (width * 0.5).coerceAtLeast(0.0),
-        )
+        return EntryWindow(base, arcs)
     }
 
     /**
-     * Where to send a ball at [ballCenter] into [pocket]: the point where the bisector of its [entryWindow] crosses the
-     * mouth line. On the pocket's axis that is [PocketSpec.mouthCenter]; the shallower the approach, the farther it
-     * moves from the near jaw. The window is taken at [jawTolerance] if it is open there, else at the pocket's slow
-     * tolerance; when even that is closed the answer is [PocketSpec.mouthCenter].
+     * Length of the wall from [start] along unit [direction] (at most [length]) before it enters [pocket]'s fall-edge
+     * circle; `0.0` when it starts inside it.
+     */
+    private fun wallOutsideFallEdge(start: Vec2, direction: Vec2, length: Double, pocket: PocketSpec): Double {
+        val rel = pocket.holeCenter - start
+        val r = pocket.holeRadiusMeters
+        val c = rel.lengthSquared() - r * r
+        if (c <= 0.0) return 0.0
+        val b = rel.dot(direction)
+        val disc = b * b - c
+        if (b <= 0.0 || disc < 0.0) return length
+        return minOf(length, b - sqrt(disc))
+    }
+
+    /**
+     * Where to send a ball at [ballCenter] into [pocket]: the point where the middle of its aim window
+     * ([PocketEntry.aimWindow]: the lines that pass both jaw tips by a ball radius, or for a ball close to a rail, on
+     * [table] or with [windows], the lines that go in off the jaws) crosses the mouth line. Failing those, the middle
+     * of the mouth as seen from the ball ([PocketEntry.mouthSpan]), and [PocketSpec.mouthCenter] when even that is
+     * closed.
      */
     fun aimPoint(
         ballCenter: Vec2,
         pocket: PocketSpec,
         ballRadius: Double,
-        jawTolerance: Double = 1.0,
-    ): Vec2 {
-        var window = entryWindow(ballCenter, pocket, ballRadius, jawTolerance)
-        if (!window.isOpen) window = entryWindow(ballCenter, pocket, ballRadius, pocket.jawToleranceSlow)
-        if (!window.isOpen) return pocket.mouthCenter
-        return rayLineIntersection(ballCenter, window.bisector, pocket.jawTipA, pocket.jawTipB) ?: pocket.mouthCenter
+        table: TableSpec? = null,
+        windows: PocketEntry.Cache? = null,
+    ): Vec2 = aimPointThrough(ballCenter, pocket, PocketEntry.aimWindow(ballCenter, pocket, ballRadius, table, windows))
+
+    /** The point where the middle of [window] (from [ballCenter]) crosses [pocket]'s mouth line; see [aimPoint]. */
+    internal fun aimPointThrough(ballCenter: Vec2, pocket: PocketSpec, window: EntryWindow): Vec2 {
+        val through = if (window.isOpen) window else PocketEntry.mouthSpan(ballCenter, pocket)
+        if (!through.isOpen) return pocket.mouthCenter
+        return rayLineIntersection(ballCenter, through.bisector, pocket.jawTipA, pocket.jawTipB) ?: pocket.mouthCenter
     }
 
     /**
-     * Clearance, as a fraction of the ball radius, that a ball arriving at [arrivalSpeedMps] must keep from each jaw
-     * tip of [pocket] to drop: [PocketSpec.jawToleranceSlow] at or below [PocketPreset.SLOW_ARRIVAL_SPEED_MPS],
-     * [PocketSpec.jawToleranceFast] at or above [PocketPreset.FAST_ARRIVAL_SPEED_MPS], linear in between.
+     * Whether a ball centred at [point] is already in [pocket]: its centre has passed the fall edge ([isPastFallEdge]).
+     * A ball resting on the shelf, between the mouth and the fall edge, is on the table. [ballRadius] does not enter,
+     * since the rule looks at the centre alone; it is kept so that existing callers read the same.
      */
-    fun jawTolerance(pocket: PocketSpec, arrivalSpeedMps: Double): Double {
-        val slow = PocketPreset.SLOW_ARRIVAL_SPEED_MPS
-        val fast = PocketPreset.FAST_ARRIVAL_SPEED_MPS
-        val f = ((arrivalSpeedMps - slow) / (fast - slow)).coerceIn(0.0, 1.0)
-        return pocket.jawToleranceSlow + f * (pocket.jawToleranceFast - pocket.jawToleranceSlow)
+    @Suppress("UNUSED_PARAMETER")
+    fun containsRestingBall(point: Vec2, pocket: PocketSpec, ballRadius: Double): Boolean =
+        isPastFallEdge(point, pocket) || isPastOpenBack(point, pocket)
+
+    /**
+     * Whether a ball centred at [point] has dropped into [pocket]: its centre lies within [PocketSpec.holeRadiusMeters]
+     * of [PocketSpec.holeCenter], past the fall edge. There is no speed test. Once its centre is over the edge a ball
+     * has no slate under its centre of mass, and gravity's torque about the edge only turns it farther out, so speed
+     * decides how it goes over (pivoting or flying), not whether. A ball that has passed the edge is potted even if it
+     * would still touch a facing before it falls clear: the same simplification as Alciatore's pocket proofs, which end
+     * every pocketed path at the rim. See `docs/research/physics.md` (The drop rule).
+     */
+    fun isPastFallEdge(point: Vec2, pocket: PocketSpec): Boolean {
+        val r = pocket.holeRadiusMeters
+        return point.distanceSquaredTo(pocket.holeCenter) <= r * r
     }
 
     /**
-     * The line a ball's centre crosses when it enters [pocket]: the mouth itself for a corner pocket (its middle part
-     * lies on the cloth); for a side pocket the mouth moved toward the table by [ballRadius], because the centre of a
-     * ball cannot get closer than `R` to the nose line except inside the mouth.
+     * Whether [point] lies behind the back of [pocket]'s shelf in a pocket whose facings do not reach the fall edge
+     * (only a custom pocket whose facings do not close in can be like that): between the facings and past the line
+     * joining their ends. Always false when both facings end on the fall edge, as they do for every preset cut.
      */
-    fun captureLine(pocket: PocketSpec, ballRadius: Double): Pair<Vec2, Vec2> = when (pocket.kind) {
-        PocketKind.CORNER -> pocket.jawTipA to pocket.jawTipB
-        PocketKind.SIDE -> {
-            val shift = pocket.axisIntoPocket * -ballRadius
-            (pocket.jawTipA + shift) to (pocket.jawTipB + shift)
-        }
+    internal fun isPastOpenBack(point: Vec2, pocket: PocketSpec): Boolean {
+        val a = facing(pocket, pocket.jawTipA)
+        val b = facing(pocket, pocket.jawTipB)
+        if (a.reachesFallEdge && b.reachesFallEdge) return false
+        if ((point - a.tip).dot(a.inwardNormal) < 0.0 || (point - b.tip).dot(b.inwardNormal) < 0.0) return false
+        return (point - a.end).dot(openBackNormal(pocket, a, b)) > 0.0
     }
 
-    /** Distance from [point] to [tip] measured along the ray from [point] in [direction]: its closest approach. */
-    fun rayClearance(point: Vec2, direction: Vec2, tip: Vec2): Double {
-        val d = direction.normalized()
-        val toTip = tip - point
-        return if (toTip.dot(d) <= 0.0) toTip.length() else abs(toTip.cross(d))
+    /** Unit normal of the line joining the ends of facings [a] and [b] of [pocket], pointing into the pocket. */
+    internal fun openBackNormal(pocket: PocketSpec, a: Facing, b: Facing): Vec2 {
+        val chord = b.end - a.end
+        val back = Vec2(-chord.y, chord.x).normalized()
+        return if (back.dot(pocket.axisIntoPocket) < 0.0) -back else back
     }
 
-    /** Whether a ball at [point] moving along [direction] passes both jaw tips of [pocket] by `tolerance * R`. */
-    fun clearsJaws(point: Vec2, direction: Vec2, pocket: PocketSpec, ballRadius: Double, tolerance: Double): Boolean {
-        val needed = tolerance * ballRadius
-        return rayClearance(point, direction, pocket.jawTipA) >= needed &&
-            rayClearance(point, direction, pocket.jawTipB) >= needed
-    }
-
-    /** Result of [captureOnSegment]: the pocket entered, where the centre crossed its capture line, and whether it dropped. */
-    data class Capture(
-        val pocket: PocketSpec,
-        val point: Vec2,
-        val fraction: Double,
-        val potted: Boolean,
+    /**
+     * One jaw facing of a pocket: the wall from the jaw [tip] along [direction] to [end], where it meets the fall edge,
+     * [lengthMeters] long. [inwardNormal] points from the facing into the mouth. [reachesFallEdge] is false only when
+     * the facing never meets the fall-edge arc (a custom pocket whose facings do not close in); it then runs the full
+     * [facingLength].
+     */
+    data class Facing(
+        val tip: Vec2,
+        val end: Vec2,
+        val direction: Vec2,
+        val inwardNormal: Vec2,
+        val lengthMeters: Double,
+        val reachesFallEdge: Boolean = true,
     )
 
     /**
-     * First pocket whose capture line ([captureLine]) a ball centre moving straight from [start] to [end] crosses on
-     * its way in. The ball drops if its line clears both jaw tips by [jawTolerance] at [arrivalSpeedMps]; otherwise
-     * it is a jaw hit ([Capture.potted] false). `null` if the segment enters no pocket.
+     * The facing that starts at [tip], one of [pocket]'s jaw tips. It leaves the tip at [PocketSpec.facingAngleRad]
+     * from the cushion nose, measured through the cushion, and ends where it first meets the fall-edge arc. For every
+     * preset cut that is short of the back of the cushion ([facingLength]): about 65 mm along an 82.5 mm facing for a
+     * Tournament corner, for example.
      */
-    fun captureOnSegment(
-        start: Vec2,
-        end: Vec2,
-        pockets: List<PocketSpec>,
-        ballRadius: Double,
-        arrivalSpeedMps: Double = NOMINAL_ARRIVAL_SPEED_MPS,
-    ): Capture? {
-        val seg = end - start
-        if (seg.lengthSquared() < 1e-24) {
-            val inside = pockets.firstOrNull { containsRestingBall(start, it, ballRadius) } ?: return null
-            return Capture(inside, start, 0.0, true)
+    fun facing(pocket: PocketSpec, tip: Vec2): Facing {
+        val noseAway = noseAwayFromPocket(pocket, tip)
+        var outward = Vec2(-noseAway.y, noseAway.x)
+        if (outward.dot(pocket.axisIntoPocket) < 0.0) outward = -outward
+        val f = pocket.facingAngleRad
+        val direction = noseAway * cos(f) + outward * sin(f)
+        val normal = facingNormal(pocket, tip)
+        // First point of the ray tip + s * direction on the fall-edge circle: s^2 + 2 b s + c = 0.
+        val w = tip - pocket.holeCenter
+        val r = pocket.holeRadiusMeters
+        val c = w.lengthSquared() - r * r
+        if (c <= 0.0) return Facing(tip, tip, direction, normal, 0.0)
+        val b = w.dot(direction)
+        val disc = b * b - c
+        val s = if (disc >= 0.0) -b - sqrt(disc) else -1.0
+        if (s < 0.0) {
+            val full = facingLength(pocket)
+            return Facing(tip, tip + direction * full, direction, normal, full, reachesFallEdge = false)
         }
-        var best: Capture? = null
-        for (pocket in pockets) {
-            if (seg.dot(pocket.axisIntoPocket) <= 0.0) continue
-            val (a, b) = captureLine(pocket, ballRadius)
-            val t = segmentIntersection(start, end, a, b) ?: continue
-            if (best != null && t >= best.fraction) continue
-            val point = start + seg * t
-            val potted = clearsJaws(point, seg, pocket, ballRadius, jawTolerance(pocket, arrivalSpeedMps))
-            best = Capture(pocket, point, t, potted)
-        }
-        return best
+        return Facing(tip, tip + direction * s, direction, normal, s)
+    }
+
+    /** Angle between a facing of [pocket] and the pocket's axis: `alpha - 135°` for a corner, `alpha - 90°` for a side. */
+    fun facingAngleToAxisRad(pocket: PocketSpec): Double = pocket.facingAngleRad - when (pocket.kind) {
+        PocketKind.CORNER -> 0.75 * PI
+        PocketKind.SIDE -> 0.5 * PI
     }
 
     /**
-     * Whether a ball centred at [point] is already in [pocket]: past its capture line within the width of the mouth,
-     * or over the hole.
+     * Full length of a facing of [pocket], from the tip to the back of a cushion [cushionWidthMeters] wide:
+     * `c / sin(alpha)` (Alciatore, technical proof B.15).
      */
-    fun containsRestingBall(point: Vec2, pocket: PocketSpec, ballRadius: Double): Boolean {
-        if (point.distanceTo(pocket.holeCenter) <= pocket.holeRadiusMeters) return true
-        val (a, b) = captureLine(pocket, ballRadius)
-        val mid = (a + b) * 0.5
-        val across = (b - a).normalized()
-        val past = (point - mid).dot(pocket.axisIntoPocket) > 1e-9
-        val lateral = abs((point - mid).dot(across)) <= pocket.mouthWidthMeters * 0.5
-        return past && lateral
+    fun facingLength(pocket: PocketSpec, cushionWidthMeters: Double = CUSHION_WIDTH_METERS): Double =
+        cushionWidthMeters / sin(pocket.facingAngleRad)
+
+    /**
+     * Width between [pocket]'s facings at the back of a cushion [cushionWidthMeters] wide, `m - 2 l sin(theta)` with
+     * `l` the [facingLength] and `theta` the [facingAngleToAxisRad] (Alciatore, technical proof B.15). Every preset's
+     * is wider than its ball, so a ball cannot wedge between the facings.
+     */
+    fun throatWidth(pocket: PocketSpec, cushionWidthMeters: Double = CUSHION_WIDTH_METERS): Double =
+        pocket.mouthWidthMeters - 2.0 * facingLength(pocket, cushionWidthMeters) * sin(facingAngleToAxisRad(pocket))
+
+    /** The nearest point of [pocket]'s fall edge to the table: on its axis, [PocketSpec.shelfDepthMeters] behind the mouth. */
+    fun fallEdgePoint(pocket: PocketSpec): Vec2 = pocket.mouthCenter + pocket.axisIntoPocket * pocket.shelfDepthMeters
+
+    /**
+     * Unit direction along the cushion nose that ends at [tip], one of [pocket]'s jaw tips, pointing away from the
+     * pocket.
+     */
+    internal fun noseAwayFromPocket(pocket: PocketSpec, tip: Vec2): Vec2 = when (pocket.kind) {
+        PocketKind.SIDE -> (tip - pocket.mouthCenter).normalized()
+        PocketKind.CORNER -> {
+            val corner = pocket.mouthCenter + pocket.axisIntoPocket * (pocket.mouthWidthMeters * 0.5)
+            (tip - corner).normalized()
+        }
     }
 
     /**
@@ -196,29 +267,12 @@ object PocketGeometry {
     }
 
     /**
-     * Distance a ball centre at [from] travels along [direction] before it reaches the capture line of [pocket], or
-     * `null` if it never does.
-     */
-    fun distanceToCaptureLine(from: Vec2, direction: Vec2, pocket: PocketSpec, ballRadius: Double): Double? {
-        val (a, b) = captureLine(pocket, ballRadius)
-        val d = direction.normalized()
-        val p = rayLineIntersection(from, d, a, b) ?: return null
-        return (p - from).dot(d).takeIf { it >= 0.0 }
-    }
-
-    /**
      * Unit normal of the facing that starts at [tip] (one of [pocket]'s jaw tips), pointing out of the cushion into
      * the mouth. The facing leaves the tip at [PocketSpec.facingAngleRad] from the cushion nose, measured through the
      * cushion.
      */
     fun facingNormal(pocket: PocketSpec, tip: Vec2): Vec2 {
-        val noseAway = when (pocket.kind) {
-            PocketKind.SIDE -> (tip - pocket.mouthCenter).normalized()
-            PocketKind.CORNER -> {
-                val corner = pocket.mouthCenter + pocket.axisIntoPocket * (pocket.mouthWidthMeters * 0.5)
-                (tip - corner).normalized()
-            }
-        }
+        val noseAway = noseAwayFromPocket(pocket, tip)
         var outward = Vec2(-noseAway.y, noseAway.x)
         if (outward.dot(pocket.axisIntoPocket) < 0.0) outward = -outward
         val f = pocket.facingAngleRad
@@ -226,18 +280,6 @@ object PocketGeometry {
         var normal = Vec2(-facing.y, facing.x)
         if (normal.dot(pocket.mouthCenter - tip) < 0.0) normal = -normal
         return normal
-    }
-
-    /** Parameter in `[0, 1]` along [p0]-[p1] where it crosses segment [q0]-[q1], or `null`. */
-    private fun segmentIntersection(p0: Vec2, p1: Vec2, q0: Vec2, q1: Vec2): Double? {
-        val r = p1 - p0
-        val s = q1 - q0
-        val denom = r.cross(s)
-        if (abs(denom) < 1e-18) return null
-        val qp = q0 - p0
-        val t = qp.cross(s) / denom
-        val u = qp.cross(r) / denom
-        return if (t in 0.0..1.0 && u in 0.0..1.0) t else null
     }
 
     /** Point where the ray from [origin] along [direction] meets the infinite line through [a] and [b], or `null`. */

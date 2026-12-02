@@ -10,6 +10,7 @@ import com.runout.engine.physics.SpinPhysics.ImpactSpinState
 import com.runout.engine.physics.SpinPhysics.SpinRegimeChange
 import com.runout.engine.physics.TipOffset
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,13 +41,20 @@ class PreImpactSlideLawTest {
 
     @Test
     fun strikeSpinIsFiveHalvesOfTheTipHeightAndNaturalRollSitsAtTwoFifthsOfTheRadius() {
+        fun level(b: Double) = TipOffset(verticalRatio = b, elevationRadians = 0.0)
         for (b in listOf(-0.5, -0.3, -0.1, 0.0, 0.1, 0.25, 0.4, 0.5)) {
-            assertEquals(2.5 * b, SpinPhysics.initialSpinFactorForTip(tip(b)), 1e-12, "b = $b")
+            assertEquals(2.5 * b, SpinPhysics.initialSpinFactorForTip(level(b)), 1e-12, "b = $b")
+            // An elevated cue gives the same spin for less speed across the cloth: k0 = 5/2 (b/R) / cos(theta).
+            for (elevationDeg in listOf(3.0, 10.0, 30.0)) {
+                val theta = elevationDeg * kotlin.math.PI / 180.0
+                val elevated = TipOffset(verticalRatio = b, elevationRadians = theta)
+                assertEquals(2.5 * b / cos(theta), SpinPhysics.initialSpinFactorForTip(elevated), 1e-12, "b = $b at $elevationDeg deg")
+            }
         }
-        assertEquals(1.0, SpinPhysics.initialSpinFactorForTip(tip(0.4)), 1e-12)
-        assertEquals(-1.25, SpinPhysics.initialSpinFactorForTip(tip(-0.5)), 1e-12)
+        assertEquals(1.0, SpinPhysics.initialSpinFactorForTip(level(0.4)), 1e-12)
+        assertEquals(-1.25, SpinPhysics.initialSpinFactorForTip(level(-0.5)), 1e-12)
         // A tip beyond the miscue limit is clamped onto it.
-        assertEquals(-1.25, SpinPhysics.initialSpinFactorForTip(tip(-0.9)), 1e-12)
+        assertEquals(-1.25, SpinPhysics.initialSpinFactorForTip(level(-0.9)), 1e-12)
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -73,7 +81,7 @@ class PreImpactSlideLawTest {
             val muS = table.cloth.slidingFrictionMuS
             for (v0 in speeds) {
                 for (b in listOf(-0.5, -0.38, -0.2, -0.05, 0.05, 0.2, 0.3)) {
-                    val k0 = 2.5 * b
+                    val k0 = 2.5 * b / cos(TipOffset.DEFAULT_ELEVATION_RADIANS)
                     val vRoll = v0 * (5.0 + 2.0 * k0) / 7.0
                     val ends = SpinPhysics.preImpactRegimeBoundaries(v0, tip(b), table)
                         .single { it.change == SpinRegimeChange.SLIDE_ENDS }
@@ -91,7 +99,7 @@ class PreImpactSlideLawTest {
             val muR = table.cloth.rollingResistanceMuR
             for (v0 in speeds) {
                 for (b in listOf(-0.5, -0.3, 0.0, 0.2)) {
-                    val k0 = 2.5 * b
+                    val k0 = 2.5 * b / cos(TipOffset.DEFAULT_ELEVATION_RADIANS)
                     val vRoll = v0 * (5.0 + 2.0 * k0) / 7.0
                     val dSlide = (v0 * v0 - vRoll * vRoll) / (2.0 * muS * g)
                     // While slipping: v^2 = v0^2 - 2 muS g d and R*omega = k0 v0 + 5/2 (v0 - v).
@@ -174,7 +182,8 @@ class PreImpactSlideLawTest {
     fun speedNeverExceedsTheStrokeSpeedUnlessTheBallHasOverspinAndNeverIncreasesWithDistance() {
         for (table in tables) {
             for (v0 in speeds) {
-                for (b in listOf(-0.5, -0.3, -0.1, 0.0, 0.1, 0.3, 0.4)) {
+                // The last tip is natural roll at the default elevation (k0 = 1), the highest tip without overspin.
+                for (b in listOf(-0.5, -0.3, -0.1, 0.0, 0.1, 0.3, 0.4 * cos(TipOffset.DEFAULT_ELEVATION_RADIANS))) {
                     var previous = v0
                     var d = 0.0
                     while (d <= 4.0) {
@@ -209,7 +218,7 @@ class PreImpactSlideLawTest {
     fun overspinGainsSpeedUpToTheRollingSpeedThenRollsDown() {
         val v0 = 2.0
         val b = 0.5
-        val k0 = 2.5 * b
+        val k0 = 2.5 * b / cos(TipOffset.DEFAULT_ELEVATION_RADIANS)
         val vRoll = v0 * (5.0 + 2.0 * k0) / 7.0
         assertTrue(k0 > 1.0 && vRoll > v0)
         val dSlide = (vRoll * vRoll - v0 * v0) / (2.0 * defaultTable.cloth.slidingFrictionMuS * g)
@@ -314,8 +323,18 @@ class PreImpactSlideLawTest {
 
     @Test
     fun naturalRollTipIsTheCentreMostTipWhoseSlideHasEnded() {
-        // Very close: the strike itself must be natural roll, 0.4 R.
-        assertEquals(0.4, assertNotNull(SpinPhysics.verticalTipRatioForImpactSpin(1.0, 2.0, 1e-6, defaultTable)), 1e-5)
+        // Very close: the strike itself must be natural roll, 0.4 R for a level cue and 0.4 R cos(theta) for the
+        // default elevated one (k0 = 5/2 (b/R) / cos(theta)).
+        assertEquals(
+            0.4 * cos(TipOffset.DEFAULT_ELEVATION_RADIANS),
+            assertNotNull(SpinPhysics.verticalTipRatioForImpactSpin(1.0, 2.0, 1e-6, defaultTable)),
+            1e-5,
+        )
+        assertEquals(
+            0.4,
+            assertNotNull(SpinPhysics.verticalTipRatioForImpactSpin(1.0, 2.0, 1e-6, defaultTable, elevationRadians = 0.0)),
+            1e-5,
+        )
         // Farther: a lower tip suffices, and a centre-ball hit is enough once its own slide is over.
         val mid = assertNotNull(SpinPhysics.verticalTipRatioForImpactSpin(1.0, 2.0, 0.3, defaultTable))
         assertTrue(mid in 0.0..0.4)

@@ -85,7 +85,8 @@ actual fun rememberPlatformPhotoPicker(
                     )
                 },
                 onFailure = { err ->
-                    latestOnError(err.message ?: "Could not load the selected photo.")
+                    logPhotoFailure("gallery photo could not be decoded", err)
+                    latestOnError(GALLERY_PHOTO_UNREADABLE_MESSAGE)
                 },
             )
         }
@@ -104,7 +105,8 @@ actual fun rememberPlatformPhotoPicker(
         }
         if (file == null || !file.exists() || file.length() == 0L) {
             runCatching { file?.delete() }
-            latestOnError("Captured photo could not be read from camera storage.")
+            logPhotoFailure("captured photo missing or empty", null)
+            latestOnError(CAPTURED_PHOTO_UNREADABLE_MESSAGE)
             return@rememberLauncherForActivityResult
         }
 
@@ -128,7 +130,8 @@ actual fun rememberPlatformPhotoPicker(
                     )
                 },
                 onFailure = { err ->
-                    latestOnError(err.message ?: "Could not read the captured photo.")
+                    logPhotoFailure("captured photo could not be decoded", err)
+                    latestOnError(CAPTURED_PHOTO_UNREADABLE_MESSAGE)
                 },
             )
         }
@@ -154,7 +157,8 @@ actual fun rememberPlatformPhotoPicker(
                 }.onFailure { err ->
                     pendingCameraPath?.let { path -> runCatching { File(path).delete() } }
                     pendingCameraPath = null
-                    latestOnError(err.message ?: "Unable to open camera on this device.")
+                    logPhotoFailure("camera could not be launched", err)
+                    latestOnError(CAMERA_UNAVAILABLE_MESSAGE)
                 }
             }
 
@@ -164,7 +168,8 @@ actual fun rememberPlatformPhotoPicker(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                     )
                 }.onFailure { err ->
-                    latestOnError(err.message ?: "Unable to open photo library on this device.")
+                    logPhotoFailure("gallery could not be launched", err)
+                    latestOnError(GALLERY_UNAVAILABLE_MESSAGE)
                 }
             }
         }
@@ -176,7 +181,11 @@ actual fun ArgbImageFrame.toComposeImageBitmap(): ImageBitmap? =
         Bitmap.createBitmap(argbPixels, width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
     }.getOrNull()
 
-private fun decodeUriToArgbFrame(
+/**
+ * Reads the image at [uri] into memory: orientation applied, location tags not carried over, and brought down to at most
+ * [MAX_DECODED_IMAGE_SIDE_PX] on its longest side. A gallery pick and a photo shared to Runout both come through here.
+ */
+internal fun decodeUriToArgbFrame(
     context: Context,
     uri: Uri,
 ): Result<ArgbImageFrame> = runCatching {

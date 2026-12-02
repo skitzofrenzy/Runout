@@ -195,7 +195,9 @@ class FallbackShotAdvisorTest {
     /** More tables, with larger cuts at one or both contacts, so that the throw is not small. */
     private val throwHeavyLayouts: List<TableLayout> = listOf(
         comboLayout,
-        layout(0 to (0.89 to 0.94), 2 to (1.69 to 0.55), 3 to (2.06 to 0.61)),
+        // The 3 is cut about 52 degrees and runs about 0.61 m to the pocket: a firm stroke, but one that carries it over
+        // the corner's shelf (from 0.1 m farther back it dies in the jaws).
+        layout(0 to (0.919 to 0.981), 2 to (1.719 to 0.591), 3 to (2.147 to 0.733)),
         layout(0 to (1.53 to 0.85), 2 to (1.82 to 1.07), 3 to (2.25 to 1.05)),
         layout(0 to (1.32 to 0.41), 2 to (1.47 to 0.35), 3 to (2.04 to 0.52)),
     )
@@ -211,13 +213,13 @@ class FallbackShotAdvisorTest {
         val (_, first, second) = ballsOf(comboLayout)
         val pocket = table.pocketById(PocketId.FOOT_RIGHT)
         val at = { speed: Double -> FallbackShotAdvisor.combinationProbabilityAt(comboLayout, profile, first, second, pocket, speed) }
-        println("combination P by speed: 3.0 ${f2(at(3.0))}, 4.5 ${f2(at(4.5))}, 6.0 ${f2(at(6.0))}")
+        println("combination P by speed: 6.0 ${f2(at(6.0))}, 7.5 ${f2(at(7.5))}, 8.5 ${f2(at(8.5))}")
 
         // The error is measured around the line the player is told to play, so the window is centred on the intended
-        // second-ball line at every speed and the mass is about 0.447 at the medium speed.
-        assertEquals(0.447, at(4.5), 0.01)
-        assertTrue(at(3.0) > 0.05, "Soft speed keeps its chance: ${at(3.0)}")
-        assertTrue(at(6.0) > 0.05, "Firm speed keeps its chance: ${at(6.0)}")
+        // second-ball line at every speed and the mass is about 0.447 at a medium-firm (~2.05 m/s, unit 7.5) speed.
+        assertEquals(0.447, at(7.5), 0.01)
+        assertTrue(at(6.0) > 0.05, "Soft combination speed keeps its chance: ${at(6.0)}")
+        assertTrue(at(8.5) > 0.05, "Firm combination speed keeps its chance: ${at(8.5)}")
     }
 
     @Test
@@ -249,7 +251,7 @@ class FallbackShotAdvisorTest {
         val steady = PlayerProfile(aimErrorStdRad = 1e-5)
         val (_, first, second) = ballsOf(comboLayout)
         val pocket = table.pocketById(PocketId.FOOT_RIGHT)
-        val p = FallbackShotAdvisor.combinationProbabilityAt(comboLayout, steady, first, second, pocket, 4.5)
+        val p = FallbackShotAdvisor.combinationProbabilityAt(comboLayout, steady, first, second, pocket, 7.5)
         println("combination P with a 0.00001 rad aim error: ${f2(p)}")
         assertTrue(p > 0.95, "A steady aim along the centred line pots: $p")
     }
@@ -388,7 +390,16 @@ class FallbackShotAdvisorTest {
             val blockers = tableLayout.objectBalls().filter { it.number != 1 }
             assertTrue(GhostBallAiming.isSegmentClear(cue.position, one.position, r, blockers), "table $index: precondition, a straight line to the 1")
             val advice = assertNotNull(FallbackShotAdvisor.advise(tableLayout, nineBall, profile), "table $index")
-            assertEquals(FallbackKind.KICK, advice.kind, describe(advice))
+            println("kick-or-safety table $index: ${describe(advice)}")
+            if (advice.kind == FallbackKind.SAFETY) {
+                // With real jaws one of these tables has a safety after all: check, by the planner's own simulated
+                // strokes, that the leave really gives the opponent no direct pot worth playing.
+                val leave = assertNotNull(advice.resultingLayout, "table $index: a safety comes with its leave")
+                val opponentMake = bestDirectMake(leave)
+                assertTrue(opponentMake == null || opponentMake < FallbackShotAdvisor.DIRECT_POT_FLOOR, "table $index: opponent make $opponentMake")
+            } else {
+                assertEquals(FallbackKind.KICK, advice.kind, describe(advice))
+            }
         }
     }
 

@@ -93,9 +93,31 @@ Some standard colours are easy to confuse under warm or dim light:
 
 Balls with low confidence are highlighted on the confirm screen. Each numbered ball appears at most once, so assign identities jointly (the Hungarian algorithm on a detections × identities cost matrix) rather than one ball at a time.
 
+**Balls the first pass misses, and colours under broadcast light.**
+- **Why the first pass misses them:** on saturated cloth, a ball of the cloth's own colour passes the cloth test on its lit side and the drop-shadow test on its shaded side. A glossy black ball mirrors the cloth, so most of its surface reads as dark cloth colour. Neither forms a blob.
+- **The second pass:** it looks for discs of the expected radius that:
+  - are not plain cloth (judged against the cloth of their own image block);
+  - are darker than that cloth;
+  - show something paler or brighter inside (a highlight, the number disc, a stripe);
+  - stand in plain cloth.
+
+  When no black ball has been found, it looks once more for a dark disc without the highlight.
+- **Black and cloth-coloured pixels:** inside a ball on saturated cloth, dark pixels of the cloth's hue count as black when the ball already has a fair share of truly black pixels. Pixels of the cloth's hue are left out as shadow or rim when they are a minority.
+- **Orange and maroon:** under bright light they share their hue (about 25°) and differ in value. An orange-hued ball below 0.85 of the photo's white level is read as brown (the maroon). Values are taken relative to that white level, so a dim photo does not darken orange into brown.
+- **Solids and stripes:** the white-fraction limit between them follows the photo when its white fractions split clearly into two groups of at least three.
+- **Tried and rejected:** a per-channel white balance from the balls' whites. On saturated cloth the white balls reflect the cloth, so their colour is not the light's.
+
+On the local test photos this found the 8 and the blue balls on blue cloth and corrected the orange and maroon mix-ups, with no photo detecting worse. Remaining limits:
+- balls the second pass finds are centred about a third of a radius low, because the drop shadow pulls the centre;
+- a strong colour cast can still turn yellow into orange.
+
 ### Ball sets vary
 
 Not every set uses the standard colours; TV-style sets and some brands use different shades. The player's colour-to-number mapping (the drag-to-reorder screen) is stored per ball set and used during identification.
+
+### Matching a photo to an expected table
+
+When the table before a shot is known (the update after a played shot), detections are not identified from colour alone. Each is placed on the table (ball-height-corrected) and matched to the expected balls by Hungarian assignment (`BallIdentificationAndAssignment.assignToExpected`). A pair costs the colour cost of the ordinary identification plus 10 per metre of distance to the expected spot; a full colour mismatch costs 2.5, so 25 cm is as bad as a wrong colour. Two balls of one colour family (the yellow 1 and the yellow-striped 9) are therefore told apart by position, not by their white-fraction estimate. The cue ball pays 1 per metre and has no range limit, because its rest is only a plan. An object ball more than 0.35 m from every spot is not matched. A detection that matches nothing is "extra"; an expected ball nothing matched is "missing". The app gives an extra the number of a missing ball of the same colour when there is one (a ball the shot sent far) and marks it for review, and the player settles each missing ball as still on the table (kept at its last position) or potted. The corners of the photo start from those of the last accepted scan when the photo has the same pixel size (kept in memory only). The weights are reasoned, not tuned on real photos, and the update has not been checked on a real table photo.
 
 ## 5. Mapping to table coordinates
 
@@ -169,8 +191,8 @@ Because real pool-hall photos and broadcast video clips can be large and carry t
 ## Open questions
 
 - How low a camera angle is still usable? On end-on broadcast views (camera elevation roughly 20 to 30 degrees at the far end) the nose lines are found to within one or two pixels, but at the far rail one pixel is 7 to 14 mm, so the far-rail result depends on the questions below.
-- **Height of the visible nose edge.** The detected edge is used as if it lay on the bed. On some tables it is the foot of the cushion face (the head-string line then lands 13 to 16 mm from its true place, and balls against the head cushion 6 to 12 mm from where they should be); on others it is the nose tip about 36 mm above the bed, seen without the face (balls against the head cushion then come out 7 to 9 cm too far from it after the ball-height correction). Telling the two apart, for example from the height of the dark face band, is open.
-- **Camera pose for photos.** The ball-height correction uses a fixed guess of the camera position (`orientQuadForHomography`: 1.55 m high, 0.65 m behind the near foot rail on end-on views, or 0.55 m behind the head rail on landscape views). Broadcast cameras sit higher and further back, so near the far rail the correction is off by a few centimetres. Estimating the focal length from the table homography was tried and was not stable on near-telephoto broadcast views.
+- **Camera pose.** Each photo's camera is fitted to its table edges (`CameraPoseSolver`): a pinhole camera with the principal point at the centre and the focal length from the platform or searched over 6–120° of horizontal field of view. Every detected side is a 3D line at its real height: the foot of the cushion face (on the bed), the nose tip (about 36 mm up; the side nearest the camera always), or the back of the cushion top (50 mm behind the nose, where the cloth meets the rail; used for sides that fell back). A facing side is fitted both ways and the one whose camera also places the measured cushion back is kept; the middles of the side-pocket gaps fix the length when the far side is missing. Balls are placed with the camera's own bed homography and position. On synthetic raised-cushion renders from 20° to 70°, the test requires balls frozen to any rail to land within 6 mm.
+- **When the fit is trusted.** The fit is used only when no side was placed by the cushion-width fallback (the far side may be replaced by the side pockets) and the fit agrees with the measured edges within 1.5 px RMS (`RectifiedTablePose.trusted`). On the author's broadcast screenshots the far cushion is never measured, because the cloth colour continues past the far rail, so those photos keep the fixed pose (`orientQuadForHomography`: 1.55 m high, 0.65 m behind the near foot rail on end-on views, or 0.55 m behind the head rail on landscape views). At their roughly 19° far-rail elevation one pixel across the far rail is 9–14 mm, and each millimetre of uncertainty in an edge's height moves it about 3 mm on the bed.
 - **Fallback width.** Where the cushion is the same colour and brightness as the bed, the nose comes from a fixed cushion width; the spread measured on the test photos (65 to 90 mm) means up to about 25 mm of error on those sides until the player checks the flagged corners.
 - Is detecting on the original photo really better than on the warped image in practice?
 - Pocket detection was not needed to place the noses on the test photos. It may still help on low-contrast tables, where the jaws mark where the nose lines end.

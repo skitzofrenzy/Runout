@@ -11,6 +11,9 @@ internal sealed interface BackAction {
     /** Leave the fullscreen table. */
     data object ExitFullscreen : BackAction
 
+    /** Go back one step inside the drill guide. */
+    data object DrillGuideStepBack : BackAction
+
     /** Go to [route]. */
     data class Navigate(val route: ActiveRoute) : BackAction
 
@@ -26,6 +29,7 @@ internal sealed interface BackAction {
  * @property isFullscreenTableShowing True while the fullscreen table covers the Plan tab.
  * @property isDrawerOpen True while the navigation drawer is open.
  * @property isSheetOpen True while a bottom sheet is open.
+ * @property drillGuideStep The step the drill guide is on (only read on the drill guide route).
  */
 internal data class BackContext(
     val route: ActiveRoute,
@@ -33,6 +37,7 @@ internal data class BackContext(
     val isFullscreenTableShowing: Boolean = false,
     val isDrawerOpen: Boolean = false,
     val isSheetOpen: Boolean = false,
+    val drillGuideStep: DrillGuideStep = DrillGuideStep.PHOTO,
 )
 
 /**
@@ -42,9 +47,10 @@ internal data class BackContext(
  * 2. an open navigation drawer closes;
  * 3. the fullscreen table is left;
  * 4. a legal document goes back to About & Legal;
- * 5. any other pushed route goes back to the tab it was opened from;
- * 6. a tab other than Home goes to Home;
- * 7. Home leaves the app.
+ * 5. the drill guide goes back a step (guide, corners, photo) and from the photo step to the tab it was opened from;
+ * 6. any other pushed route goes back to the tab it was opened from;
+ * 7. a tab other than Home goes to Home;
+ * 8. Home leaves the app.
  *
  * The path-inspector card on the table is not listed: it sits in the table canvas, which closes it itself before
  * this decision is reached. The first-run notice is shown instead of all of this and is never left by Back.
@@ -67,6 +73,12 @@ internal fun backActionFor(context: BackContext): BackAction {
             } else {
                 BackAction.Navigate(ActiveRoute.MainTab(context.lastPrimaryTab))
             }
+        is ActiveRoute.DrillGuide ->
+            if (context.drillGuideStep == DrillGuideStep.PHOTO) {
+                BackAction.Navigate(ActiveRoute.MainTab(context.lastPrimaryTab))
+            } else {
+                BackAction.DrillGuideStepBack
+            }
         ActiveRoute.PhotoScan,
         is ActiveRoute.LearnWalkthroughPlayer,
         is ActiveRoute.LearnTutorialPlayer,
@@ -76,6 +88,8 @@ internal fun backActionFor(context: BackContext): BackAction {
         ActiveRoute.ScorekeeperAndClock,
         ActiveRoute.PlayerProfileAndBallSet,
         ActiveRoute.AboutLegal,
+        ActiveRoute.Defaults,
+        ActiveRoute.PlayerStats,
         -> BackAction.Navigate(ActiveRoute.MainTab(context.lastPrimaryTab))
     }
 }

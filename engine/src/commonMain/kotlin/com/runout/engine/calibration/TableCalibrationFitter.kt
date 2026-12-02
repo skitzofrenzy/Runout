@@ -214,12 +214,14 @@ object TableCalibrationFitter {
      * speed measured just before and just after the contact. The ratio of the two is outlier-trimmed and
      * least-squares averaged (`sum(vIn * vOut) / sum(vIn^2)`), then turned into `e_c` by inverting the cushion model
      * ([predictHeadOnReboundRatio], which is speed-independent and rises monotonically with `e_c`) at the cushion
-     * friction [cushionFrictionFc] and nose height [cushionNoseHeightRatio]. Clamped to `0.50..0.92` (default `0.75`).
+     * friction [cushionFrictionFc], nose height [cushionNoseHeightRatio] and the cloth's sliding friction
+     * [slidingFrictionMuS] (the bed's friction acts during the impact). Clamped to `0.50..0.92` (default `0.75`).
      */
     fun fitCushionRestitutionEc(
         trials: List<CushionSpeedDrillTrial>,
         cushionFrictionFc: Double = ClothParams.DEFAULT_CUSHION_FRICTION_FC,
         cushionNoseHeightRatio: Double = ClothParams.DEFAULT_CUSHION_NOSE_HEIGHT_RATIO,
+        slidingFrictionMuS: Double = DEFAULT_MU_S,
     ): Double {
         val valid = trials.filter {
             it.incomingNormalSpeedMps > 1e-4 && it.reboundNormalSpeedMps > 0.0
@@ -238,7 +240,11 @@ object TableCalibrationFitter {
         }
         if (den <= 1e-12) return DEFAULT_EC
         val measuredRatio = num / den
-        val cloth = ClothParams(cushionFrictionFc = cushionFrictionFc, cushionNoseHeightRatio = cushionNoseHeightRatio)
+        val cloth = ClothParams(
+            slidingFrictionMuS = slidingFrictionMuS,
+            cushionFrictionFc = cushionFrictionFc,
+            cushionNoseHeightRatio = cushionNoseHeightRatio,
+        )
         var lo = 0.0
         var hi = 1.0
         repeat(BISECTION_STEPS) {
@@ -310,7 +316,7 @@ object TableCalibrationFitter {
 
     /**
      * Speed just after a head-on contact over speed just before, for a ball that arrives rolling, under the cushion
-     * model of [CushionContact] with [cloth]'s `e_c`, `f_c` and nose height. Independent of speed.
+     * model of [CushionContact] with [cloth]'s `e_c`, `f_c`, nose height and sliding friction. Independent of speed.
      */
     fun predictHeadOnReboundRatio(cloth: ClothParams): Double {
         val inward = Vec2(0.0, 1.0)
@@ -424,11 +430,11 @@ object TableCalibrationFitter {
         val muS = fitSlidingFrictionMuS(stunTrials)
         // The head-on rebound depends a little on f_c and the bank angles on e_c: alternate the two fits.
         var fc = DEFAULT_FC
-        var ec = fitCushionRestitutionEc(cushionTrials, fc)
+        var ec = fitCushionRestitutionEc(cushionTrials, fc, slidingFrictionMuS = muS)
         if (bankSpinTrials.isNotEmpty()) {
             repeat(CUSHION_FIT_ROUNDS) {
                 fc = fitCushionFrictionFc(bankSpinTrials, ec, slidingFrictionMuS = muS)
-                ec = fitCushionRestitutionEc(cushionTrials, fc)
+                ec = fitCushionRestitutionEc(cushionTrials, fc, slidingFrictionMuS = muS)
             }
         }
         val muB = fitBallBallFrictionMuB(cutThrowTrials)
