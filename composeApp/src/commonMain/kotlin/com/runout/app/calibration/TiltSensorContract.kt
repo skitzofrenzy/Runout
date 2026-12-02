@@ -124,7 +124,7 @@ object SampleCalibrationSessions {
         return buildPresetSession(
             id = "unlevel_home_8ft",
             title = "Unlevel Home 8-ft",
-            subtitle = "8-ft home table • 0.18° (3.2 mm/m) right-rail roll-off & 85 mm slow-roll drift",
+            subtitle = "8-ft home table • 0.18° (3.2 mm/m) right-rail roll-off & 85 mm (3.3 in) slow-roll drift",
             baseTableSpec = TableSpec.eightFootPool(),
             calibratedDateIso = "2026-11-17",
             trueMuR = 0.0115,

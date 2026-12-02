@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,7 +17,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -285,6 +288,68 @@ class PersonalPlansComposeUiTest {
         composeRule.waitForIdle()
         assertEquals(false, value)
         composeRule.onNodeWithText("Speed advice").assertIsOff()
+    }
+
+    @Test
+    fun theUnitsRowOffersImperialAndMetricWithImperialChosenByDefault() {
+        var value by mutableStateOf(UnitSystem.DEFAULT)
+        composeRule.setContent {
+            MaterialTheme(colorScheme = RunoutDarkColorScheme) {
+                Box(modifier = Modifier.width(384.dp).height(1400.dp)) {
+                    DefaultsScreen(
+                        planLength = DefaultPlanLength.THREE,
+                        onPlanLengthChange = {},
+                        unitSystem = value,
+                        onUnitSystemChange = { value = it },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Units").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Imperial").performScrollTo().assertIsSelected().assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Metric").performScrollTo().assertIsNotSelected().assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Metric").performClick()
+        composeRule.waitForIdle()
+        assertEquals(UnitSystem.METRIC, value)
+        composeRule.onNodeWithText("Metric").assertIsSelected()
+        composeRule.onNodeWithText("Imperial").assertIsNotSelected()
+    }
+
+    // ---- Units on the Pro card ---------------------------------------------------------------------------------------
+
+    private fun showProReadoutBar(units: UnitSystem) {
+        val window = assertNotNull(plan.window)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalUnitSystem provides units) {
+                MaterialTheme(colorScheme = RunoutDarkColorScheme) {
+                    Box(modifier = Modifier.width(384.dp)) {
+                        ActivePlanReadoutBar(plan = window, tableSpec = table)
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private val metricUnit = Regex("""(\bm/s\b|\bcm\b|\bmm\b|\d m\b)""")
+
+    @Test
+    fun withImperialSetTheProReadoutBarNamesNoMetricUnit() {
+        showProReadoutBar(UnitSystem.IMPERIAL)
+
+        val texts = allTexts()
+        assertTrue(texts.any { "ft/s" in it && "±" in it && " in" in it }, "the figures line is in feet and inches: $texts")
+        assertTrue(texts.none { metricUnit.containsMatchIn(it) }, "no metric unit on the card: $texts")
+    }
+
+    @Test
+    fun withMetricSetTheProReadoutBarShowsMetresPerSecondAndCentimetres() {
+        showProReadoutBar(UnitSystem.METRIC)
+
+        val texts = allTexts()
+        assertTrue(texts.any { "m/s" in it && "±" in it && " cm" in it }, "the figures line is in metric: $texts")
+        assertTrue(texts.none { "ft/s" in it }, "no feet per second on the card: $texts")
     }
 
     // ---- The stats screen ------------------------------------------------------------------------------------------

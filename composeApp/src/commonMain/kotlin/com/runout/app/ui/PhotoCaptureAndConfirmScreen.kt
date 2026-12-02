@@ -173,6 +173,8 @@ internal val ViewfinderBackdropColor = Color(0xFF070D17)
 internal val GuideCyanColor = Color(0xFF38BDF8)
 
 private const val TARGET_RAW_PIXEL_MEDIAN_ERROR_MM: Double = 15.0
+
+private const val METERS_PER_MM: Double = 0.001
 internal const val SWIPE_REMOVE_COMMIT_FRACTION: Float = 0.36f
 internal const val SWIPE_REMOVE_MIN_COMMIT_DP: Float = 96f
 internal const val SWIPE_REMOVE_MAX_COMMIT_DP: Float = 144f
@@ -1751,6 +1753,7 @@ private fun RawPixelFrameDecoderCard(
     onRunPixelDetector: () -> Unit,
     onUsePixelDetectedLayout: (RawPixelDecodeState) -> Unit,
 ) {
+    val unitSystem = LocalUnitSystem.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -1886,8 +1889,8 @@ private fun RawPixelFrameDecoderCard(
                     )
                     QualityMetricTile(
                         label = "End-to-End Pixel -> SI Median Error",
-                        value = "${formatDecimal(decodeState.medianErrorMm, 1)} mm",
-                        target = "Target < ${formatDecimal(TARGET_RAW_PIXEL_MEDIAN_ERROR_MM, 1)} mm",
+                        value = unitSystem.fineLength(decodeState.medianErrorMm * METERS_PER_MM),
+                        target = "Target < ${unitSystem.fineLength(TARGET_RAW_PIXEL_MEDIAN_ERROR_MM * METERS_PER_MM)}",
                         isGood = decodeState.medianErrorMm < TARGET_RAW_PIXEL_MEDIAN_ERROR_MM,
                         modifier = Modifier.weight(1f),
                     )
@@ -2887,6 +2890,7 @@ private fun RectificationAndIdentityCard(
     onFixDuplicate: (number: Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val unitSystem = LocalUnitSystem.current
     val errorOnTarget = medianErrorMm <= TARGET_MEDIAN_ERROR_MM
     // By number, balls that share a number together in id order.
     val sortedDisplayed = remember(displayedBalls, reviewedIds) {
@@ -3098,7 +3102,7 @@ private fun RectificationAndIdentityCard(
                                                 )
                                                 if (displayMode == AppDisplayMode.PRO) {
                                                     Text(
-                                                        text = "Pos (${formatDecimal(item.ball.position.x, 2)} m, ${formatDecimal(item.ball.position.y, 2)} m)",
+                                                        text = "Pos ${unitSystem.position(item.ball.position.x, item.ball.position.y)}",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     )
@@ -3206,15 +3210,15 @@ private fun RectificationAndIdentityCard(
                 ) {
                     QualityMetricTile(
                         label = "Est. 3D Camera Height",
-                        value = "Z = ${formatDecimal(rectification.cameraPositionMeters.z, 2)} m",
-                        target = "X=${formatDecimal(rectification.cameraPositionMeters.x, 2)} m, Y=${formatDecimal(rectification.cameraPositionMeters.y, 2)} m",
+                        value = "Z = ${unitSystem.travel(rectification.cameraPositionMeters.z)}",
+                        target = "X=${unitSystem.travel(rectification.cameraPositionMeters.x)}, Y=${unitSystem.travel(rectification.cameraPositionMeters.y)}",
                         isGood = true,
                         modifier = Modifier.weight(1f),
                     )
                     QualityMetricTile(
                         label = "Median Ball-Centre Error",
-                        value = "${formatDecimal(medianErrorMm, 1)} mm",
-                        target = "Target <= ${formatDecimal(TARGET_MEDIAN_ERROR_MM, 1)} mm",
+                        value = unitSystem.fineLength(medianErrorMm * METERS_PER_MM),
+                        target = "Target <= ${unitSystem.fineLength(TARGET_MEDIAN_ERROR_MM * METERS_PER_MM)}",
                         isGood = errorOnTarget,
                         modifier = Modifier.weight(1f),
                     )

@@ -6,6 +6,7 @@ import com.runout.app.fallbackTitle
 import com.runout.app.ui.AppDisplayMode
 import com.runout.app.ui.PlanChances
 import com.runout.app.ui.SampleLayouts
+import com.runout.app.ui.UnitSystem
 import com.runout.app.ui.fallbackChanceLine
 import com.runout.engine.math.Vec2
 import com.runout.engine.model.Ball
@@ -74,7 +75,7 @@ class FallbackAdviceSessionTest {
         assertEquals("Make", fallbackChanceLabel(FallbackKind.COMBINATION))
         assertEquals("Legal hit", fallbackChanceLabel(FallbackKind.KICK))
         assertEquals("No pot left", fallbackChanceLabel(FallbackKind.SAFETY))
-        val pro = fallbackProDetails(advice(FallbackKind.KICK, listOf(1), cushion = Vec2(1.115, 1.2414)))
+        val pro = fallbackProDetails(advice(FallbackKind.KICK, listOf(1), cushion = Vec2(1.115, 1.2414)), units = UnitSystem.METRIC)
         assertTrue("Legal hit 98.7 %" in pro && "cushion point x 1.12 m, y 1.24 m" in pro, pro)
     }
 
@@ -101,7 +102,7 @@ class FallbackAdviceSessionTest {
         assertEquals("Safety works 41 % · legal hit 78 %", fallbackChanceLine(safety, pro, legacy = "No pot left: 99%"))
 
         // The line replaces the "No pot left" figure; Pro's numbers line does not repeat it.
-        val details = fallbackProDetails(safety)
+        val details = fallbackProDetails(safety, units = UnitSystem.METRIC)
         assertTrue("No pot left" !in details, details)
         assertTrue("tip side" in details, details)
     }
@@ -111,11 +112,11 @@ class FallbackAdviceSessionTest {
         val off = PlanChances(showSafetyChance = false, displayMode = AppDisplayMode.PRO)
         val safety = advice(FallbackKind.SAFETY, SafetySuccess(0.41, 0.78, 32))
         assertNull(fallbackChanceLine(safety, off, legacy = "No pot left: 99%"))
-        assertTrue("No pot left" !in fallbackProDetails(safety, showSafetyChance = false))
+        assertTrue("No pot left" !in fallbackProDetails(safety, showSafetyChance = false, units = UnitSystem.METRIC))
 
         assertEquals("Make: 99%", fallbackChanceLine(advice(FallbackKind.COMBINATION), off, legacy = "Make: 99%"))
         assertEquals("Legal hit: 99%", fallbackChanceLine(advice(FallbackKind.KICK), off, legacy = "Legal hit: 99%"))
-        assertTrue("Legal hit 98.7 %" in fallbackProDetails(advice(FallbackKind.KICK), showSafetyChance = false))
+        assertTrue("Legal hit 98.7 %" in fallbackProDetails(advice(FallbackKind.KICK), showSafetyChance = false, units = UnitSystem.METRIC))
     }
 
     @Test
@@ -123,11 +124,11 @@ class FallbackAdviceSessionTest {
         val on = PlanChances(displayMode = AppDisplayMode.SIMPLE)
         val none = advice(FallbackKind.SAFETY, safetySuccess = null)
         assertEquals("No pot left: 99%", fallbackChanceLine(none, on, legacy = "No pot left: 99%"))
-        assertTrue("No pot left 98.7 %" in fallbackProDetails(none))
+        assertTrue("No pot left 98.7 %" in fallbackProDetails(none, units = UnitSystem.METRIC))
 
         val empty = advice(FallbackKind.SAFETY, SafetySuccess(0.0, 0.0, samplesRun = 0))
         assertEquals("No pot left: 99%", fallbackChanceLine(empty, on, legacy = "No pot left: 99%"))
-        assertTrue("No pot left 98.7 %" in fallbackProDetails(empty))
+        assertTrue("No pot left 98.7 %" in fallbackProDetails(empty, units = UnitSystem.METRIC))
     }
 
     @Test
@@ -149,5 +150,14 @@ class FallbackAdviceSessionTest {
         val strong = RollingRunoutPlanner.start(scenario.layout, scenario.rulesState, PlayerProfile(), horizon = 1)
         assertTrue(assertNotNull(strong.focusStep).uncertainty.makeProbability >= FallbackShotAdvisor.DIRECT_POT_FLOOR)
         assertNull(fallbackAdviceFor(strong))
+    }
+
+    @Test
+    fun withImperialSetProDetailsGivePointsInFeetAndInchesAndNoMetricUnit() {
+        val kick = advice(FallbackKind.KICK).copy(cushionPoint = Vec2(1.115, 1.2414), cueBallRest = Vec2(0.58, 0.48))
+        val details = fallbackProDetails(kick, units = UnitSystem.IMPERIAL)
+        assertTrue("cushion point x 3 ft 8 in, y 4 ft 1 in" in details, details)
+        assertTrue("cue ball stops at x 1 ft 11 in, y 1 ft 7 in" in details, details)
+        assertTrue(Regex("""(\bm/s\b|\bcm\b|\d m\b)""").containsMatchIn(details).not(), details)
     }
 }

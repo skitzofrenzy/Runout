@@ -93,6 +93,8 @@ internal object PlanBreakdownWording {
         val youStep: SeriesStep?,
         /** The make chance the next row shows, when that row pots the ball this shot leaves; see [nextShotLine]. */
         val nextStepMake: Double? = null,
+        /** The system the figures are worded in. */
+        val units: UnitSystem,
     )
 
     /** The cut: Simple "Gentle cut", Pro "23°". */
@@ -112,7 +114,7 @@ internal object PlanBreakdownWording {
     }
 
     /** The distance: the two legs added together, in table lengths for Simple. */
-    fun distanceLine(step: PlannedShotStep, simple: Boolean, tableLengthMeters: Double): BreakdownLine {
+    fun distanceLine(step: PlannedShotStep, simple: Boolean, tableLengthMeters: Double, units: UnitSystem): BreakdownLine {
         val aim = step.compensatedAim.geometricAim
         val cueLeg = aim.cueToGhostDistanceMeters
         val pocketLeg = aim.objectToPocketDistanceMeters
@@ -124,7 +126,7 @@ internal object PlanBreakdownWording {
                 else -> "Long"
             }
         } else {
-            "Cue ball to ball ${meters(cueLeg)} · ball to pocket ${meters(pocketLeg)}"
+            "Cue ball to ball ${units.travel(cueLeg)} · ball to pocket ${units.travel(pocketLeg)}"
         }
         return BreakdownLine("Distance", value)
     }
@@ -196,11 +198,11 @@ internal object PlanBreakdownWording {
     fun shotLines(step: PlannedShotStep, ctx: Context): List<BreakdownLine> {
         val lines = if (ctx.simple) {
             val tail = inTheWayLine(step, simple = true) ?: speedLine(step, ctx)
-            listOfNotNull(cutLine(step, true), distanceLine(step, true, ctx.tableLengthMeters), roomLine(step, ctx), tail)
+            listOfNotNull(cutLine(step, true), distanceLine(step, true, ctx.tableLengthMeters, ctx.units), roomLine(step, ctx), tail)
         } else {
             listOfNotNull(
                 cutLine(step, false),
-                distanceLine(step, false, ctx.tableLengthMeters),
+                distanceLine(step, false, ctx.tableLengthMeters, ctx.units),
                 roomLine(step, ctx),
                 inTheWayLine(step, false),
                 pocketLine(step),
@@ -250,8 +252,8 @@ internal object PlanBreakdownWording {
                 else -> "Can stop well off the planned spot"
             }
         } else {
-            val yours = ctx.youStep?.let { " (yours ${centimetres(it.landingSpreadRadiusMeters)})" }.orEmpty()
-            "Within ${centimetres(ctx.levelStep?.landingSpreadRadiusMeters ?: spread)} of the planned spot$yours"
+            val yours = ctx.youStep?.let { " (yours ${ctx.units.distance(it.landingSpreadRadiusMeters)})" }.orEmpty()
+            "Within ${ctx.units.distance(ctx.levelStep?.landingSpreadRadiusMeters ?: spread)} of the planned spot$yours"
         }
         return BreakdownLine("Landing", value)
     }
@@ -267,7 +269,7 @@ internal object PlanBreakdownWording {
     }
 
     /** The balls this shot moves besides its own: Simple names them, Pro adds how far each goes. */
-    fun movesLine(step: PlannedShotStep, simple: Boolean): BreakdownLine? {
+    fun movesLine(step: PlannedShotStep, simple: Boolean, units: UnitSystem): BreakdownLine? {
         val moved = step.disturbedBalls.filter { it.pocketedIn == null }
         if (moved.isEmpty()) return null
         val value = if (simple) {
@@ -275,7 +277,7 @@ internal object PlanBreakdownWording {
         } else {
             "Moves " + moved.joinToString(", ") { ball ->
                 val travel = ball.points.zipWithNext { a, b -> a.distanceTo(b) }.sum()
-                "#${ball.ballNumber} about ${centimetres(travel)}"
+                "#${ball.ballNumber} about ${units.distance(travel)}"
             }
         }
         return BreakdownLine("Moves other balls", value)
@@ -290,7 +292,7 @@ internal object PlanBreakdownWording {
             nextShotLine(step, ctx.simple, ctx.nextStepMake),
             landingLine(step, ctx),
             scratchLine(step, ctx.simple),
-            movesLine(step, ctx.simple),
+            movesLine(step, ctx.simple, ctx.units),
         ).take(if (ctx.simple) 4 else 6)
 
     // ---- Number formats --------------------------------------------------------------------------------------------
@@ -299,15 +301,6 @@ internal object PlanBreakdownWording {
         val tenths = (value * 10.0).roundToInt()
         return "${tenths / 10}.${abs(tenths % 10)}"
     }
-
-    private fun meters(value: Double): String = "${oneDecimal2(value)} m"
-
-    private fun oneDecimal2(value: Double): String {
-        val hundredths = (value * 100.0).roundToInt()
-        return "${hundredths / 100}.${abs(hundredths % 100).toString().padStart(2, '0')}"
-    }
-
-    private fun centimetres(value: Double): String = "${(value * 100.0).roundToInt()} cm"
 
     private fun tenthsDegrees(radians: Double): String = "${oneDecimal(radians * 180.0 / PI)}°"
 

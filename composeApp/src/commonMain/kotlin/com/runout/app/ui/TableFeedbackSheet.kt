@@ -116,6 +116,7 @@ internal fun TableFeedbackSheetContent(
     var name by remember(tableName) { mutableStateOf("") }
     val result = TableFeedbackEffects.apply(base, choice)
     val isPro = displayMode == AppDisplayMode.PRO
+    val units = LocalUnitSystem.current
     val canSave = tableName != null || name.isNotBlank()
 
     Column(
@@ -181,7 +182,7 @@ internal fun TableFeedbackSheetContent(
             ),
             selected = choice.pockets,
             onSelect = { choice = choice.copy(pockets = it) },
-            detail = if (isPro) pocketDetail(result.pocketPreset ?: base.pocketPreset) else null,
+            detail = if (isPro) pocketDetail(result.pocketPreset ?: base.pocketPreset, units) else null,
         )
         FeedbackRow(
             title = "Rails",
@@ -202,7 +203,7 @@ internal fun TableFeedbackSheetContent(
             ),
             selected = choice.hardShots,
             onSelect = { choice = choice.copy(hardShots = it) },
-            detail = if (isPro) hardShotDetail(choice, result.hardShotLimitMps) else null,
+            detail = if (isPro) hardShotDetail(choice, result.hardShotLimitMps, units) else null,
         )
         if (choice.hardShots == HardShotFeel.SOMETIMES_JUMP) {
             Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Micro)) {
@@ -319,12 +320,12 @@ private fun <T> FeedbackRow(
 
 private fun measuredSuffix(measured: Boolean): String = if (measured) " (measured, kept)" else ""
 
-private fun pocketDetail(preset: PocketPreset?): String {
+internal fun pocketDetail(preset: PocketPreset?, units: UnitSystem): String {
     if (preset == null) return "Custom pockets"
-    val millimetres = (preset.cornerMouthMeters * 1000.0).roundToInt()
-    if (preset == PocketPreset.SNOOKER) return "${pocketCutName(preset)} pockets, corner mouth $millimetres mm"
-    val throat = (TableFeedbackEffects.cornerThroatMeters(preset) * 1000.0).roundToInt()
-    return "${pocketCutName(preset)} pockets, corner mouth $millimetres mm, throat $throat mm"
+    val mouth = units.pocketSize(preset.cornerMouthMeters)
+    if (preset == PocketPreset.SNOOKER) return "${pocketCutName(preset)} pockets, corner mouth $mouth"
+    val throat = units.pocketSize(TableFeedbackEffects.cornerThroatMeters(preset))
+    return "${pocketCutName(preset)} pockets, corner mouth $mouth, throat $throat"
 }
 
 private fun pocketCutName(preset: PocketPreset): String = when (preset) {
@@ -334,11 +335,11 @@ private fun pocketCutName(preset: PocketPreset): String = when (preset) {
     PocketPreset.SNOOKER -> "Snooker"
 }
 
-private fun hardShotDetail(choice: TableFeedbackChoice, limitMps: Double?): String = when {
+internal fun hardShotDetail(choice: TableFeedbackChoice, limitMps: Double?, units: UnitSystem): String = when {
     choice.hardShots == HardShotFeel.SOMETIMES_JUMP && limitMps != null ->
-        "Jump limit speed ${PlayerProfile.formatSpeedUnits(choice.hardShotUnits)} (${formatTrimmed(limitMps, 1)} m/s)"
+        "Jump limit speed ${PlayerProfile.formatSpeedUnits(choice.hardShotUnits)} (${units.speed(limitMps, metricDecimals = 1)})"
     choice.hardShots == HardShotFeel.STAY_ON -> "No jump limit"
-    limitMps != null -> "Jump limit unchanged (${formatTrimmed(limitMps, 1)} m/s)"
+    limitMps != null -> "Jump limit unchanged (${units.speed(limitMps, metricDecimals = 1)})"
     else -> "No jump limit set"
 }
 

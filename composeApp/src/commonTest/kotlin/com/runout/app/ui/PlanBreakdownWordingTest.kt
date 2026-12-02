@@ -29,6 +29,7 @@ class PlanBreakdownWordingTest {
         youProfile = you,
         levelStep = null,
         youStep = null,
+        units = UnitSystem.METRIC,
     )
 
     private fun series(make: Double, position: Double?, spread: Double = 0.2) = SeriesStep(
@@ -83,10 +84,10 @@ class PlanBreakdownWordingTest {
                 geometricAim = aim.copy(cueToGhostDistanceMeters = cue, objectToPocketDistanceMeters = pocket),
             ),
         )
-        assertEquals("Short", PlanBreakdownWording.distanceLine(distance(0.5, 0.5), true, 2.54).value)
-        assertEquals("Medium", PlanBreakdownWording.distanceLine(distance(1.0, 1.0), true, 2.54).value)
-        assertEquals("Long", PlanBreakdownWording.distanceLine(distance(1.5, 1.5), true, 2.54).value)
-        assertEquals("Cue ball to ball 1.12 m · ball to pocket 0.64 m", PlanBreakdownWording.distanceLine(distance(1.12, 0.64), false, 2.54).value)
+        assertEquals("Short", PlanBreakdownWording.distanceLine(distance(0.5, 0.5), true, 2.54, units = UnitSystem.METRIC).value)
+        assertEquals("Medium", PlanBreakdownWording.distanceLine(distance(1.0, 1.0), true, 2.54, units = UnitSystem.METRIC).value)
+        assertEquals("Long", PlanBreakdownWording.distanceLine(distance(1.5, 1.5), true, 2.54, units = UnitSystem.METRIC).value)
+        assertEquals("Cue ball to ball 1.12 m · ball to pocket 0.64 m", PlanBreakdownWording.distanceLine(distance(1.12, 0.64), false, 2.54, units = UnitSystem.METRIC).value)
     }
 
     @Test
@@ -160,7 +161,7 @@ class PlanBreakdownWordingTest {
         assertEquals("Stops close to the planned spot", PlanBreakdownWording.landingLine(landing(0.15), ctx(true)).value)
         assertEquals("Stops near the planned spot", PlanBreakdownWording.landingLine(landing(0.30), ctx(true)).value)
         assertEquals("Can stop well off the planned spot", PlanBreakdownWording.landingLine(landing(0.41), ctx(true)).value)
-        val pro = PlanBreakdownWording.Context(false, 2.54, level, level, series(0.8, 0.7, spread = 0.36), series(0.7, 0.6, spread = 0.44))
+        val pro = PlanBreakdownWording.Context(false, 2.54, level, level, series(0.8, 0.7, spread = 0.36), series(0.7, 0.6, spread = 0.44), units = UnitSystem.METRIC)
         assertEquals("Within 36 cm of the planned spot (yours 44 cm)", PlanBreakdownWording.landingLine(landing(0.5), pro).value)
     }
 
@@ -176,9 +177,9 @@ class PlanBreakdownWordingTest {
     @Test
     fun theBallsAShotMovesAreNamedAndProSaysHowFar() {
         val moved = step.copy(disturbedBalls = listOf(DisplacedBallPath(ballNumber = 5, points = listOf(Vec2(0.0, 0.0), Vec2(0.12, 0.0)))))
-        assertEquals("Moves #5", PlanBreakdownWording.movesLine(moved, simple = true)?.value)
-        assertEquals("Moves #5 about 12 cm", PlanBreakdownWording.movesLine(moved, simple = false)?.value)
-        assertNull(PlanBreakdownWording.movesLine(step.copy(disturbedBalls = emptyList()), simple = true))
+        assertEquals("Moves #5", PlanBreakdownWording.movesLine(moved, simple = true, units = UnitSystem.METRIC)?.value)
+        assertEquals("Moves #5 about 12 cm", PlanBreakdownWording.movesLine(moved, simple = false, units = UnitSystem.METRIC)?.value)
+        assertNull(PlanBreakdownWording.movesLine(step.copy(disturbedBalls = emptyList()), simple = true, units = UnitSystem.METRIC))
     }
 
     @Test
@@ -209,5 +210,27 @@ class PlanBreakdownWordingTest {
             pieces.map { it.second },
         )
         assertEquals(ExperienceLevel.entries, pieces.map { it.first })
+    }
+
+    @Test
+    fun withImperialSetTheProLinesAreInFeetAndInches() {
+        val aim = step.compensatedAim.geometricAim
+        fun distance(cue: Double, pocket: Double) = step.copy(
+            compensatedAim = step.compensatedAim.copy(
+                geometricAim = aim.copy(cueToGhostDistanceMeters = cue, objectToPocketDistanceMeters = pocket),
+            ),
+        )
+        assertEquals(
+            "Cue ball to ball 3.7 ft · ball to pocket 2.1 ft",
+            PlanBreakdownWording.distanceLine(distance(1.12, 0.64), false, 2.54, units = UnitSystem.IMPERIAL).value,
+        )
+        val moved = step.copy(disturbedBalls = listOf(DisplacedBallPath(ballNumber = 5, points = listOf(Vec2(0.0, 0.0), Vec2(0.12, 0.0)))))
+        assertEquals("Moves #5 about 4.7 in", PlanBreakdownWording.movesLine(moved, simple = false, units = UnitSystem.IMPERIAL)?.value)
+        val pro = PlanBreakdownWording.Context(
+            false, 2.54, level, level, series(0.8, 0.7, spread = 0.36), series(0.7, 0.6, spread = 0.44),
+            units = UnitSystem.IMPERIAL,
+        )
+        val landing = step.copy(uncertainty = step.uncertainty.copy(landingSpreadRadiusMeters = 0.5))
+        assertEquals("Within 14 in of the planned spot (yours 17 in)", PlanBreakdownWording.landingLine(landing, pro).value)
     }
 }

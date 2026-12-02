@@ -487,6 +487,7 @@ fun PoolTableCanvas(
     onTapBall: ((ballId: Int) -> Unit)? = null,
     onTapCloth: (() -> Unit)? = null,
 ) {
+    val units = LocalUnitSystem.current
     val table = layout.table
     val tableAspectRatio = (table.lengthMeters / table.widthMeters).toFloat()
         .takeIf { it.isFinite() && it > 0f } ?: 2f
@@ -1280,6 +1281,7 @@ fun PoolTableCanvas(
                             simple = displayMode == AppDisplayMode.SIMPLE,
                             distanceToNextMeters = stopOverlay.nextBallPosition?.distanceTo(ghostSpot),
                             nextBallNumber = stopOverlay.nextBallNumber,
+                            units = units,
                         )
                         else -> ballDragBadge(draggedBall?.number ?: dragNum, dragNum?.let { ballMarks.ordinals[it] })
                     }
@@ -1412,7 +1414,7 @@ fun PoolTableCanvas(
                 panOffset,
             )
             PathWaypointCallout(
-                card = describePathWaypointAt(pathWaypoints, tooltipIdx, displayMode),
+                card = describePathWaypointAt(pathWaypoints, tooltipIdx, displayMode, units),
                 accent = pathWaypointColor(wp.kind),
                 index = tooltipIdx,
                 count = pathWaypoints.size,
@@ -1986,12 +1988,9 @@ private fun DrawScope.drawPathWaypointMarkers(
 /** Title and at most three short lines shown by the path inspector callout. */
 internal data class PathWaypointCardText(val title: String, val lines: List<String>)
 
-private fun fmtMps(mps: Double): String {
-    val hundredths = (mps * 100.0).roundToInt().coerceAtLeast(0)
-    return "${hundredths / 100}.${(hundredths % 100).toString().padStart(2, '0')} m/s"
-}
+private fun fmtMps(units: UnitSystem, mps: Double): String = units.speed(mps.coerceAtLeast(0.0))
 
-private fun fmtCm(meters: Double): String = "${(meters * 100.0).roundToInt().coerceAtLeast(0)} cm"
+private fun fmtDistance(units: UnitSystem, meters: Double): String = units.distance(meters.coerceAtLeast(0.0))
 
 private fun pctOf(part: Double, whole: Double): Int =
     if (whole <= 1e-9) 0 else ((part / whole) * 100.0).roundToInt().coerceIn(0, 999)
@@ -2033,6 +2032,7 @@ private fun contactSpeedLine(
     strokeMps: Double,
     pro: Boolean,
     showTravelBreakdown: Boolean,
+    units: UnitSystem,
 ): String {
     val arrivePct = pctOf(speedInMps, strokeMps).coerceIn(0, 100)
     val remainPct = pctOf(speedOutMps, strokeMps).coerceIn(0, 100)
@@ -2040,10 +2040,10 @@ private fun contactSpeedLine(
     val contactLossPct = (arrivePct - remainPct).coerceAtLeast(0)
     return if (pro) {
         if (showTravelBreakdown) {
-            "$remainPct% left (${fmtMps(speedOutMps)} of ${fmtMps(strokeMps)}): " +
+            "$remainPct% left (${fmtMps(units, speedOutMps)} of ${fmtMps(units, strokeMps)}): " +
                 "$travelLossPct% lost in travel, $contactLossPct% from contact."
         } else {
-            "$remainPct% left (${fmtMps(speedOutMps)} of ${fmtMps(strokeMps)}; $contactLossPct% lost from contact)."
+            "$remainPct% left (${fmtMps(units, speedOutMps)} of ${fmtMps(units, strokeMps)}; $contactLossPct% lost from contact)."
         }
     } else {
         if (showTravelBreakdown) {
@@ -2062,6 +2062,7 @@ internal fun describePathWaypointAt(
     waypoints: List<PathWaypoint>,
     index: Int,
     mode: AppDisplayMode,
+    units: UnitSystem,
 ): PathWaypointCardText {
     val wp = waypoints[index]
     val start = waypoints.firstOrNull { it.kind == PathWaypointKind.CUE_START } ?: waypoints.firstOrNull()
@@ -2071,6 +2072,7 @@ internal fun describePathWaypointAt(
         wp = wp,
         mode = mode,
         start = start,
+        units = units,
         isFirstContact = index == firstContactIdx,
         isFirstWaypoint = index == firstWaypointIdx,
     )
@@ -2078,7 +2080,8 @@ internal fun describePathWaypointAt(
 
 /**
  * Words for one path waypoint. [PathWaypoint]s carry numbers only; this turns them into the card text for
- * [mode]: [AppDisplayMode.SIMPLE] is plain English without units, [AppDisplayMode.PRO] adds m/s, cm and degrees.
+ * [mode]: [AppDisplayMode.SIMPLE] is plain English without units, [AppDisplayMode.PRO] adds speeds and distances in
+ * [units], and degrees.
  * [start] is the strike waypoint of the same shot, used for the 100% starting stroke speed and starting spin.
  * All remaining-speed percentages are relative to the starting stroke speed. On the first contact point
  * ([isFirstContact] = true), the card breaks down total loss into travel loss and contact loss; on subsequent
@@ -2088,6 +2091,7 @@ internal fun describePathWaypoint(
     wp: PathWaypoint,
     mode: AppDisplayMode,
     start: PathWaypoint?,
+    units: UnitSystem,
     isFirstContact: Boolean = true,
     isFirstWaypoint: Boolean = false,
 ): PathWaypointCardText {
@@ -2101,7 +2105,7 @@ internal fun describePathWaypoint(
             val hasEnglish = abs(side) >= NOTICEABLE_ENGLISH_RATIO
             val lines = if (pro) {
                 listOf(
-                    "Starting speed 100% (${fmtMps(wp.speedOutMps ?: 0.0)}" +
+                    "Starting speed 100% (${fmtMps(units, wp.speedOutMps ?: 0.0)}" +
                         (wp.speedUnits?.let { ", ${PlayerProfile.formatSpeedUnits(it)}/10" } ?: "") + ").",
                     "Spin at the tip: ${spinPercentText(tipK)}.",
                     if (hasEnglish) {
@@ -2132,9 +2136,9 @@ internal fun describePathWaypoint(
             val travelLossPct = (100 - remainPct).coerceAtLeast(0)
             val speedLine = if (pro) {
                 if (isFirstWaypoint) {
-                    "$remainPct% speed left (${fmtMps(atSpeed)} of ${fmtMps(strokeMps)}; $travelLossPct% lost in travel)."
+                    "$remainPct% speed left (${fmtMps(units, atSpeed)} of ${fmtMps(units, strokeMps)}; $travelLossPct% lost in travel)."
                 } else {
-                    "$remainPct% speed left (${fmtMps(atSpeed)} of ${fmtMps(strokeMps)})."
+                    "$remainPct% speed left (${fmtMps(units, atSpeed)} of ${fmtMps(units, strokeMps)})."
                 }
             } else {
                 if (isFirstWaypoint) {
@@ -2143,7 +2147,7 @@ internal fun describePathWaypoint(
                     "$remainPct% speed left."
                 }
             }
-            val after = fmtCm(wp.distanceAlongPathMeters)
+            val after = fmtDistance(units, wp.distanceAlongPathMeters)
             when (wp.transition) {
                 SpinPhysics.SpinRegimeChange.DRAW_TO_STUN -> PathWaypointCardText(
                     "Backspin gone",
@@ -2202,6 +2206,7 @@ internal fun describePathWaypoint(
                 strokeMps = strokeMps,
                 pro = pro,
                 showTravelBreakdown = isFirstContact,
+                units = units,
             )
             if (pro) {
                 val cut = ((wp.cutAngleRadians ?: 0.0) * 180.0 / PI).roundToInt()
@@ -2210,7 +2215,7 @@ internal fun describePathWaypoint(
                     "Contact $ball",
                     listOf(
                         speedLine,
-                        "$cut° cut sends $ball at ${fmtMps(given)}; cue leaves $deflect° off line.",
+                        "$cut° cut sends $ball at ${fmtMps(units, given)}; cue leaves $deflect° off line.",
                         "Arrives with ${spinPercentText(wp.verticalSpinBefore ?: 0.0)}, kept after contact.",
                     ),
                 )
@@ -2241,8 +2246,8 @@ internal fun describePathWaypoint(
                 "$ball stops",
                 if (pro) {
                     listOf(
-                        "$ball rolls ${fmtCm(wp.travelMeters ?: 0.0)} then stops.",
-                        "${fmtCm(wp.shortfallMeters ?: 0.0)} from the pocket.",
+                        "$ball rolls ${fmtDistance(units, wp.travelMeters ?: 0.0)} then stops.",
+                        "${fmtDistance(units, wp.shortfallMeters ?: 0.0)} from the pocket.",
                         "The cut or stroke gave it too little speed.",
                     )
                 } else {
@@ -2264,7 +2269,7 @@ internal fun describePathWaypoint(
                 if (pro) {
                     listOf(
                         "The slide after contact is over.",
-                        "$remainPct% speed left (${fmtMps(vout)} of ${fmtMps(strokeMps)}).",
+                        "$remainPct% speed left (${fmtMps(units, vout)} of ${fmtMps(units, strokeMps)}).",
                         "It had ${spinPercentText(kAt)} at contact.",
                     )
                 } else {
@@ -2290,6 +2295,7 @@ internal fun describePathWaypoint(
                 strokeMps = strokeMps,
                 pro = pro,
                 showTravelBreakdown = isFirstContact,
+                units = units,
             )
             val before = wp.sideSpinBefore ?: 0.0
             val after = wp.sideSpinAfter ?: 0.0
@@ -2337,6 +2343,7 @@ internal fun describePathWaypoint(
                 strokeMps = strokeMps,
                 pro = pro,
                 showTravelBreakdown = isFirstContact,
+                units = units,
             )
             PathWaypointCardText(
                 "Hits $ball",
@@ -2355,8 +2362,8 @@ internal fun describePathWaypoint(
             "Stops short",
             if (pro) {
                 listOf(
-                    "0% speed left after ${fmtCm(wp.travelMeters ?: 0.0)}.",
-                    "${fmtCm(wp.shortfallMeters ?: 0.0)} before contact with ${ballTag(wp.otherBallNumber)}.",
+                    "0% speed left after ${fmtDistance(units, wp.travelMeters ?: 0.0)}.",
+                    "${fmtDistance(units, wp.shortfallMeters ?: 0.0)} before contact with ${ballTag(wp.otherBallNumber)}.",
                     "Add stroke speed.",
                 )
             } else {
@@ -2372,7 +2379,7 @@ internal fun describePathWaypoint(
             val dropLine = if (arrive != null) {
                 val arrivePct = pctOf(arrive, strokeMps).coerceIn(0, 100)
                 if (pro) {
-                    "Drops in this pocket with $arrivePct% speed left (${fmtMps(arrive)} of ${fmtMps(strokeMps)})."
+                    "Drops in this pocket with $arrivePct% speed left (${fmtMps(units, arrive)} of ${fmtMps(units, strokeMps)})."
                 } else {
                     "Drops in this pocket with $arrivePct% speed left."
                 }
@@ -2391,7 +2398,7 @@ internal fun describePathWaypoint(
             PathWaypointCardText(
                 "Cue ball rests",
                 if (pro) {
-                    listOf("0% speed left after rolling ${fmtCm(wp.travelMeters ?: 0.0)}$via.", "Stops here: your next position.")
+                    listOf("0% speed left after rolling ${fmtDistance(units, wp.travelMeters ?: 0.0)}$via.", "Stops here: your next position.")
                 } else {
                     listOf("0% speed left: stops here$via.", "This is your position for the next shot.")
                 },

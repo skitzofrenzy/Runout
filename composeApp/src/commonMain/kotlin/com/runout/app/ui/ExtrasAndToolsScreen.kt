@@ -91,10 +91,7 @@ import kotlin.math.abs
 import kotlin.math.round
 import kotlin.math.roundToInt
 
-private const val MPS_TO_MPH: Double = 2.23694
-private const val MPS_TO_KMH: Double = 3.6
 private const val SECONDS_TO_MS: Double = 1000.0
-private const val METERS_TO_CM: Double = 100.0
 
 private val ToolsSuccessGreen = Color(0xFF4ADE80)
 private val ToolsWarningAmber = Color(0xFFFBBF24)
@@ -598,6 +595,7 @@ private fun ScoreAdjustBox(
 
 @Composable
 private fun SnookerBreakStepRow(step: SnookerBreakStep) {
+    val unitSystem = LocalUnitSystem.current
     val ballLabel = snookerBallName(step.ballType)
     val ptLabel = if (step.pointValue == 1) "1 pt" else "${step.pointValue} pts"
     val makePct = (step.makeProbability.coerceIn(0.0, 1.0) * 100.0).roundToInt()
@@ -630,13 +628,13 @@ private fun SnookerBreakStepRow(step: SnookerBreakStep) {
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "P(make): $makePct%  •  Speed: ${step.recommendedSpeedScale}/10  •  Tip: ${formatTipSummary(step.recommendedTip)}  •  Cue stop: ${formatVec2Meters(step.cueBallStopMeters)}",
+                    text = "P(make): $makePct%  •  Speed: ${step.recommendedSpeedScale}/10  •  Tip: ${formatTipSummary(step.recommendedTip)}  •  Cue stop: ${formatVec2Meters(step.cueBallStopMeters, unitSystem)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (respot != null) {
                     Text(
-                        text = "$ballLabel (re-spotted to WPBSA spot ${formatVec2Meters(respot)})",
+                        text = "$ballLabel (re-spotted to WPBSA spot ${formatVec2Meters(respot, unitSystem)})",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium,
                         color = ToolsAccentCyan,
@@ -649,6 +647,7 @@ private fun SnookerBreakStepRow(step: SnookerBreakStep) {
 
 @Composable
 private fun SnookerSafetyCard(safety: SnookerSafetyRecommendation) {
+    val unitSystem = LocalUnitSystem.current
     val targetType = SnookerSpots.ballTypeForNumber(safety.targetBallNumber)
     val targetName = if (targetType != null) {
         "${snookerBallName(targetType)} (#${safety.targetBallNumber})"
@@ -687,7 +686,7 @@ private fun SnookerSafetyCard(safety: SnookerSafetyRecommendation) {
                 )
             }
             Text(
-                text = "Cue stop: ${formatVec2Meters(safety.cueBallFinalMeters)}  •  Distance to baulk line: ${formatFixed(safety.distanceToBaulkLineMeters, 2)} m (${(safety.distanceToBaulkLineMeters * METERS_TO_CM).roundToInt()} cm)",
+                text = "Cue stop: ${formatVec2Meters(safety.cueBallFinalMeters, unitSystem)}  •  Distance to baulk line: ${unitSystem.distance(safety.distanceToBaulkLineMeters)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -1218,6 +1217,7 @@ private fun BreakSpeedMeterSection(
     analysis: Pair<BreakAudioEnvelopeResult, BreakSpeedEstimate>?,
     onSelectPreset: (Int) -> Unit,
 ) {
+    val unitSystem = LocalUnitSystem.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = "Acoustic Break-Speed Meter",
@@ -1272,7 +1272,7 @@ private fun BreakSpeedMeterSection(
 
         if (capturedPreset != null) {
             Text(
-                text = "${capturedPreset.subtitle}  •  Break dist: ${formatFixed(capturedPreset.breakDistanceMeters, 2)} m  •  Envelope rate: ${capturedPreset.envelopeSampleRateHz} Hz",
+                text = "${capturedPreset.subtitle}  •  About ${unitSystem.breakSpeed(capturedPreset.typicalLaunchSpeedMps)}  •  Break dist: ${unitSystem.travel(capturedPreset.breakDistanceMeters)}  •  Envelope rate: ${capturedPreset.envelopeSampleRateHz} Hz",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1285,11 +1285,6 @@ private fun BreakSpeedMeterSection(
 
         if (analysis != null) {
             val (env, estimate) = analysis
-            val launchMph = estimate.launchSpeedMps * MPS_TO_MPH
-            val launchKmh = estimate.launchSpeedMps * MPS_TO_KMH
-            val impactMph = estimate.impactSpeedMps * MPS_TO_MPH
-            val impactKmh = estimate.impactSpeedMps * MPS_TO_KMH
-
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
@@ -1313,13 +1308,13 @@ private fun BreakSpeedMeterSection(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                text = "${formatFixed(launchMph, 1)} mph",
+                                text = unitSystem.breakSpeed(estimate.launchSpeedMps),
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = ToolsAccentCyan,
                             )
                             Text(
-                                text = "${formatFixed(estimate.launchSpeedMps, 2)} m/s  •  ${formatFixed(launchKmh, 1)} km/h",
+                                text = unitSystem.speed(estimate.launchSpeedMps),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -1331,13 +1326,13 @@ private fun BreakSpeedMeterSection(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                text = "${formatFixed(impactMph, 1)} mph",
+                                text = unitSystem.breakSpeed(estimate.impactSpeedMps),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = ToolsSuccessGreen,
                             )
                             Text(
-                                text = "${formatFixed(estimate.impactSpeedMps, 2)} m/s  •  ${formatFixed(impactKmh, 1)} km/h",
+                                text = unitSystem.speed(estimate.impactSpeedMps),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -2155,8 +2150,7 @@ private fun snookerBallName(type: SnookerBallType): String = when (type) {
     SnookerBallType.BLACK -> "Black"
 }
 
-private fun formatVec2Meters(pos: Vec2): String =
-    "(${formatFixed(pos.x, 2)}, ${formatFixed(pos.y, 2)}) m"
+private fun formatVec2Meters(pos: Vec2, unitSystem: UnitSystem): String = unitSystem.position(pos.x, pos.y)
 
 private fun formatTipSummary(tip: TipOffset): String {
     val vert = when {

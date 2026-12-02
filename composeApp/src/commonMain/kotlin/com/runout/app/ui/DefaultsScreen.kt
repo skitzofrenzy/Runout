@@ -64,6 +64,8 @@ import com.runout.engine.profile.AimErrorEstimator
  * disabled until [myStatsShots] arrives.
  * @param speedAdvice Whether the shot card says to play harder or softer to match the plan on the table in use.
  * @param onSpeedAdviceChange Called with the new setting.
+ * @param unitSystem Whether lengths and speeds are shown in feet, inches and mph, or in metres, centimetres and km/h.
+ * @param onUnitSystemChange Called with the system the person picks.
  * @param onDeleteShotHistory Called when the person confirms deleting every recorded shot and table note; `null` leaves
  * the row out.
  */
@@ -84,6 +86,8 @@ internal fun DefaultsScreen(
     myStatsWorking: Boolean = false,
     speedAdvice: Boolean = true,
     onSpeedAdviceChange: (Boolean) -> Unit = {},
+    unitSystem: UnitSystem = UnitSystem.DEFAULT,
+    onUnitSystemChange: (UnitSystem) -> Unit = {},
     onDeleteShotHistory: (() -> Unit)? = null,
 ) {
     Column(
@@ -99,6 +103,7 @@ internal fun DefaultsScreen(
         ShowSafetyChanceRow(checked = showSafetyChance, onCheckedChange = onShowSafetyChanceChange)
         UseMyStatsRow(checked = useMyStats, onCheckedChange = onUseMyStatsChange, fitShots = myStatsShots, working = myStatsWorking)
         SpeedAdviceRow(checked = speedAdvice, onCheckedChange = onSpeedAdviceChange)
+        UnitsRow(selected = unitSystem, onSelect = onUnitSystemChange)
         if (onDeleteShotHistory != null) {
             DeleteShotHistoryRow(onConfirmDelete = onDeleteShotHistory)
         }
@@ -349,6 +354,35 @@ internal fun SpeedAdviceRow(
         onCheckedChange = onCheckedChange,
         modifier = modifier,
     )
+}
+
+private val unitSystemChoices: List<Pair<UnitSystem, String>> = listOf(
+    UnitSystem.IMPERIAL to UnitSystem.IMPERIAL.label,
+    UnitSystem.METRIC to UnitSystem.METRIC.label,
+)
+
+/**
+ * Units: whether lengths and speeds are shown in feet, inches, ft/s and mph (a break), or in metres, centimetres, m/s
+ * and km/h. Table sizes keep their names either way.
+ */
+@Composable
+internal fun UnitsRow(
+    selected: UnitSystem,
+    onSelect: (UnitSystem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DefaultsRow(
+        title = "Units",
+        description = "Imperial shows feet and inches, ft/s, and mph for a break. Metric shows metres and " +
+            "centimetres, m/s, and km/h for a break. Table sizes keep their names.",
+        modifier = modifier,
+    ) {
+        SegmentedChoice(
+            choices = unitSystemChoices,
+            selected = selected,
+            onSelect = onSelect,
+        )
+    }
 }
 
 /**

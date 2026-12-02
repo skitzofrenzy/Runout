@@ -17,14 +17,14 @@ class SpeedReadoutTest {
     fun simpleReadoutUsesWordsAndTableLengthsOnly() {
         assertEquals(
             "Speed 5 · Medium · about 2 table lengths",
-            formatSpeedReadout(5.0, nineFoot, AppDisplayMode.SIMPLE),
+            formatSpeedReadout(5.0, nineFoot, AppDisplayMode.SIMPLE, unitSystem = UnitSystem.METRIC),
         )
         assertEquals(
             "Speed 4 · Soft · about one table length",
-            formatSpeedReadout(4.0, nineFoot, AppDisplayMode.SIMPLE),
+            formatSpeedReadout(4.0, nineFoot, AppDisplayMode.SIMPLE, unitSystem = UnitSystem.METRIC),
         )
         for (units in PlayerProfile.SPEED_UNITS) {
-            val text = formatSpeedReadout(units, nineFoot, AppDisplayMode.SIMPLE)
+            val text = formatSpeedReadout(units, nineFoot, AppDisplayMode.SIMPLE, unitSystem = UnitSystem.METRIC)
             assertFalse(text.contains("m/s"), "Simple readout must not show m/s: $text")
             assertFalse(text.contains(" m "), "Simple readout must not show metres: $text")
             assertFalse(text.contains("/10"), "Simple readout must not show a /10 fraction: $text")
@@ -35,42 +35,42 @@ class SpeedReadoutTest {
     fun proReadoutShowsUnitRollingMetresAndSpeed() {
         assertEquals(
             "Speed 5/10 · 5.08 m roll · 1.00 m/s",
-            formatSpeedReadout(5.0, nineFoot, AppDisplayMode.PRO),
+            formatSpeedReadout(5.0, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC),
         )
         assertEquals(
             "Speed 10/10 · 89.9 m roll · 4.20 m/s",
-            formatSpeedReadout(10.0, nineFoot, AppDisplayMode.PRO),
+            formatSpeedReadout(10.0, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC),
         )
     }
 
     @Test
     fun readoutSnapsToQuarterUnitsAndClampsToTheScale() {
         assertEquals(
-            formatSpeedReadout(7.5, nineFoot, AppDisplayMode.PRO),
-            formatSpeedReadout(7.4, nineFoot, AppDisplayMode.PRO),
+            formatSpeedReadout(7.5, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC),
+            formatSpeedReadout(7.4, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC),
         )
         assertEquals(
-            formatSpeedReadout(7.25, nineFoot, AppDisplayMode.PRO),
-            formatSpeedReadout(7.3, nineFoot, AppDisplayMode.PRO),
+            formatSpeedReadout(7.25, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC),
+            formatSpeedReadout(7.3, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC),
         )
         assertEquals(
-            formatSpeedReadout(10.0, nineFoot, AppDisplayMode.PRO),
-            formatSpeedReadout(14.0, nineFoot, AppDisplayMode.PRO),
+            formatSpeedReadout(10.0, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC),
+            formatSpeedReadout(14.0, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC),
         )
         assertEquals(
-            formatSpeedReadout(0.0, nineFoot, AppDisplayMode.PRO),
-            formatSpeedReadout(-3.0, nineFoot, AppDisplayMode.PRO),
+            formatSpeedReadout(0.0, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC),
+            formatSpeedReadout(-3.0, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC),
         )
     }
 
     @Test
     fun speedsReadWithUpToTwoDecimalsAndNoTrailingZero() {
-        assertTrue(formatSpeedReadout(7.25, nineFoot, AppDisplayMode.SIMPLE).startsWith("Speed 7.25 · "))
-        assertTrue(formatSpeedReadout(7.5, nineFoot, AppDisplayMode.SIMPLE).startsWith("Speed 7.5 · "))
-        assertTrue(formatSpeedReadout(8.0, nineFoot, AppDisplayMode.SIMPLE).startsWith("Speed 8 · "))
-        assertTrue(formatSpeedReadout(7.25, nineFoot, AppDisplayMode.PRO).startsWith("Speed 7.25/10 · "))
-        assertTrue(formatSpeedReadout(7.5, nineFoot, AppDisplayMode.PRO).startsWith("Speed 7.5/10 · "))
-        assertTrue(formatSpeedReadout(8.0, nineFoot, AppDisplayMode.PRO).startsWith("Speed 8/10 · "))
+        assertTrue(formatSpeedReadout(7.25, nineFoot, AppDisplayMode.SIMPLE, unitSystem = UnitSystem.METRIC).startsWith("Speed 7.25 · "))
+        assertTrue(formatSpeedReadout(7.5, nineFoot, AppDisplayMode.SIMPLE, unitSystem = UnitSystem.METRIC).startsWith("Speed 7.5 · "))
+        assertTrue(formatSpeedReadout(8.0, nineFoot, AppDisplayMode.SIMPLE, unitSystem = UnitSystem.METRIC).startsWith("Speed 8 · "))
+        assertTrue(formatSpeedReadout(7.25, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC).startsWith("Speed 7.25/10 · "))
+        assertTrue(formatSpeedReadout(7.5, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC).startsWith("Speed 7.5/10 · "))
+        assertTrue(formatSpeedReadout(8.0, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC).startsWith("Speed 8/10 · "))
         for (units in PlayerProfile.SPEED_UNITS) {
             val text = PlayerProfile.formatSpeedUnits(units)
             assertFalse(text.endsWith("0") && text.contains('.'), "No trailing zero after the point: $text")
@@ -83,7 +83,7 @@ class SpeedReadoutTest {
         for (units in PlayerProfile.SPEED_UNITS) {
             val expectedMeters = PlayerProfile.rollingDistanceMeters(units, nineFoot.cloth)
             val expectedSpeed = PlayerProfile.speedForUnits(units)
-            val pro = formatSpeedRollSummary(units, nineFoot, AppDisplayMode.PRO)
+            val pro = formatSpeedRollSummary(units, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC)
             val metres = pro.substringBefore(" m roll").toDouble()
             val tolerance = if (expectedMeters >= 10.0) 0.051 else 0.0051
             assertTrue(abs(metres - expectedMeters) <= tolerance, pro)
@@ -95,10 +95,10 @@ class SpeedReadoutTest {
     @Test
     fun simpleLengthsScaleWithTheTableInUse() {
         val sevenFoot = TableSpec.sevenFootPool()
-        assertEquals("about 2 table lengths", formatSpeedRollSummary(5.0, nineFoot, AppDisplayMode.SIMPLE))
+        assertEquals("about 2 table lengths", formatSpeedRollSummary(5.0, nineFoot, AppDisplayMode.SIMPLE, unitSystem = UnitSystem.METRIC))
         assertTrue(
-            formatSpeedRollSummary(5.0, sevenFoot, AppDisplayMode.SIMPLE) !=
-                formatSpeedRollSummary(5.0, nineFoot, AppDisplayMode.SIMPLE),
+            formatSpeedRollSummary(5.0, sevenFoot, AppDisplayMode.SIMPLE, unitSystem = UnitSystem.METRIC) !=
+                formatSpeedRollSummary(5.0, nineFoot, AppDisplayMode.SIMPLE, unitSystem = UnitSystem.METRIC),
         )
     }
 
@@ -141,5 +141,35 @@ class SpeedReadoutTest {
         assertEquals("Firm", speedWordForUnits(7.25))
         assertEquals("Firm", speedWordForUnits(8.5))
         assertEquals("Power", speedWordForUnits(8.75))
+    }
+
+    @Test
+    fun proReadoutInImperialShowsFeetAndFeetPerSecond() {
+        assertEquals(
+            "Speed 5/10 · 17 ft roll · 3.3 ft/s",
+            formatSpeedReadout(5.0, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.IMPERIAL),
+        )
+        assertEquals(
+            "Speed 10/10 · 295 ft roll · 13.8 ft/s",
+            formatSpeedReadout(10.0, nineFoot, AppDisplayMode.PRO, unitSystem = UnitSystem.IMPERIAL),
+        )
+    }
+
+    @Test
+    fun withImperialSetNoSpeedTextNamesAMetricUnit() {
+        val metricUnit = Regex("""(\bm/s\b|\bkm/h\b|\d m\b|metre)""")
+        for (units in PlayerProfile.SPEED_UNITS) {
+            for (mode in AppDisplayMode.entries) {
+                val texts = listOf(
+                    formatSpeedReadout(units, nineFoot, mode, UnitSystem.IMPERIAL),
+                    formatSpeedRollSummary(units, nineFoot, mode, UnitSystem.IMPERIAL),
+                    formatSpeedBubble(units, mode, UnitSystem.IMPERIAL),
+                    formatSpeedStateDescription(units, mode, UnitSystem.IMPERIAL),
+                )
+                for (text in texts) assertFalse(metricUnit.containsMatchIn(text), "$mode $units: $text")
+            }
+        }
+        assertTrue(formatSpeedStateDescription(7.25, AppDisplayMode.PRO, UnitSystem.IMPERIAL).endsWith("feet per second"))
+        assertTrue(formatSpeedBubble(7.25, AppDisplayMode.PRO, UnitSystem.IMPERIAL).endsWith(" ft/s"))
     }
 }

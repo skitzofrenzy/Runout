@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.14.2] - 2026-12-02
+
+### Added
+- **Feet or Metres:** A new **Units** choice in Defaults. **Imperial** (the default) shows lengths in feet and inches, speeds in ft/s and break speed in mph; **Metric** shows metres and centimetres, m/s and km/h. Every distance, position and speed in the app follows it: the shot figures, choosing where the cue ball stops, the path inspector, the plan breakdown, the photo review's ball list, table feel, calibration and the break-speed meter. TalkBack reads them in full words.
+
 ## [0.14.1] - 2026-12-02
 
 ### Added

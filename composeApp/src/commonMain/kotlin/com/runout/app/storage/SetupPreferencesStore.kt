@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import com.runout.app.ui.AppDisplayMode
 import com.runout.app.ui.PathChipPosition
 import com.runout.app.ui.PlanningHorizonOption
+import com.runout.app.ui.UnitSystem
 import com.runout.engine.model.BallSetProfile
 import com.runout.engine.model.EightBallGroup
 import com.runout.engine.model.ExperienceLevel
@@ -95,6 +96,8 @@ data class SavedSetupPreferences(
     val showSafetyChance: Boolean = true,
     val useMyStats: Boolean = false,
     val speedAdvice: Boolean = true,
+    /** Whether lengths and speeds are shown in feet, inches and mph, or in metres, centimetres and km/h. */
+    val unitSystem: UnitSystem = UnitSystem.DEFAULT,
     /** True once the one-line tip under the step bar ("Played records what really happened...") has been shown. */
     val playedTipSeen: Boolean = false,
     /** True once the player has dragged a ball or tapped the cue ball or a pocket: the hint line under the table goes. */
@@ -118,6 +121,7 @@ data class SavedSetupPreferences(
         put(KEY_SHOW_SAFETY_CHANCE, showSafetyChance.toString())
         put(KEY_USE_MY_STATS, useMyStats.toString())
         put(KEY_SPEED_ADVICE, speedAdvice.toString())
+        put(KEY_UNIT_SYSTEM, unitSystem.storageKey)
         put(KEY_PLAYED_TIP_SEEN, playedTipSeen.toString())
         put(KEY_TABLE_HINT_SEEN, tableHintSeen.toString())
     }
@@ -168,6 +172,7 @@ data class SavedSetupPreferences(
         const val KEY_SHOW_SAFETY_CHANCE: String = "show_safety_chance"
         const val KEY_USE_MY_STATS: String = "use_my_stats"
         const val KEY_SPEED_ADVICE: String = "speed_advice"
+        const val KEY_UNIT_SYSTEM: String = "unit_system"
         const val KEY_PLAYED_TIP_SEEN: String = "played_tip_seen"
         const val KEY_TABLE_HINT_SEEN: String = "table_hint_seen"
 
@@ -199,6 +204,7 @@ data class SavedSetupPreferences(
             KEY_SHOW_SAFETY_CHANCE,
             KEY_USE_MY_STATS,
             KEY_SPEED_ADVICE,
+            KEY_UNIT_SYSTEM,
             KEY_PLAYED_TIP_SEEN,
             KEY_TABLE_HINT_SEEN,
         )
@@ -298,6 +304,8 @@ data class SavedSetupPreferences(
                 showSafetyChance = map[KEY_SHOW_SAFETY_CHANCE]?.toBooleanStrictOrNull() ?: true,
                 useMyStats = map[KEY_USE_MY_STATS]?.toBooleanStrictOrNull() ?: false,
                 speedAdvice = map[KEY_SPEED_ADVICE]?.toBooleanStrictOrNull() ?: true,
+                // A device that stored no choice (an install from before the setting) reads the default.
+                unitSystem = UnitSystem.fromStorageKey(map[KEY_UNIT_SYSTEM]),
                 playedTipSeen = map[KEY_PLAYED_TIP_SEEN]?.toBooleanStrictOrNull() ?: false,
                 tableHintSeen = map[KEY_TABLE_HINT_SEEN]?.toBooleanStrictOrNull() ?: false,
             )

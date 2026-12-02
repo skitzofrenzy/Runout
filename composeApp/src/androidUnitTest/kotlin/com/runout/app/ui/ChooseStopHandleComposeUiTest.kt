@@ -405,8 +405,8 @@ class ChooseStopHandleComposeUiTest {
     @Test
     fun aSpotNoStrokeReachesShowsTheHintRingLabelAndTheMessage() {
         val result = unreachableResult()
-        val overlay = chooseStopOverlayFor(planState, result)
-        val ui = ChosenStopUi(result, isWorking = false, displayMode = AppDisplayMode.SIMPLE)
+        val overlay = chooseStopOverlayFor(planState, result, units = UnitSystem.METRIC)
+        val ui = ChosenStopUi(result, isWorking = false, displayMode = AppDisplayMode.SIMPLE, units = UnitSystem.METRIC)
         composeRule.setContent {
             MaterialTheme(colorScheme = RunoutDarkColorScheme) {
                 Column {
@@ -421,7 +421,7 @@ class ChooseStopHandleComposeUiTest {
 
         composeRule.onNodeWithTag(CLOSEST_STOP_TAG).assertIsDisplayed()
         composeRule.onNodeWithText("Closest").assertIsDisplayed()
-        val message = ChosenStopWording.notReachedMessage(result)
+        val message = ChosenStopWording.notReachedMessage(result, units = UnitSystem.METRIC)
         assertTrue(message.startsWith("No stroke stops there. Closest: "), message)
         composeRule.onAllNodesWithText(message).assertCountEquals(2)
         composeRule.onNodeWithText("Drag the stop to the amber ring to use it.").assertIsDisplayed()
@@ -430,7 +430,7 @@ class ChooseStopHandleComposeUiTest {
 
     @Test
     fun theHintRingGoesWithATapOnEmptyCloth() {
-        val overlay = chooseStopOverlayFor(planState, unreachableResult())
+        val overlay = chooseStopOverlayFor(planState, unreachableResult(), units = UnitSystem.METRIC)
         setCanvas(overlay = overlay)
         composeRule.onNodeWithTag(CLOSEST_STOP_TAG).assertIsDisplayed()
 
@@ -450,7 +450,7 @@ class ChooseStopHandleComposeUiTest {
     fun theSimpleCardShowsTheSentenceAndTheNextBallLine() {
         composeRule.setContent {
             MaterialTheme(colorScheme = RunoutDarkColorScheme) {
-                YourStopBlock(ChosenStopUi(chosenStopResult(), isWorking = false, displayMode = AppDisplayMode.SIMPLE))
+                YourStopBlock(ChosenStopUi(chosenStopResult(), isWorking = false, displayMode = AppDisplayMode.SIMPLE, units = UnitSystem.METRIC))
             }
         }
         composeRule.waitForIdle()
@@ -479,6 +479,7 @@ class ChooseStopHandleComposeUiTest {
                         result = chosenStopResult(candidates = ways),
                         isWorking = false,
                         displayMode = AppDisplayMode.PRO,
+                        units = UnitSystem.METRIC,
                         onPickWay = { picked += it },
                     ),
                 )
@@ -508,7 +509,7 @@ class ChooseStopHandleComposeUiTest {
     fun withOneWayOnlyTheProCardShowsNoList() {
         composeRule.setContent {
             MaterialTheme(colorScheme = RunoutDarkColorScheme) {
-                YourStopBlock(ChosenStopUi(chosenStopResult(), isWorking = false, displayMode = AppDisplayMode.PRO))
+                YourStopBlock(ChosenStopUi(chosenStopResult(), isWorking = false, displayMode = AppDisplayMode.PRO, units = UnitSystem.METRIC))
             }
         }
         composeRule.waitForIdle()
@@ -519,7 +520,7 @@ class ChooseStopHandleComposeUiTest {
 
     @Test
     fun workingAndFailedStatesUseTheGuidesLines() {
-        var ui by mutableStateOf(ChosenStopUi(result = null, isWorking = true, displayMode = AppDisplayMode.SIMPLE))
+        var ui by mutableStateOf(ChosenStopUi(result = null, isWorking = true, displayMode = AppDisplayMode.SIMPLE, units = UnitSystem.METRIC))
         composeRule.setContent {
             MaterialTheme(colorScheme = RunoutDarkColorScheme) {
                 Column {
@@ -539,6 +540,7 @@ class ChooseStopHandleComposeUiTest {
             result = chosenStopResult(candidates = emptyList(), outcome = ChosenStopOutcome.FAILED),
             isWorking = false,
             displayMode = AppDisplayMode.PRO,
+            units = UnitSystem.METRIC,
         )
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("Couldn't work out a stroke for that spot. The plan is unchanged.").assertCountEquals(2)
@@ -550,7 +552,7 @@ class ChooseStopHandleComposeUiTest {
         composeRule.setContent {
             MaterialTheme(colorScheme = RunoutDarkColorScheme) {
                 StopBarLineRow(
-                    ChosenStopUi(chosenStopResult(), isWorking = false, displayMode = AppDisplayMode.PRO, onShowDetails = { details += 1 })
+                    ChosenStopUi(chosenStopResult(), isWorking = false, displayMode = AppDisplayMode.PRO, units = UnitSystem.METRIC, onShowDetails = { details += 1 })
                         .barLine()!!,
                 )
             }
@@ -563,7 +565,7 @@ class ChooseStopHandleComposeUiTest {
         assertEquals(1, details)
         val live = composeRule.onNodeWithTag(STOP_BAR_LINE_TAG).fetchSemanticsNode().config
         assertEquals(
-            ChosenStopWording.announcement(chosenStopResult(), simple = false),
+            ChosenStopWording.announcement(chosenStopResult(), simple = false, units = UnitSystem.METRIC),
             live.getOrNull(SemanticsProperties.ContentDescription)?.single(),
             "a screen reader hears the whole result",
         )
@@ -574,7 +576,7 @@ class ChooseStopHandleComposeUiTest {
     fun noBlockAndNoLineWhileNothingHasBeenAsked() {
         composeRule.setContent {
             MaterialTheme(colorScheme = RunoutDarkColorScheme) {
-                val ui = ChosenStopUi(result = null, isWorking = false, displayMode = AppDisplayMode.SIMPLE)
+                val ui = ChosenStopUi(result = null, isWorking = false, displayMode = AppDisplayMode.SIMPLE, units = UnitSystem.METRIC)
                 YourStopBlock(ui)
                 ui.barLine()?.let { StopBarLineRow(it) }
             }
@@ -583,5 +585,50 @@ class ChooseStopHandleComposeUiTest {
 
         composeRule.onAllNodesWithTag(YOUR_STOP_BLOCK_TAG).assertCountEquals(0)
         composeRule.onAllNodesWithTag(STOP_BAR_LINE_TAG).assertCountEquals(0)
+    }
+
+    @Test
+    fun withImperialSetTheSimpleCardSpeaksInInches() {
+        composeRule.setContent {
+            MaterialTheme(colorScheme = RunoutDarkColorScheme) {
+                YourStopBlock(ChosenStopUi(chosenStopResult(), isWorking = false, displayMode = AppDisplayMode.SIMPLE, units = UnitSystem.IMPERIAL))
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(
+            "To stop here: a touch softer with a little more draw (speed 6.25), off the right long cushion, then the foot cushion. " +
+                "Lands about 1.6 in away.",
+        ).assertIsDisplayed()
+        composeRule.onAllNodesWithText(" cm", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun withImperialSetTheProCardShowsFeetPerSecondAndInches() {
+        val ways = listOf(
+            stopCandidate(miss = 0.04, make = 0.88),
+            stopCandidate(speed = 7.0, height = 0.0, family = CueBallSpinPreset.STUN, miss = 0.06, make = 0.91),
+        )
+        composeRule.setContent {
+            MaterialTheme(colorScheme = RunoutDarkColorScheme) {
+                YourStopBlock(
+                    ChosenStopUi(
+                        result = chosenStopResult(candidates = ways),
+                        isWorking = false,
+                        displayMode = AppDisplayMode.PRO,
+                        units = UnitSystem.IMPERIAL,
+                    ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Stops 1.6 in from your spot").assertIsDisplayed()
+        composeRule.onNodeWithText("Speed 6.25 · 4.7 ft/s · tip side 0.00 R, height −0.30 R").assertIsDisplayed()
+        composeRule.onNodeWithText("Next ball #4: 16 in away, 15° cut, 94 % (plan: 33 in, 32°, 86 %)").assertIsDisplayed()
+        composeRule.onNodeWithText("1.6 in off · make 88 %").assertIsDisplayed()
+        composeRule.onNodeWithText("2.4 in off · make 91 %").assertIsDisplayed()
+        composeRule.onAllNodesWithText(" cm", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("m/s", substring = true).assertCountEquals(0)
     }
 }

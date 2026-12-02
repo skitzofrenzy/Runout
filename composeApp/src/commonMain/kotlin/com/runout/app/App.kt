@@ -215,6 +215,8 @@ import com.runout.app.ui.PlanGlanceCard
 import com.runout.app.ui.PlanGlanceState
 import com.runout.app.ui.UnlockStatsSheet
 import com.runout.app.ui.UnlockStatsWording
+import com.runout.app.ui.LocalUnitSystem
+import com.runout.app.ui.UnitSystem
 import com.runout.app.ui.PlanLoading
 import com.runout.app.ui.PlanWait
 import com.runout.app.ui.rememberPlanLoading
@@ -315,9 +317,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
-
-private const val METERS_TO_CM: Double = 100.0
-private const val METERS_TO_FEET: Double = 3.28084
 
 private val PLANNER_SURFACE_PRESET_LABELS: Map<AssumedSurfacePreset, String> = mapOf(
     AssumedSurfacePreset.PRO_BROADCAST_FAST to "Pro Fast",
@@ -885,6 +884,7 @@ internal fun AppContent(
         result = chosenStop,
         isWorking = choosingStop,
         displayMode = displayMode,
+        units = storedPrefs.unitSystem,
         onPickWay = { index -> planSession.pickCandidate(index) },
         onShowDetails = { showStopDetails = true },
     )
@@ -897,7 +897,7 @@ internal fun AppContent(
             replanning = planSession.isBusy && !choosingStop,
             planFailed = planSession.hasFailed,
         ),
-        overlay = chooseStopOverlayFor(activeRolling, chosenStop),
+        overlay = chooseStopOverlayFor(activeRolling, chosenStop, storedPrefs.unitSystem),
         ui = stopUi,
         isDragging = isDraggingStop,
         onDrag = { isDraggingStop = true },
@@ -1094,6 +1094,7 @@ internal fun AppContent(
         showSafetyChance: Boolean = storedPrefs.showSafetyChance,
         useMyStats: Boolean = storedPrefs.useMyStats,
         speedAdvice: Boolean = storedPrefs.speedAdvice,
+        unitSystem: UnitSystem = storedPrefs.unitSystem,
     ) {
         val next = storedPrefs.copy(
             hasCompletedSetup = hasCompletedSetup,
@@ -1111,6 +1112,7 @@ internal fun AppContent(
             showSafetyChance = showSafetyChance,
             useMyStats = useMyStats,
             speedAdvice = speedAdvice,
+            unitSystem = unitSystem,
         )
         storedPrefs = next
         setupStore.save(next)
@@ -1209,7 +1211,7 @@ internal fun AppContent(
             }
             snackbarHostState.showSnackbar(
                 message = if (saved) {
-                    shotRecordedMessage(displayMode, result.cueRestComparison, foul)
+                    shotRecordedMessage(displayMode, result.cueRestComparison, storedPrefs.unitSystem, foul)
                 } else {
                     "Couldn't save the shot on this device"
                 },
@@ -1498,7 +1500,10 @@ internal fun AppContent(
         }
     }
 
-    CompositionLocalProvider(LocalRunoutStorage provides runoutStorage) {
+    CompositionLocalProvider(
+        LocalRunoutStorage provides runoutStorage,
+        LocalUnitSystem provides storedPrefs.unitSystem,
+    ) {
     MaterialTheme(colorScheme = RunoutDarkColorScheme) {
         if (!termsAccepted) {
             TermsAcknowledgementScreen(
@@ -2511,6 +2516,8 @@ internal fun AppContent(
                                 myStatsWorking = playerStatsUi.planFitPending,
                                 speedAdvice = storedPrefs.speedAdvice,
                                 onSpeedAdviceChange = { persistSetupPreferences(speedAdvice = it) },
+                                unitSystem = storedPrefs.unitSystem,
+                                onUnitSystemChange = { persistSetupPreferences(unitSystem = it) },
                                 onDeleteShotHistory = {
                                     scope.launch {
                                         val deleted = try {
@@ -3500,6 +3507,7 @@ internal fun FallbackAdviceCard(
     title: String,
     chances: PlanChances = PlanChances(displayMode = displayMode),
 ) {
+    val unitSystem = LocalUnitSystem.current
     val shownChances = chances.copy(displayMode = displayMode)
     Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
         RunoutSectionHeader(title = title)
@@ -3538,7 +3546,7 @@ internal fun FallbackAdviceCard(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = formatSpeedReadout(advice.speedUnits, tableSpec, displayMode),
+                    text = formatSpeedReadout(advice.speedUnits, tableSpec, displayMode, unitSystem),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.tertiary,
@@ -3564,7 +3572,7 @@ internal fun FallbackAdviceCard(
                 }
                 if (displayMode == AppDisplayMode.PRO) {
                     Text(
-                        text = fallbackProDetails(advice, tableSpec, showSafetyChance = shownChances.showSafetyChance),
+                        text = fallbackProDetails(advice, unitSystem, tableSpec, showSafetyChance = shownChances.showSafetyChance),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -3580,6 +3588,7 @@ internal fun FallbackAdviceCard(
  */
 internal fun fallbackProDetails(
     advice: FallbackAdvice,
+    units: UnitSystem,
     tableSpec: TableSpec = TableSpec.nineFootPool(),
     showSafetyChance: Boolean = true,
 ): String {
@@ -3590,11 +3599,11 @@ internal fun fallbackProDetails(
         parts += "${fallbackChanceLabel(advice.kind)} ${formatOneDecimal(advice.outcomeProbability * 100.0)} %"
     }
     parts += listOf(
-        formatSpeedReadout(advice.speedUnits, tableSpec, AppDisplayMode.PRO),
+        formatSpeedReadout(advice.speedUnits, tableSpec, AppDisplayMode.PRO, units),
         "tip side ${formatTwoDecimals(advice.tip.sideRatio)} R, height ${formatTwoDecimals(advice.tip.verticalRatio)} R",
     )
-    advice.cushionPoint?.let { parts += "cushion point x ${formatTwoDecimals(it.x)} m, y ${formatTwoDecimals(it.y)} m" }
-    advice.cueBallRest?.let { parts += "cue ball stops at x ${formatTwoDecimals(it.x)} m, y ${formatTwoDecimals(it.y)} m" }
+    advice.cushionPoint?.let { parts += "cushion point x ${units.coordinate(it.x)}, y ${units.coordinate(it.y)}" }
+    advice.cueBallRest?.let { parts += "cue ball stops at x ${units.coordinate(it.x)}, y ${units.coordinate(it.y)}" }
     return parts.joinToString(" · ")
 }
 
@@ -3621,6 +3630,7 @@ internal fun SimpleModeShotSection(
     chosenStop: ChosenStopUi? = null,
     planLoading: PlanLoading = PlanLoading.Idle,
 ) {
+    val unitSystem = LocalUnitSystem.current
     Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
         val activePlan = rollingPlan?.window
         val steps = activePlan?.steps.orEmpty()
@@ -3649,7 +3659,7 @@ internal fun SimpleModeShotSection(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Element)) {
                 if (activePlan != null && activeStep != null) {
-                    val speedReadout = formatSpeedReadout(activeStep.recommendedSpeedUnits, tableSpec, AppDisplayMode.SIMPLE)
+                    val speedReadout = formatSpeedReadout(activeStep.recommendedSpeedUnits, tableSpec, AppDisplayMode.SIMPLE, unitSystem)
                     // Part of the Speed data point: it words the same speed against the table in use, so the card keeps its numbers.
                     val speedAdviceLine = speedAdvice?.simpleLine(activeStep.recommendedSpeedUnits)
                     val tipWord = plainTipLabel(activeStep.recommendedTip)
@@ -3894,7 +3904,7 @@ internal fun SimpleModeShotSection(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = "${formatSpeedReadout(fallbackShot.recommendedSpeedUnits, tableSpec, AppDisplayMode.SIMPLE)} • Spin: " +
+                                    text = "${formatSpeedReadout(fallbackShot.recommendedSpeedUnits, tableSpec, AppDisplayMode.SIMPLE, unitSystem)} • Spin: " +
                                         if (solvedTip != null) {
                                             plainTipLabel(solvedTip)
                                         } else {
@@ -4315,9 +4325,10 @@ private fun SelectedShotReadoutBar(
     tableSpec: TableSpec,
     onTapCueHitGuide: (() -> Unit)? = null,
 ) {
+    val unitSystem = LocalUnitSystem.current
     val cutDeg = formatOneDecimal(abs(radiansToDegrees(shot.aim.cutAngleRadians)))
-    val cueDistText = formatDistanceMeters(shot.aim.cueToGhostDistanceMeters)
-    val obDistText = formatDistanceMeters(shot.aim.objectToPocketDistanceMeters)
+    val cueDistText = unitSystem.travel(shot.aim.cueToGhostDistanceMeters)
+    val obDistText = unitSystem.travel(shot.aim.objectToPocketDistanceMeters)
     val scratchSpins = shot.cueBallPaths.values.filter { it.hitsScratchPocket != null }
     // The tip that gives the recommended spin state at the object ball for this distance and speed, if one does.
     val solvedTip = shot.solvedTip(tableSpec)
@@ -4353,7 +4364,7 @@ private fun SelectedShotReadoutBar(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = "Cut $cutDeg° • ${formatSpeedReadout(shot.recommendedSpeedUnits, tableSpec, AppDisplayMode.PRO)}",
+                    text = "Cut $cutDeg° • ${formatSpeedReadout(shot.recommendedSpeedUnits, tableSpec, AppDisplayMode.PRO, unitSystem)}",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.tertiary,
                 )
@@ -4455,6 +4466,7 @@ private fun ShotRecommendationCard(
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
+    val unitSystem = LocalUnitSystem.current
     val borderColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
     val containerColor = if (isSelected) RunoutColors.SurfaceMid else MaterialTheme.colorScheme.surface
     val cutAngleDeg = formatOneDecimal(abs(radiansToDegrees(shot.aim.cutAngleRadians)))
@@ -4505,7 +4517,7 @@ private fun ShotRecommendationCard(
                 )
             }
             Text(
-                text = "Cut: $cutAngleDeg°  •  ${formatSpeedReadout(shot.recommendedSpeedUnits, tableSpec, AppDisplayMode.PRO)}  •  Spin: ${shot.recommendedSpin.name}",
+                text = "Cut: $cutAngleDeg°  •  ${formatSpeedReadout(shot.recommendedSpeedUnits, tableSpec, AppDisplayMode.PRO, unitSystem)}  •  Spin: ${shot.recommendedSpin.name}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -4529,12 +4541,13 @@ internal fun ActivePlanReadoutBar(
     missLine: MissLine? = null,
     missAnnouncement: String? = null,
 ) {
+    val unitSystem = LocalUnitSystem.current
     val steps = plan.steps
     if (steps.isEmpty()) return
     // The window starts at the focused shot.
     val activeStep = steps.first()
     val nextStep = steps.getOrNull(1)
-    val spreadCm = (activeStep.uncertainty.landingSpreadRadiusMeters * METERS_TO_CM).roundToInt()
+    val spread = unitSystem.tolerance(activeStep.uncertainty.landingSpreadRadiusMeters)
     val cutDeg = formatOneDecimal(abs(radiansToDegrees(activeStep.compensatedAim.geometricAim.cutAngleRadians)))
     val tightness = computeShotTightness(activeStep, nextStep)
 
@@ -4581,7 +4594,7 @@ internal fun ActivePlanReadoutBar(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "Cut $cutDeg° • ${formatSpeedReadout(activeStep.recommendedSpeedUnits, tableSpec, AppDisplayMode.PRO)} • ±$spreadCm cm",
+                    text = "Cut $cutDeg° • ${formatSpeedReadout(activeStep.recommendedSpeedUnits, tableSpec, AppDisplayMode.PRO, unitSystem)} • $spread",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -4874,6 +4887,7 @@ private fun RunoutPlanCard(
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
+    val unitSystem = LocalUnitSystem.current
     val borderColor = if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surfaceVariant
     val containerColor = if (isSelected) RunoutColors.SurfaceMid else MaterialTheme.colorScheme.surface
     val clearProbText = formatPercentOneDecimal(plan.cumulativeRunoutProbability)
@@ -4924,7 +4938,7 @@ private fun RunoutPlanCard(
                         sizeDp = 18.dp,
                     )
                     Text(
-                        text = "${step.stepNumber}. #${step.targetBall.number} -> ${step.pocketId.displayName} • $makeText • $posText • ${formatSpeedReadout(step.recommendedSpeedUnits, tableSpec, displayMode)}",
+                        text = "${step.stepNumber}. #${step.targetBall.number} -> ${step.pocketId.displayName} • $makeText • $posText • ${formatSpeedReadout(step.recommendedSpeedUnits, tableSpec, displayMode, unitSystem)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -4941,12 +4955,6 @@ private fun radiansToDegrees(rad: Double): Double = rad * 180.0 / PI
 private fun formatShotSummary(shot: ShotRecommendation): String {
     val cutDegreesRounded = round(abs(radiansToDegrees(shot.aim.cutAngleRadians))).toInt()
     return "Ball ${shot.targetBall.number} -> ${shot.pocket.id.displayName} ($cutDegreesRounded° cut, ${shot.recommendedSpin.name.lowercase()})"
-}
-
-private fun formatDistanceMeters(meters: Double): String {
-    val cm = (meters * METERS_TO_CM).roundToInt()
-    val feet = formatOneDecimal(meters * METERS_TO_FEET)
-    return "$cm cm ($feet ft)"
 }
 
 private fun formatOneDecimal(value: Double): String {

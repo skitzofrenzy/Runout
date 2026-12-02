@@ -107,19 +107,19 @@ class StopHandleGeometryTest {
     fun theOverlayMarksTheSpotThePlannersStopAndTheClosestStop() {
         val plan = planned()
         val applied = result(plan, ChosenStopOutcome.APPLIED)
-        val overlay = chooseStopOverlayFor(plan, applied)
+        val overlay = chooseStopOverlayFor(plan, applied, units = UnitSystem.METRIC)
         assertEquals(applied.target, overlay.spot)
         assertEquals(applied.plannerStroke?.rest, overlay.plannerStop)
         assertNull(overlay.closestStop, "a reached spot has no hint")
         assertEquals(plan.window?.steps?.get(1)?.targetBall?.number, overlay.nextBallNumber)
         assertTrue(overlay.stateDescription.startsWith("Your spot, stops "))
 
-        val missed = chooseStopOverlayFor(plan, result(plan, ChosenStopOutcome.NOT_REACHED))
+        val missed = chooseStopOverlayFor(plan, result(plan, ChosenStopOutcome.NOT_REACHED), units = UnitSystem.METRIC)
         assertNotNull(missed.closestStop)
         assertNull(missed.plannerStop, "the planner's ring shows only while the player's stroke is applied")
         assertEquals("Planned by Runout", missed.stateDescription)
 
-        val none = chooseStopOverlayFor(plan, null)
+        val none = chooseStopOverlayFor(plan, null, units = UnitSystem.METRIC)
         assertNull(none.spot)
         assertEquals("Planned by Runout", none.stateDescription)
     }

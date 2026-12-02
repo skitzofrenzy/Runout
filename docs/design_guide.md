@@ -430,7 +430,7 @@ The dialog is a center `AlertDialog` (§7):
 | | Simple | Pro |
 |---|---|---|
 | Photo view, taps, zoom, outlines, history, table view, duplicates | Same | Same |
-| Ball list rows | Number, ordinal and badges | Also confidence `%` and position in metres |
+| Ball list rows | Number, ordinal and badges | Also confidence `%` and position in the chosen units |
 | *Est. 3D Camera Height*, *Median Ball-Centre Error* | Hidden | Tiles at the end of card B |
 | *Detection Diagnostics* | Hidden | Collapsed accordion, as today |
 
@@ -679,6 +679,23 @@ A stepper that is not for speed passes its own lines to `RunoutStepper` (`decrea
 | **Tier 2 — Section Header** | `titleMedium` | `16 sp` / SemiBold | `#F1F5F9` (`onBackground`) | Clear task/group name: **`Recommended Shot`**, **`Your Table Setup`**, **`Other Run-Out Routes (2)`**. Maximum 1 optional right-aligned count or action link (`See all`). |
 | **Tier 3 — Card Header** | `titleSmall` | `14 sp` / SemiBold | `#F1F5F9` (`onSurface`) | Concise title (`1` line, `maxLines = 1, Ellipsis`). |
 | **Tier 4 — Body & Micro Copy** | `bodyMedium` / `bodySmall` / `labelSmall` | `14 sp` (20 sp LH) / `12 sp` / `11 sp` | `#E2E8F0` / `#94A3B8` (`onSurfaceVariant`) | Use active voice (`"Tap a corner handle to adjust"`), max ~55 chars per line where possible. |
+
+### Units: Imperial or Metric
+
+The engine works in SI; the app converts only when it words a figure, through one formatter (`UnitSystem` in `ui/Units.kt`). **Defaults → Units** chooses **Imperial** (the default: feet and inches, ft/s, mph for a break) or **Metric** (metres and centimetres, m/s, km/h for a break). The choice is kept on the device; an install from before the setting reads Imperial. Table sizes keep their names (*"9 ft Pool"*) in either system. Every length and speed a screen shows or a screen reader speaks goes through the formatter; no screen writes a unit by hand.
+
+| Quantity | Imperial | Metric |
+|---|---|---|
+| A point on the table (ball position, tapped spot) | feet and inches to the nearest inch, *"1 ft 11 in"*; a pair is *"Pos (1 ft 11 in, 1 ft 7 in)"* | metres to the centimetre, *"0.58 m"* |
+| A distance (a miss, a leg, how far a ball moves) | inches with one decimal under 10 in (*"4.5 in"*), whole inches to 3 ft, feet and inches to 10 ft (*"5 ft 3 in"*), whole feet beyond | whole cm under 1 m (*"18 cm"*), metres with one decimal from 1 m (*"1.2 m"*) |
+| A roll or a leg of a shot | feet, one decimal under 10 ft (*"9.4 ft roll"*), whole feet beyond | metres, two decimals under 10 m (*"2.86 m roll"*), one decimal beyond |
+| A tolerance | *"±2.8 in"* | *"±7 cm"* |
+| A speed | ft/s to a tenth, *"4.7 ft/s"* | m/s to the hundredth, *"1.43 m/s"* |
+| A break speed | mph, with ft/s beneath, *"23.3 mph"* | km/h, with m/s beneath, *"37.4 km/h"* |
+| A pocket opening | inches to a tenth, *"4.5 in"* | whole mm, *"114 mm"* |
+| A measured error (calibration, photo) | inches to the hundredth, *"0.48 in"* | mm to a tenth, *"12.3 mm"* |
+
+Rounding follows the quantity, so the figure keeps its meaning: a position near a foot never reads *"0 ft 12 in"* (11.9 in is *"1 ft 0 in"*), a negative figure keeps its sign unless it rounds to nothing, and "under 1 cm" becomes "under 0.4 in". A screen reader hears words, not abbreviations: *"1 foot 11 inches"*, *"4.7 feet per second"*, *"plus or minus 2.8 inches"*. Dimensionless slopes (mm/m, degrees) and prose in drills that gives both systems are left as written. The Simple-mode rule against raw units (§7) is unchanged: Simple words distances in table lengths or plain English; the units setting applies wherever a figure is shown.
 
 ### Divider Discipline ("Should a Divider Be Here?")
 
@@ -1373,6 +1390,7 @@ Opened from the side menu (`Settings & Help`, above `Replay Welcome Tour`). A pl
 - **Next button:** two radio rows, `Preview the plan` and `Record what I played`.
 - **Show run-out chance** and **Show safety success:** switch rows (title and switch on one 48 dp toggleable line, explanation below), both on by default.
 - **Use my stats in plans:** a switch row, off by default and disabled until the player's stats are unlocked, reading *"Unlock your stats to use this: 12 of 20 shots"* with a **How to unlock** text button (`48 dp`) that opens the `Unlock your stats` sheet (§9.B, Plan at a Glance, Unlocking your stats). It decides which profile chooses the plan's shots; the figures always show the level, with the player's own as a second series. Once unlocked, opening `Defaults` works the fit out (in Simple and Pro alike) and the row reads *"Working out your accuracy…"*, disabled, until it lands; on, it reads *"Using your aim from N shots"*, and it can always be turned off. **Speed advice:** a switch row, on by default.
+- **Units:** a two-segment choice, `Imperial · Metric`, each segment at least 48 dp high; Imperial is the default. It changes every length and speed the app shows (§8, Units).
 - **Your shot history:** an outlined button `Delete my shot history …` opens the dialog *"Delete all recorded shots and table notes?"* (`Delete` / `Keep`); the confirmation reads *"Shot history deleted"*.
 
 ### G. `Scorekeeper & Shot Clock` (pushed route)

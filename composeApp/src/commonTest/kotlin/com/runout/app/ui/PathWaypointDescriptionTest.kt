@@ -60,7 +60,7 @@ class PathWaypointDescriptionTest {
     private val waypoints = listOf(strike, objectContact, cushion, ballContact)
 
     private fun describe(index: Int, mode: AppDisplayMode) =
-        describePathWaypointAt(waypoints, index, mode)
+        describePathWaypointAt(waypoints, index, mode, units = UnitSystem.METRIC)
 
     @Test
     fun strikeShowsStartingSpeedAsOneHundredPercent() {
@@ -122,9 +122,9 @@ class PathWaypointDescriptionTest {
         )
         val list = listOf(strike, transition, slideEnds)
         for (mode in AppDisplayMode.entries) {
-            val slide = describePathWaypointAt(list, 2, mode).lines.joinToString(" ")
+            val slide = describePathWaypointAt(list, 2, mode, units = UnitSystem.METRIC).lines.joinToString(" ")
             assertTrue("50% speed left" in slide, "post-impact remaining missing in $mode: $slide")
-            val spin = describePathWaypointAt(list, 1, mode).lines.joinToString(" ")
+            val spin = describePathWaypointAt(list, 1, mode, units = UnitSystem.METRIC).lines.joinToString(" ")
             assertTrue("95% speed left" in spin, "spin transition remaining missing in $mode: $spin")
             assertTrue("5% lost in travel" in spin, "first point after strike shows travel loss in $mode: $spin")
         }
@@ -136,6 +136,21 @@ class PathWaypointDescriptionTest {
             for (index in waypoints.indices) {
                 val card = describe(index, mode)
                 assertTrue(card.lines.size <= 3, "card ${card.title} has ${card.lines.size} lines in $mode")
+            }
+        }
+    }
+
+    @Test
+    fun withImperialSetTheProCardsShowFeetPerSecondAndNoMetricUnit() {
+        val first = describePathWaypointAt(waypoints, 1, AppDisplayMode.PRO, units = UnitSystem.IMPERIAL).lines.first()
+        assertTrue("5.9 ft/s of 6.6 ft/s" in first, first)
+        val metricUnit = Regex("""(\bm/s\b|\bcm\b|\bmm\b|\d m\b)""")
+        for (mode in AppDisplayMode.entries) {
+            for (index in waypoints.indices) {
+                val card = describePathWaypointAt(waypoints, index, mode, units = UnitSystem.IMPERIAL)
+                for (text in listOf(card.title) + card.lines) {
+                    assertFalse(metricUnit.containsMatchIn(text), "card ${card.title} in $mode: $text")
+                }
             }
         }
     }

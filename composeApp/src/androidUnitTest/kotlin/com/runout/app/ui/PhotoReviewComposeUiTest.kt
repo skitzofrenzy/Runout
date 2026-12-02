@@ -338,6 +338,13 @@ class PhotoReviewComposeUiTest {
         val balls = ballCount()
         assertTrue(balls > 0)
         assertEquals("a position on every row", balls, positionTexts().size)
+        val feetAndInches = Regex("""Pos \(\d+ ft \d+ in, \d+ ft \d+ in\)""")
+        assertTrue(
+            "positions in feet and inches with Imperial set",
+            positionTexts().all { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { feetAndInches.matches(it.text) }
+            },
+        )
         assertEquals("a confidence on every row", balls, confidenceTexts().size)
         composeRule.onNodeWithText("Est. 3D Camera Height").performScrollTo().assertExists()
     }

@@ -395,6 +395,7 @@ private fun ExpandedRow(
     onTable: Boolean,
 ) {
     val ctx = PlanBreakdownWording.Context(
+        units = LocalUnitSystem.current,
         simple = state.simple,
         tableLengthMeters = state.plan.focusLayout.table.lengthMeters,
         levelProfile = state.levelProfile,

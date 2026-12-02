@@ -323,6 +323,8 @@ data class BreakAudioPreset(
     val micToCueBallDistanceMeters: Double,
     val micToRackDistanceMeters: Double,
     val slidingFrictionMuS: Double,
+    /** The launch speed this envelope is meant to stand for, in metres per second; the screen words it in the chosen units. */
+    val typicalLaunchSpeedMps: Double,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -335,7 +337,8 @@ data class BreakAudioPreset(
             breakDistanceMeters == other.breakDistanceMeters &&
             micToCueBallDistanceMeters == other.micToCueBallDistanceMeters &&
             micToRackDistanceMeters == other.micToRackDistanceMeters &&
-            slidingFrictionMuS == other.slidingFrictionMuS
+            slidingFrictionMuS == other.slidingFrictionMuS &&
+            typicalLaunchSpeedMps == other.typicalLaunchSpeedMps
     }
 
     override fun hashCode(): Int {
@@ -348,6 +351,7 @@ data class BreakAudioPreset(
         result = 31 * result + micToCueBallDistanceMeters.hashCode()
         result = 31 * result + micToRackDistanceMeters.hashCode()
         result = 31 * result + slidingFrictionMuS.hashCode()
+        result = 31 * result + typicalLaunchSpeedMps.hashCode()
         return result
     }
 }
@@ -383,7 +387,7 @@ object TutorialsAndDrillsCatalog {
                 category = "Aiming",
                 summary = "Visualize the phantom cue-ball contact position directly behind the object ball on the pocket line.",
                 keyTakeaways = listOf(
-                    "Extend the pocket-to-object-ball centre line backwards by one ball diameter (2R = 57.15 mm).",
+                    "Extend the pocket-to-object-ball centre line backwards by one ball diameter (2R = 2.25 in, 57.15 mm).",
                     "Lock onto the ghost-ball centre before stepping down into your stance.",
                     "Check fractional ball overlap (full, 3/4, 1/2, 1/4) as a cross-check for cut angles.",
                 ),
@@ -398,8 +402,8 @@ object TutorialsAndDrillsCatalog {
                 ),
                 practiceRulesState = GameRulesState(gameType = GameType.NINE_BALL),
                 visualStages = buildVisualStages(
-                    stage1Badge = "2R = 57.15 mm Extension",
-                    stage1Text = "Extend the Foot Left pocket line backward through the #1 ball by one ball diameter (57.15 mm) to locate the phantom ghost-ball target.",
+                    stage1Badge = "2R = 2.25 in (57 mm) Extension",
+                    stage1Text = "Extend the Foot Left pocket line backward through the #1 ball by one ball diameter (2.25 in, 57.15 mm) to locate the phantom ghost-ball target.",
                     stage2Badge = "~13° Cut Aim Line",
                     stage2Text = "Step straight down the cue-to-ghost line at medium speed (7/10) with a center-ball stroke so the cue ball travels cleanly to the contact ring.",
                     stage3Badge = "Ghost-Ball Contact",
@@ -419,8 +423,8 @@ object TutorialsAndDrillsCatalog {
                 summary = "Align your vision centre, bridge hand, and pendulum forearm strictly down the shot line.",
                 keyTakeaways = listOf(
                     "Step straight into the shot line so your grip hand drops naturally under your shoulder.",
-                    "Keep a quiet head and stable 15–20 cm closed or open bridge through impact.",
-                    "Finish with a straight follow-through of 10–15 cm; straight long pots expose side-swipe immediately.",
+                    "Keep a quiet head and stable 6–8 in (15–20 cm) closed or open bridge through impact.",
+                    "Finish with a straight follow-through of 4–6 in (10–15 cm); straight long pots expose side-swipe immediately.",
                 ),
                 practiceLayout = TableLayout(
                     table = table,
@@ -436,7 +440,7 @@ object TutorialsAndDrillsCatalog {
                 ),
                 visualStages = buildVisualStages(
                     stage1Badge = "Vision & Pendulum Setup",
-                    stage1Text = "Address the long straight-ish #1 into Foot Left (~2° cut): place your bridge 15–20 cm behind the cue ball strictly along the shot axis.",
+                    stage1Text = "Address the long straight-ish #1 into Foot Left (~2° cut): place your bridge 6–8 in (15–20 cm) behind the cue ball strictly along the shot axis.",
                     stage2Badge = "Straight Delivery (7.5/10)",
                     stage2Text = "Accelerate smoothly with a level cue through center ball without wrist twist; long straight shots immediately punish lateral cue steer.",
                     stage3Badge = "Square Ball-Ball Hit",
@@ -473,7 +477,7 @@ object TutorialsAndDrillsCatalog {
                     stage1Badge = "Speed-Squared Planning",
                     stage1Text = "Assess the 9° cut on #1 into Foot Left: with #2 waiting at (1.82, 0.92), medium speed 7/10 with a rolling cue ball glides cleanly into shape.",
                     stage2Badge = "Smooth 7/10 Rolling Stroke",
-                    stage2Text = "Strike through the center of the cue ball at 7/10 speed: a ball struck at center slides for only about half a metre, so it is rolling when it meets #1, and its rolling distance d = v^2 / (2 mu_r g) stays controlled through the zone.",
+                    stage2Text = "Strike through the center of the cue ball at 7/10 speed: a ball struck at center slides for only about 20 inches (half a metre), so it is rolling when it meets #1, and its rolling distance d = v^2 / (2 mu_r g) stays controlled through the zone.",
                     stage3Badge = "Low-Speed Pocket Acceptance",
                     stage3Text = "Gentle contact minimizes cut-induced throw and widens the effective acceptance mouth of Foot Left as #1 heads toward the corner.",
                     stage4Badge = "Ideal Leave on #2",
@@ -525,7 +529,7 @@ object TutorialsAndDrillsCatalog {
                 category = "Cue Ball Paths",
                 summary = "Predict where the cue ball goes after contact: 90 degrees when it arrives with no spin (stun), ~30 degrees forward when it arrives rolling.",
                 keyTakeaways = listOf(
-                    "A cue ball that arrives sliding with no spin (stun) leaves close to the tangent line, about 90 degrees to the object ball's path and a few degrees inside it, immediately after impact. A center-ball hit is already rolling after about half a metre, so a true stun needs a tip below center that suits the distance and speed.",
+                    "A cue ball that arrives sliding with no spin (stun) leaves close to the tangent line, about 90 degrees to the object ball's path and a few degrees inside it, immediately after impact. A center-ball hit is already rolling after about 20 inches (half a metre), so a true stun needs a tip below center that suits the distance and speed.",
                     "A naturally rolling cue ball deflects roughly 30 degrees forward along a wide range of medium cut angles.",
                     "Toggle follow, stun, and draw on this layout to steer clear of the Foot Right scratch pocket.",
                 ),
@@ -858,7 +862,7 @@ object TutorialsAndDrillsCatalog {
                 ruleApplied = "Post-Break Ball-in-Hand Rule: After any non-break foul in WPA/BCAPL/APA, place the cue ball anywhere on the playing surface (touching only with hand or cue shaft within legal placement rules).",
                 stepByStepGuide = listOf(
                     "Look at the #8 first: its cleanest pocket is Foot Right, so imagine the straight-in extension line backward from Foot Right through #8 toward center table.",
-                    "Rather than placing the cue ball directly behind #7 (which would force a long follow or awkward draw across the table), place the cue ball at (1.18, 0.32) m.",
+                    "Rather than placing the cue ball directly behind #7 (which would force a long follow or awkward draw across the table), place the cue ball about 3 ft 10 in along the table and 1 ft 1 in across, measured from the head-left corner (1.18 m, 0.32 m).",
                     "From that ball-in-hand angle (~28° half-ball cut on #7 into Foot Left), a clean stun stroke (a low-center tip, so no spin is left at contact) sends the cue ball along the 90° tangent straight onto the #8's Foot Right line.",
                     "Pot #7 at speed 7/10 with a low-center tip (stun at the ball) to land on a virtually straight-in #8 for the rack.",
                 ),
@@ -1305,7 +1309,7 @@ object TutorialsAndDrillsCatalog {
         BreakAudioPreset(
             id = "power_break_9ft",
             title = "Power Break (9-ft)",
-            subtitle = "High-energy 9-ball break (~10.4 m/s / 23.4 mph) • Δt ≈ 126 ms",
+            subtitle = "High-energy 9-ball break • Δt ≈ 126 ms",
             envelopeSampleRateHz = ENVELOPE_SAMPLE_RATE_HZ,
             envelopeAmplitudes = buildTwoSpikeEnvelope(
                 cueStrikeIndex = 80,
@@ -1317,11 +1321,12 @@ object TutorialsAndDrillsCatalog {
             micToCueBallDistanceMeters = 0.60,
             micToRackDistanceMeters = 1.65,
             slidingFrictionMuS = 0.20,
+            typicalLaunchSpeedMps = 10.4,
         ),
         BreakAudioPreset(
             id = "controlled_9ball_break",
             title = "Controlled 9-Ball Break",
-            subtitle = "Square squat break (~8.2 m/s / 18.4 mph) • Δt ≈ 160 ms",
+            subtitle = "Square squat break • Δt ≈ 160 ms",
             envelopeSampleRateHz = ENVELOPE_SAMPLE_RATE_HZ,
             envelopeAmplitudes = buildTwoSpikeEnvelope(
                 cueStrikeIndex = 80,
@@ -1333,11 +1338,12 @@ object TutorialsAndDrillsCatalog {
             micToCueBallDistanceMeters = 0.55,
             micToRackDistanceMeters = 1.60,
             slidingFrictionMuS = 0.18,
+            typicalLaunchSpeedMps = 8.2,
         ),
         BreakAudioPreset(
             id = "soft_8ball_break",
             title = "Soft 8-Ball Break",
-            subtitle = "Controlled second-ball / soft break (~6.1 m/s / 13.6 mph) • Δt ≈ 220 ms",
+            subtitle = "Controlled second-ball / soft break • Δt ≈ 220 ms",
             envelopeSampleRateHz = ENVELOPE_SAMPLE_RATE_HZ,
             envelopeAmplitudes = buildTwoSpikeEnvelope(
                 cueStrikeIndex = 80,
@@ -1349,6 +1355,7 @@ object TutorialsAndDrillsCatalog {
             micToCueBallDistanceMeters = 0.65,
             micToRackDistanceMeters = 1.70,
             slidingFrictionMuS = 0.20,
+            typicalLaunchSpeedMps = 6.1,
         ),
     )
 

@@ -774,19 +774,12 @@ internal data class GuideViewTransform(
     }
 }
 
-/** A distance in metres as `1.24 m`. */
-internal fun formatMetres(value: Double): String {
-    val cm = (abs(value) * 100.0).roundToInt()
-    val sign = if (value < 0.0 && cm != 0) "-" else ""
-    return "$sign${cm / 100}.${(cm % 100).toString().padStart(2, '0')} m"
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // Screen
 // ---------------------------------------------------------------------------------------------------------------------
 
 private const val GUIDE_TIP =
-    "Put each real ball inside its ring. On a low photo the far rail can be a few centimetres off."
+    "Put each real ball inside its ring. On a low photo the far rail can be an inch or so (a few centimetres) off."
 private const val PHOTO_TIP = "Stand at one end; get all four corners in view."
 
 private val GuideOutlineColor = Color(0xE6070D17)
@@ -1346,6 +1339,7 @@ private fun DrillGuideOverlayStep(
     displayMode: AppDisplayMode,
     modifier: Modifier = Modifier,
 ) {
+    val unitSystem = LocalUnitSystem.current
     val photo = state.photo ?: return
     var layers by remember(displayMode) { mutableStateOf(defaultGuideLayers(displayMode)) }
     var measuredImagePoint by remember { mutableStateOf<Vec2?>(null) }
@@ -1406,7 +1400,7 @@ private fun DrillGuideOverlayStep(
             if (displayMode == AppDisplayMode.PRO && measured != null && overlay != null) {
                 val spot = tablePositionAtImagePoint(overlay.projection, measured, ballRadius)
                 Text(
-                    text = "Tapped spot: ${formatMetres(spot.x)} along the table, ${formatMetres(spot.y)} across, " +
+                    text = "Tapped spot: ${unitSystem.coordinate(spot.x)} along the table, ${unitSystem.coordinate(spot.y)} across, " +
                         "from the head-left corner.",
                     style = MaterialTheme.typography.bodySmall,
                     color = WarningAmberColor,
