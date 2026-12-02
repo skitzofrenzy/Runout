@@ -1132,6 +1132,8 @@ internal fun SpeedStepControlBlock(
                 canIncrease = snappedSpeed < PlayerProfile.MAX_SPEED_UNITS - 0.01,
                 decreaseLabel = SPEED_DECREASE_LABEL,
                 increaseLabel = SPEED_INCREASE_LABEL,
+                decreaseHint = HoldHints.STEPPER_SOFTER,
+                increaseHint = HoldHints.STEPPER_HARDER,
             )
             Text(
                 text = if (isAuto) "Auto" else "Manual",

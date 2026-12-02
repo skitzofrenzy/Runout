@@ -29,6 +29,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.moveBy
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
@@ -213,7 +214,7 @@ class ChooseStopHandleComposeUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Cue ball rests").assertIsDisplayed()
-        composeRule.onNodeWithText("Close").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Close").assertIsDisplayed()
         assertTrue(calls.released.isEmpty() && calls.drags.isEmpty(), "a tap is not a drag")
         assertEquals(0, calls.cancelled)
     }

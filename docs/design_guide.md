@@ -267,7 +267,8 @@ The drill guide (§9.D) can show its guide over the camera instead of a photo. T
 | Need | Use This Component | Compose Implementation Rule | Exact Runout Examples | Anti-Pattern (Never Do) |
 |---|---|---|---|---|
 | **Short definition (< 25 words) of an icon or pool/physics term** | **Tap Tooltip (`ⓘ`)** | `TooltipBox` + `RichTooltip` triggered by explicit tap (`48×48dp` target), dismissed on outside tap. **Never hover.** No action buttons inside. | `90° Stun`, `30° Follow`, `Heat Zone`, `Landing Cloud`, `Cloth Roll (μr)`, `Rail Bounce (ec)`, `Squirt & Throw`, `Insurance Ball`, `Ball in Hand`. | Multi-paragraph explanations inside a tooltip, or requiring tooltips to understand basic buttons. |
-| **Explain what the cue ball does at one point of the planned shot (spin changes, cushion and ball contacts, rest)** | **Path Inspector Callout** (`PathWaypointCallout` inside `PoolTableCanvas`) | A card **anchored to a point on the table**: one title + up to **3 short lines** + **`‹ Back` / `Next ›` / `Close`** buttons, each with a `48 × 48 dp` touch target (the visible pill may be smaller). Opened by tapping a waypoint marker (`>= 24 dp` tap radius) or the `ⓘ Path physics` chip; dismissed by `Close` or by tapping empty cloth. Selection resets when the shot changes. The card never covers its point and is joined to it by a leader line. **Simple:** plain English, no `m/s` / `cm` / `°`. **Pro:** adds `m/s`, `%`, `cm`, `°`. | `Backspin gone`, `Roll begins`, `Contact #7`, `Cushion 1` (speed and english kept), `Cue ball rests`. | Using it for glossary definitions (use the `ⓘ` tap tooltip, which has no buttons), showing more than 3 lines, or opening it while a ball is being dragged. |
+| **Name what an icon-only button, a chip or an abbreviated control does** | **Hold Hint (plain tooltip)** | `TooltipBox` + `PlainTooltip` (`HoldHint` in `ui/HoldHints.kt`), shown by a long press, one short line from the copy table in §8 (Hold for Details). A tap does nothing extra; a long press on a ball or on the table stays a table gesture. | `Step` / `All`, the zoom `−` / `+`, `Head L`, the camera icon, the `ⓘ Path physics` chip, the path inspector's `X`. | Putting the only explanation of a control in a hold hint, a second line, or a hint on a text button that already says what it does. |
+| **Explain what the cue ball does at one point of the planned shot (spin changes, cushion and ball contacts, rest)** | **Path Inspector Callout** (`PathWaypointCallout` inside `PoolTableCanvas`) | A card **anchored to a point on the table**: one title + up to **3 short lines** + the text buttons **`‹ Back`** and **`Next ›`** and an **`X`** (accessible name *Close*) at the title's right end, each with a `48 × 48 dp` touch target (the visible pill may be smaller; the `X` is two `2 dp` strokes in a `20 dp` box, drawn like the other icons). Opened by tapping a waypoint marker (`>= 24 dp` tap radius) or the `ⓘ Path physics` chip; dismissed by the `X` or by tapping empty cloth. Selection resets when the shot changes. The card never covers its point and is joined to it by a leader line. **Simple:** plain English, no `m/s` / `cm` / `°`. **Pro:** adds `m/s`, `%`, `cm`, `°`. | `Backspin gone`, `Roll begins`, `Contact #7`, `Cushion 1` (speed and english kept), `Cue ball rests`. | Using it for glossary definitions (use the `ⓘ` tap tooltip, which has no buttons), showing more than 3 lines, or opening it while a ball is being dragged. |
 | **Quick contextual setup, multi-option picker, or ball tray while keeping table visible** | **Modal Bottom Sheet** | `ModalBottomSheet` (30%–70% height, top drag handle, header divider, `.navigationBarsPadding()`, live-applies changes). | **1.** `Game & Table Setup` (game, 8-ball group, table size, presets)<br>**2.** `Edit Balls Tray` (`0..15` add/remove + clear cue ball)<br>**3.** `Shot & Overlay Options` (horizon, speed override, heat zone, cloud)<br>**4.** `Quick Cue Spin` (Simple mode presets)<br>**5.** `Played` (*Did it drop?* Made / Missed, an optional row of miss reasons, the *Was it a foul?* row, `Move balls on table`, `Take a photo`; it opens again with the foul row alone when the table shows a foul, §9.B)<br>**6.** `How does this table play?` (four single-choice rows, a slider and a note)<br>**7.** `Your stop` (the result of choosing where the cue ball stops, from **Details** on the step bar, §9.B). | Deep multi-step wizards, long scrollable forms, or calibration inside a bottom sheet. |
 | **High-stakes / destructive confirmation or OS permission rationale** | **Center Alert Dialog** | `AlertDialog` with explicit neutral/destructive button labels (never vague `"OK"`/`"Yes"`). | `Reset Rack?`, `Delete Saved Table Profile?`, `Delete all recorded shots and table notes?`, `Camera Permission Needed` before the live drill guide (*"Runout uses the camera to show the guide over your table. Nothing is saved or sent."*, `Allow camera` / `Not now`) and before Take Photo (*"Runout uses the camera to take a photo of your table. Nothing is saved or sent."*); the scorekeeper's `Player 1 is on two fouls` and `Third foul: Player 1 loses the rack` (§9.G). | Info popups, upsells, or frequent workflow tips. |
 | **Optional secondary data, alternative plans, pro tuning, or scannable FAQ items** | **Collapsed Accordion** | Card header (`48dp+` min height) showing **title + current summary value + chevron**, `AnimatedVisibility` expand/collapse. **Collapsed by default.** | `Why This Shot?` (Simple), `Alternative Run-Out Plans`, `Surface Tuning (μr/ec)`, `All Ranked Shots (Pro)`, `Photo Diagnostics (Pro)`, every `RuleEntryCard` on `Rules`, `Walkthrough` stage details. | Nesting accordions inside accordions, or expanding all 20 rule cards at once on load. |
@@ -320,7 +321,7 @@ One stepper and one slider are shared by every screen, so a value is nudged and 
 | Colours | Enabled: container `PrimaryCyan` at 16 % over the surface, glyph `PrimaryCyan`. Disabled: container `TextPrimary` at 12 %, glyph `TextPrimary` at 38 % (the Material 3 disabled values). The pressed state is the standard ripple. |
 | Ends of the range | `−` is disabled at the range minimum and `+` at the maximum (speed: `0` and `10`); a disabled button stays in place so the layout does not shift. |
 | Step | One step per tap: a quarter unit for speed (`PlayerProfile.SPEED_UNIT_STEP`). |
-| Long press | **No repeat on hold.** The slider beside every stepper covers large moves, a repeat overshoots easily at a quarter step, every step re-plans the shot, and one double-tap meaning one step keeps TalkBack predictable. The component's `repeatOnHold` parameter defaults to off and no screen turns it on. |
+| Long press | **No repeat on hold; a hold shows the button's hint** (Hold for Details, below). The slider beside every stepper covers large moves, a repeat overshoots easily at a quarter step, every step re-plans the shot, and one double-tap meaning one step keeps TalkBack predictable. The component's `repeatOnHold` parameter defaults to off and no screen turns it on. |
 | Content descriptions | Speed: `Softer` / `Harder`. Any other value: `Less` / `More`, unless the screen names the effect better. The glyph itself is hidden from accessibility, so TalkBack reads *"Softer, button"*, and *"Softer, button, disabled"* at the end of the range. |
 | Value feedback | The read-out beside the stepper is a polite live region, so TalkBack reads the new value after each tap (*"Speed 7.5 · Firm"*). The magnifier does not appear on a stepper tap. In a narrow column the read-out sits on its own full-width line above the stepper, so the value is never squeezed out. |
 
@@ -344,6 +345,73 @@ One stepper and one slider are shared by every screen, so a value is nudged and 
 | `Sometimes jump` limit, table feedback sheet (§9.B) | `3`–`10`, quarter units | `Speed 8` | same | *"Jumps from about speed 8"* |
 
 **Speed read-out beside the stepper.** It stays visible when nothing is dragged, and only the step labels change. In the cue-ball panel: one row with the read-out on the left (`labelMedium`, SemiBold, one line, ellipsis), then the `Auto` / `Manual` tag, then the stepper at the right edge, at least `48 dp` high. The read-out is *"Speed 7.25 · Firm"* in both modes; Pro's figures are on the roll line below it. The roll line is unchanged: Simple *"Rolls about 7 table lengths"*, Pro *"18.5 m roll · 1.91 m/s"* (these figures are for the reference cloth on a 9 ft table). The slider sits below the roll line. In the 3D player the one-line read-out (`formatSpeedReadout`, up to two lines on a narrow screen) sits on the left of the stepper: Simple *"Speed 7.25 · Firm · about 7 table lengths"*, Pro *"Speed 7.25/10 · 18.5 m roll · 1.91 m/s"*.
+
+### Hold for Details (Plain Tooltips)
+
+Every icon-only button, every chip on the Plan screen and every control whose label is abbreviated shows a Material 3 **plain tooltip** while it is held (a long press), with one short line that says what it does. The copy lives in one place, `HoldHints` (`ui/HoldHints.kt`), and the tables below list it; a test fails if the two differ, if a line is longer than 56 characters, or if a line is missing here.
+
+| Rule | Detail |
+|---|---|
+| Component | `TooltipBox` + `PlainTooltip` through `HoldHint`, wrapped round **one** control (the anchor merges what it holds into one accessibility node). The line is at most 56 characters, with no closing full stop, in the control's own words. |
+| Trigger | A long press (the platform's long-press time). A tap does what it did. The tooltip goes by itself after about 1.5 s and never has a button. |
+| Who gets one | Icon-only buttons (top bar, step bar `‹` / `›`, steppers, the `X`), chips and pills whose label is a name or an abbreviation (`Step` / `All`, `Head L`, `1.0x`, `Edit Balls (3)`, `Simple` / `Pro`), and the fullscreen rail buttons. A **text button whose label already says what it does** (`Done`, `Cancel`, `Take photo`, `Played ›`, `Reset step`, a sheet's choice chips such as `9-Ball` or `Follow`) gets none. |
+| Never on the table | A long press on a ball, on the cloth or on a handle is a table gesture (a ball drag, a pan, the cue ball stop handle) and shows no tooltip. The `ⓘ Path physics` chip reads its own press: held still it shows its hint, moved past the touch slop it drags and shows none. |
+| Accessible name | The tooltip never replaces it. An icon-only button keeps its content description (it already says what it does). A control whose visible label is only a name gets the same line as its **state description**, read after the name (*"Edit Balls (3), Add or remove balls on the table"*); a chip that is selected or not keeps its own state and gets the line from the tooltip only. |
+| Size | The `48 × 48 dp` target does not change; the tooltip is drawn above or below the control, clear of the finger. |
+
+**Copy: top bar and switches.**
+
+| Control | Line |
+|---|---|
+| `☰` menu (top-level screens) | *Open the side menu* |
+| `←` back (pushed screens, the legal notice) | *Go back to the previous screen* |
+| Fullscreen icon (Plan), `Fullscreen` chip, zoom pill's fullscreen button | *Show the table full screen* |
+| Zoom pill's exit button, rail `Exit` | *Leave full screen* |
+| Camera icon (Plan), rail `Scan` | *Scan or import a photo of your table* |
+| `⋮` more options (Plan) | *More table options: setup, profiles, reset* |
+| `Simple` segment | *Plain words and fewer numbers* |
+| `Pro` segment | *Every number and option* |
+| Rail `Mode` (fullscreen) | *Switch between Simple and Pro* |
+
+**Copy: the Plan chips and the fullscreen rail.**
+
+| Control | Line |
+|---|---|
+| `Game • Table ▾` chip, rail `Game` | *Change the game and the table* |
+| `Edit Balls (n)` chip, rail `Balls` | *Add or remove balls on the table* |
+| `Shot Options` chip, rail `Options` | *Set how far to plan, speed and overlays* |
+| `Reset Defaults` chip, `Reset` chip (fullscreen) | *Put spin and speed back to the plan's choice* |
+| The cue ball hit guide in the step bar, rail `Spin` | *Set the cue ball's spin and speed* |
+
+**Copy: the step bar and the pockets.**
+
+| Control | Line |
+|---|---|
+| `‹` previous shot | *Go back to the previous shot* |
+| `›` next shot | *Accept this shot and move on to the next* |
+| `Step` chip | *Showing one shot's path. Tap to show all* |
+| `All` chip | *Showing all shots' paths. Tap to show one* |
+| `Auto Pocket` chip | *Let the planner choose the pocket* |
+| `Head L` chip | *Aim at the Head Left pocket* |
+| `Head R` chip | *Aim at the Head Right pocket* |
+| `Side L` chip | *Aim at the Side Left pocket* |
+| `Side R` chip | *Aim at the Side Right pocket* |
+| `Foot L` chip | *Aim at the Foot Left pocket* |
+| `Foot R` chip | *Aim at the Foot Right pocket* |
+
+**Copy: the table and the steppers.**
+
+| Control | Line |
+|---|---|
+| Zoom `−` | *Zoom the table out* |
+| Zoom read-out `1.0x` | *Zoom back to fit the whole table* |
+| Zoom `+` | *Zoom the table in* |
+| `ⓘ Path physics` chip | *Explain the path point by point. Drag to move* |
+| Path inspector `X` (name *Close*) | *Close the path details* |
+| Speed stepper `−` (name *Softer*) | *Lower the speed by one step* |
+| Speed stepper `+` (name *Harder*) | *Raise the speed by one step* |
+
+A stepper that is not for speed passes its own lines to `RunoutStepper` (`decreaseHint`, `increaseHint`); without them the hold shows the button's name.
 
 ### Typography & Clear 4-Tier Header Hierarchy
 
@@ -385,6 +453,7 @@ One stepper and one slider are shared by every screen, so a value is nudged and 
 ### Table Rendering (Top-Down Table View)
 
 - **Playing surface = nose rectangle plus the mouths.** The nose rectangle `0..length x 0..width` (`docs/README.md` § Conventions) is where balls, lines and heat zones are measured. The cloth also runs on into each pocket's mouth, between the jaw tips and along the facings, up to the fall edge. A hole is dark and lies only past the fall edge, off the cloth. The only line on the cloth side is a thin, slightly darker edge line along the fall edge; nothing else dark is drawn on the cloth.
+- **Margin round the rails.** The inline Plan table and the fullscreen table leave a free margin of `24 dp` outside the rails on every side (`TABLE_MARGIN`), so the `ⓘ Path physics` chip can be dragged off the cloth. The margin is cut back where the screen is narrow: the table may lose at most `10 %` of its size to it, so the inline canvas takes `5 %` of its width on each side (`15 dp` on a `360 dp` phone, where the canvas is `304 dp` wide) and the fullscreen canvas `5 %` of its shorter side. The margin is empty: only the chip and the zoom control may sit in it. The drill guide and the photo views have no margin.
 - **Cushions end at the jaw tips.** Each cushion is a straight strip behind its nose line, six in all (two per long rail, one per short rail). A strip stops at the pocket's jaw tip and its end follows the pocket facing, leaning back toward the hole. Cushions use a slightly darker shade of the cloth colour.
 - **Holes sit in the rail band.** Each hole is drawn behind the nose line at the pocket's hole centre and radius, with the dark throat between the facings leading to it. The rail band is 7.5 % of the short canvas side and is widened (the table shrinks to match) on any table where a hole would not fit; the `2:1` canvas aspect is unchanged. Rail diamonds sit on the wood beside the cushions, clear of the holes.
 - **Mouth highlight.** The target pocket and selectable pockets are marked by a stroke across the mouth (jaw tip to jaw tip) and a ring on the hole rim, never by a ring on the cloth. A pocket is selected by tapping between its mouth and its hole (24 dp radius, a 48 dp target). Pot lines end at the aim point on the mouth and continue faintly to the hole.
@@ -475,7 +544,7 @@ SIMPLE MODE (Above the fold = Table + #1 Shot!)   PRO MODE (Same Hero Table + Ri
 - **Interactive Pocket Switching (`PocketSelectorStrip` + canvas tap):** Tap any highlighted pocket directly on the table or use the `Auto Pocket` / pocket strip to test alternate routes for the focused shot; the rest of the plan re-fits to the pocket chosen. Shot options (speed) and the alternative routes list also act on the focused shot.
 - **No Direct Pot Card (`FallbackAdviceCard`, `FallbackShotAdvisor`):** When the legal ball has no direct pot and the rack is not complete, one card takes the place of the recommended shot (the Planning Paused card is not used: "no pot" is not a setup problem). Title names the kind and the balls (`Combination: #2 into #3 -> Foot Right`, `Kick: one cushion to #1`, `Safety: hit #1, leave no pot`), then one plain-English sentence and three data points: Speed (word and `/10`), Spin, and the chance of the stated outcome (`Make`, `Legal hit`, `No pot left`, or for a safety `Safety works X %`: Simple rounds to 5 %, Pro adds `legal hit Y %`; `Defaults` → *Show safety success* turns the safety figure off, and a safety with no samples keeps `No pot left`). Pro mode adds one line of numbers (the chance to one decimal, the tip offsets, the kick's cushion point or the safety's cue-ball rest). The table draws the cue ball's path with a ghost ball at contact, each object ball's leg in its own colour, and a ring at a kick's cushion point; the step bar and the fullscreen table show the title and the chance. Existing card tokens only (14 dp corners, `RunoutSpacing.Margin`, primary outline). When the only direct pot is a long shot (make chance under 20 %, the advisor's floor) and the step is not edited, the same card appears beside the planned shot, titled "A Safer Option", directly under the shot card; the table keeps drawing the planned shot.
 - **Speed advice (`SpeedAdvice`):** with `Defaults` → *Speed advice* on, and when the saved table in use has a clear speed tendency in the recorded shots (at least 8 shots, at least 8 % off the plan), the shot card adds one line under the speed readout: Simple *"Play this a touch softer: about speed 4.5 (your shots run long on this table)"* (or harder, or short); Pro `Play speed 4.5 (plan 5 · your strokes run +15 % here, 12 shots)`. It is part of the Speed data point, so Simple keeps three numbers. The planned stroke, the path inspector and the cue sandbox keep the plan's own speed. No line on an unsaved table or for another table's tendency.
-- **Cue-Ball Path Inspector (`PathWaypointCallout` + markers in `PoolTableCanvas`):** The planned cue-ball line carries small tappable markers at every point where something changes: the draw to stun to forward-roll transitions before contact, the object-ball contact (arrival spin, speed handed to the object ball, spin the cue ball keeps), the slide ending after contact, each cushion (speed and english before and after), other-ball contacts, a scratch, and the final rest. Tapping a marker (or the `ⓘ Path physics` chip) opens one anchored callout with `‹ Back` / `Next ›` to walk the whole shot in path order and `Close`; tapping empty cloth also dismisses it. Tap priority is cue ball, then waypoint, then pocket; the rest marker of the focused shot is also the stop handle, with a `48 dp` target (Choosing Where the Cue Ball Stops, below). It follows the focused step in Step mode, step 1 in All mode, the sandbox tip and speed, and works in `FullscreenTableScreen`. The `ⓘ Path physics` chip can be dragged to another spot on the table (it stays inside the canvas and keeps its place across restarts, rotation and fullscreen) so it never hides a ball; a tap still opens the inspector, and an accessibility action, *Move to the other corner*, moves it without a drag. Wording follows the display mode: **Simple** uses plain English without units (*"Backspin has worn off here. From this point the ball only slides."*); **Pro** adds `m/s`, `%`, `cm` and `°`. After a cushion the callout states the model's assumption (natural roll), because the simulation does not track draw or follow past the first contact.
+- **Cue-Ball Path Inspector (`PathWaypointCallout` + markers in `PoolTableCanvas`):** The planned cue-ball line carries small tappable markers at every point where something changes: the draw to stun to forward-roll transitions before contact, the object-ball contact (arrival spin, speed handed to the object ball, spin the cue ball keeps), the slide ending after contact, each cushion (speed and english before and after), other-ball contacts, a scratch, and the final rest. Tapping a marker (or the `ⓘ Path physics` chip) opens one anchored callout with `‹ Back` / `Next ›` to walk the whole shot in path order and an `X` (named *Close*) to close it; tapping empty cloth also dismisses it. Tap priority is cue ball, then waypoint, then pocket; the rest marker of the focused shot is also the stop handle, with a `48 dp` target (Choosing Where the Cue Ball Stops, below). It follows the focused step in Step mode, step 1 in All mode, the sandbox tip and speed, and works in `FullscreenTableScreen`. The `ⓘ Path physics` chip can be dragged to another spot of the canvas, the margin round the rails included (Table Rendering, §8), so it can sit off the cloth and never hides a ball; it keeps its place across restarts, rotation and fullscreen (the place is a pair of fractions of the canvas, so a place saved before the margin existed still shows the chip inside the canvas); a tap still opens the inspector, and an accessibility action, *Move to the other corner*, moves it without a drag. Wording follows the display mode: **Simple** uses plain English without units (*"Backspin has worn off here. From this point the ball only slides."*); **Pro** adds `m/s`, `%`, `cm` and `°`. After a cushion the callout states the model's assumption (natural roll), because the simulation does not track draw or follow past the first contact.
 - **Fullscreen Landscape Table (`FullscreenTableScreen`):** Entered via the TopAppBar/strip `Fullscreen` action, the small fullscreen button next to the table's `−  1.0x  +` zoom pill (same size as `−` / `+`, labelled "Enter fullscreen" / "Exit fullscreen" for accessibility, and drawn only where a screen supplies the action; the pill stays see-through) or wide-landscape rotation (`maxWidth > maxHeight && maxWidth >= 560.dp`); maximizes the `2:1` table alongside the top pocket HUD, floating `[< Prev] / [Next >]` playback bar with the same rolling-plan behaviour as the Plan screen, and `92 dp` vertical right action rail (`Exit`, `Mode`, `Balls`, `Spin`, `Game`, `Options`, `Scan`). Rotating mid-plan keeps the plan state.
 
 #### Choosing Where the Cue Ball Stops
@@ -805,7 +874,7 @@ A tap outside does not close this dialog, and Back does the same as **Undo foul*
 
 ## 10. UX Acceptance Checklist
 
-The core shell, edge-to-edge layout, real photo entry, `Simple` / `Pro` planner disclosure, welcome tour, and secondary screens described above are implemented in `composeApp/`. Every UI change must satisfy the 13 checks below:
+The core shell, edge-to-edge layout, real photo entry, `Simple` / `Pro` planner disclosure, welcome tour, and secondary screens described above are implemented in `composeApp/`. Every UI change must satisfy the 14 checks below:
 1. Content renders cleanly below status bar, camera cutouts, and above gesture bar (`WindowInsets.safeDrawing`).
 2. `Plan` shows both the Pool Table canvas and #1 Shot Recommendation without scrolling on `360 × 800 dp` phones.
 3. Every interactive control meets `>= 48 × 48 dp` touch target with `>= 8 dp` gap.
@@ -819,6 +888,7 @@ The core shell, edge-to-edge layout, real photo entry, `Simple` / `Pro` planner 
 11. `Reset Rack` or discarding unsaved work requires confirmation (and/or Undo) and never fires accidentally.
 12. All `commonMain` Compose primitives compile for both Android and iOS targets cleanly.
 13. Every `−` / `+` stepper and every slider uses the shared `RunoutStepper` / `RunoutSlider` (§8): buttons without a step value, and a value magnifier above the thumb while dragging.
+14. Every icon-only button, every Plan chip and every abbreviated control shows its one-line hold hint from `HoldHints` (§8, Hold for Details); a text button whose label says what it does has none; a long press on the table does not show one.
 
 ---
 

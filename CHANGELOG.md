@@ -2,6 +2,13 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.10.4] - 2026-12-01
+
+### Improved
+- **Room Around the Table:** The table now has a little space around its rails, so you can drag the Path physics chip off the cloth and out of the way.
+- **Hold for a Hint:** Press and hold an icon, a chip or a short-labelled button (the zoom controls, Fullscreen, the pocket chips, the speed − and +) to see a one-line hint saying what it does.
+- **Close as an X:** The path details now close with an X.
+
 ## [0.10.3] - 2026-12-01
 
 ### Improved

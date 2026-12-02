@@ -130,7 +130,7 @@ class CoreFeaturesComposeUiTest {
         composeRule.onNodeWithText("ⓘ Path physics").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Close").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Close").assertIsDisplayed()
         composeRule.onNodeWithText("Next ›").assertIsDisplayed()
         composeRule.onNodeWithText("‹ Back").assertIsDisplayed()
 
@@ -140,7 +140,7 @@ class CoreFeaturesComposeUiTest {
         composeRule.onNodeWithText("‹ Back").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Close").performClick()
+        composeRule.onNodeWithContentDescription("Close").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("ⓘ Path physics").assertIsDisplayed()
@@ -169,10 +169,10 @@ class CoreFeaturesComposeUiTest {
         composeRule.onNodeWithText("ⓘ Path physics").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Close").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Close").assertIsDisplayed()
         composeRule.onNodeWithText("Next ›").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Close").performClick()
+        composeRule.onNodeWithContentDescription("Close").performClick()
         composeRule.waitForIdle()
     }
 
@@ -511,7 +511,7 @@ class CoreFeaturesComposeUiTest {
 
         composeRule.onNodeWithText("ⓘ Path physics").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Close").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("Close").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         // Switch across Learn and Rules tabs to verify they render cleanly.
@@ -619,8 +619,7 @@ class CoreFeaturesComposeUiTest {
         composeRule.onNodeWithText("Cancel").assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText("Done").assertHeightIsAtLeast(48.dp)
         val canvas = composeRule.onNodeWithTag(POOL_TABLE_CANVAS_TAG)
-        val size = canvas.fetchSemanticsNode().size
-        val geometry = computeTableCanvasGeometry(size.width.toFloat(), size.height.toFloat(), plan.baseLayout.table)
+        val geometry = canvas.fetchSemanticsNode().planTableGeometry(plan.baseLayout.table)
         val cueOnScreen = geometry.toCanvasOffset(plannedRest)
         canvas.performTouchInput {
             down(cueOnScreen)
