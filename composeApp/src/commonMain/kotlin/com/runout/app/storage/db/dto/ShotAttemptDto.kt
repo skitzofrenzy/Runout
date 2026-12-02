@@ -20,6 +20,10 @@ import kotlinx.serialization.Serializable
  * payload (no `foul` key) still decodes, as a shot with no foul, and an older build reading a version 2 payload ignores
  * the key. The payload is JSON in an existing column, so no database migration goes with it.
  *
+ * `cueBallPlaced` and `rackId` ([ShotAttemptDto]) are written only when the record has them, so a record written before
+ * they existed is unchanged and reads with both unknown (`null`). Neither changes how an older field is read, so they
+ * need no version of their own.
+ *
  * A ball's `id` ([BallSpotDto.id]) and the planned target's `targetBallId` ([PlannedShotDto.targetBallId]) tell two balls
  * of one printed number apart. They are written only where they differ from the number, so a record of a table where
  * every number appears once is the same as before, and a record without them reads with ids equal to numbers. No
@@ -49,6 +53,8 @@ data class ShotAttemptDto(
     val source: String,
     val aimErrorStdRadAtTime: Double,
     val speedAccuracySlopeAtTime: Double,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val cueBallPlaced: Boolean? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val rackId: String? = null,
 ) {
     /** The record this payload holds; throws when the game, pocket preset or source is not one this build knows. */
     fun toDomain(): ShotAttemptRecord = ShotAttemptRecord(
@@ -65,6 +71,8 @@ data class ShotAttemptDto(
         source = UpdateSource.valueOf(source),
         aimErrorStdRadAtTime = aimErrorStdRadAtTime,
         speedAccuracySlopeAtTime = speedAccuracySlopeAtTime,
+        cueBallPlaced = cueBallPlaced,
+        rackId = rackId,
     )
 
     companion object {
@@ -83,6 +91,8 @@ data class ShotAttemptDto(
             source = r.source.name,
             aimErrorStdRadAtTime = r.aimErrorStdRadAtTime,
             speedAccuracySlopeAtTime = r.speedAccuracySlopeAtTime,
+            cueBallPlaced = r.cueBallPlaced,
+            rackId = r.rackId,
         )
     }
 }

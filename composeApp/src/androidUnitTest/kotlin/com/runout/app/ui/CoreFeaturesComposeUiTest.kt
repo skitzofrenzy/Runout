@@ -678,6 +678,9 @@ class CoreFeaturesComposeUiTest {
         waitForNoText("Did it drop?")
         waitForText("Shot 2 · ", substring = true)
         assertEquals(0, runBlocking { storage.shotHistory.count() })
+        // Only the fact that a shot was skipped is kept, as a count; Cancel counted nothing.
+        composeRule.waitUntil(timeoutMillis = 60_000L) { runBlocking { storage.ratingState.skippedShots() } == 1 }
+        assertEquals(1, runBlocking { storage.ratingState.skippedShots() })
     }
 
     /** Opens the built-in sample photo on the scan screen that the sheet's Take a photo opened. */

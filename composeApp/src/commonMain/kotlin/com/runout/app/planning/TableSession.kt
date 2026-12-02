@@ -35,12 +35,17 @@ import kotlin.math.abs
  *   goes into the profile itself, so it does not end the profile.
  *
  * @property presetIndex Index of the sample layout the balls came from, or `-1` for balls placed another way.
+ * @property rackId The rack the shots recorded from here belong to, or `null` until the first one is recorded. A rack
+ * is one start on a table: it lasts through the shots played and recorded from it ([afterPlayedShot]) and ends when the
+ * balls are set up again (a sample layout, a drill, a photo scan, a new size, a blank table) or when a foul gives the
+ * opponent ball in hand ([endRack]). The id is a random value with no meaning of its own.
  */
 internal data class TableSession(
     val layout: TableLayout,
     val rules: GameRulesState,
     val activeProfileId: String? = null,
     val presetIndex: Int = 0,
+    val rackId: String? = null,
 ) {
     /** The table in use. */
     val table: TableSpec
@@ -48,7 +53,19 @@ internal data class TableSession(
 
     /** This session as it is kept on the device, with the plan length [planLength] set for it (`null` for the default). */
     fun toSavedWorkingTable(planLength: PlanningHorizonOption? = null): SavedWorkingTable =
-        SavedWorkingTable(layout = layout, rules = rules, activeProfileId = activeProfileId, planLength = planLength)
+        SavedWorkingTable(
+            layout = layout,
+            rules = rules,
+            activeProfileId = activeProfileId,
+            planLength = planLength,
+            rackId = rackId,
+        )
+
+    /** This session with the rack [id] when it has none yet; a rack that is under way keeps its own id. */
+    fun withRack(id: String): TableSession = if (rackId == null) copy(rackId = id) else this
+
+    /** The rack is over: the next shot recorded from this table starts a new one. */
+    fun endRack(): TableSession = copy(rackId = null)
 
     /** Same table and balls with other [rules] (a game or group change). */
     fun withRules(rules: GameRulesState): TableSession = copy(rules = rules)
@@ -73,7 +90,7 @@ internal data class TableSession(
         } else {
             spec.withClothParams(current.cloth).withBallContact(current.ballContact)
         }
-        return copy(layout = SampleLayouts.resizeTableLayout(layout, resized), activeProfileId = null)
+        return copy(layout = SampleLayouts.resizeTableLayout(layout, resized), activeProfileId = null, rackId = null)
     }
 
     /**
@@ -123,6 +140,7 @@ internal data class TableSession(
         layout = SampleLayouts.resizeTableLayout(scenario.layout, table),
         rules = scenario.rulesState,
         presetIndex = index,
+        rackId = null,
     )
 
     /**
@@ -136,7 +154,7 @@ internal data class TableSession(
      * use, so no calibration profile stays active.
      */
     fun loadLayout(layout: TableLayout, rules: GameRulesState): TableSession =
-        copy(layout = layout, rules = rules, activeProfileId = null, presetIndex = -1)
+        copy(layout = layout, rules = rules, activeProfileId = null, presetIndex = -1, rackId = null)
 
     /**
      * The table the player reports after playing a planned shot: [layout] and [rules] are the new start of the plan.
@@ -171,6 +189,7 @@ internal data class TableSession(
             rules = rules,
             activeProfileId = if (sameSize && !clothChanged) activeProfileId else null,
             presetIndex = -1,
+            rackId = null,
         )
     }
 
@@ -188,6 +207,7 @@ internal data class TableSession(
                 ),
             ),
             presetIndex = -1,
+            rackId = null,
         )
     }
 
@@ -233,6 +253,7 @@ internal data class TableSession(
             layout = SampleLayouts.resizeTableLayout(scenario.layout, sized.table),
             rules = rules,
             presetIndex = index,
+            rackId = null,
         )
     }
 
@@ -248,6 +269,7 @@ internal data class TableSession(
             rules = saved.rules,
             activeProfileId = saved.activeProfileId,
             presetIndex = -1,
+            rackId = saved.rackId,
         )
 
         /** The session at the start: [scenario] on [spec], or on the scenario's own table when [spec] is `null`. */

@@ -72,7 +72,7 @@ internal sealed interface AimFitState {
     /** Nobody has asked for it yet. */
     data object NotRequested : AimFitState
 
-    /** Fewer than [AimErrorEstimator.MIN_RECORDS] shots with a known outcome ([have]). */
+    /** Fewer than [AimErrorEstimator.MIN_RECORDS] shots the fit can use ([have]). */
     data class NeedsMore(val have: Int) : AimFitState
 
     /** Being worked out. */
@@ -104,6 +104,10 @@ internal sealed interface AimFitState {
  * shots remain); `null` until then.
  * @property unlock How many of the recorded shots the aim fit can use, over all tables whatever table is selected: the
  * count behind "Unlock your stats" ([StatsUnlock]).
+ *
+ * One counting rule runs through the statistics: a shot counts toward the aim fit, the unlock and every "needs 20 shots"
+ * message only when [AimErrorEstimator.usableRecords] counts it. [counted] (shots with a known outcome) is what the
+ * numbers on the page are shares of, and is not a gate.
  */
 internal data class PlayerStatsUiState(
     val loaded: Boolean = false,
@@ -127,11 +131,12 @@ internal data class PlayerStatsUiState(
     val isEmpty: Boolean get() = loaded && counted == 0
 
     /**
-     * True while the fit that plans may use is on its way: enough shots are recorded for one, there is none yet, and the
-     * numbers have not said that the shots cannot give one. It is false once the fit lands or is known to be out of reach.
+     * True while the fit that plans may use is on its way: enough shots the fit can use are recorded for one, there is
+     * none yet, and the numbers have not said that the shots cannot give one. It is false once the fit lands or is known
+     * to be out of reach.
      */
     val planFitPending: Boolean
-        get() = planFit == null && recordCount >= AimErrorEstimator.MIN_RECORDS && aim !is AimFitState.NeedsMore
+        get() = planFit == null && unlock.shots >= AimErrorEstimator.MIN_RECORDS && aim !is AimFitState.NeedsMore
 
     /** The first drill of the plan for the Home screen, once enough shots are recorded; `null` otherwise. */
     fun homeTrainingPlan(): HomeTrainingPlan? {
@@ -185,13 +190,13 @@ internal class PlayerStatsState(
         val aimWanted: Boolean,
     )
 
-    private class UnlockCache(
+    private class UsableCache(
         val records: List<ShotAttemptRecord>,
         val inputs: StatsInputs,
-        val unlock: StatsUnlock,
+        val usable: List<ShotAttemptRecord>,
     )
 
-    private var unlockCache: UnlockCache? = null
+    private var usableCache: UsableCache? = null
 
     private class TendencyCache(
         val records: List<ShotAttemptRecord>,
@@ -257,7 +262,10 @@ internal class PlayerStatsState(
         }.toMap()
 
         val core = withContext(workDispatcher) { computeCore(records, selected, request.inputs, feel) }
-        val unlock = withContext(workDispatcher) { unlockFor(records, request.inputs) }
+        // The shots the aim fit can use decide every gate below: the unlock, the fit's "needs more" and its progress.
+        val usable = withContext(workDispatcher) { usableFor(records, request.inputs) }
+        val unlock = StatsUnlock.of(usable)
+        val fitShots = if (selected == null) usable.size else usable.count { it.tableProfileId == selected }
         mutableState.update {
             it.copy(
                 loaded = true,
@@ -270,20 +278,20 @@ internal class PlayerStatsState(
                 advice = core.advice,
                 plan = core.plan,
                 lastMiss = core.lastMiss,
-                planFit = if (selected == null && core.counted < AimErrorEstimator.MIN_RECORDS) null else it.planFit,
+                planFit = if (selected == null && fitShots < AimErrorEstimator.MIN_RECORDS) null else it.planFit,
                 aim = when {
-                    core.counted < AimErrorEstimator.MIN_RECORDS -> AimFitState.NeedsMore(core.counted)
+                    fitShots < AimErrorEstimator.MIN_RECORDS -> AimFitState.NeedsMore(fitShots)
                     request.aimWanted -> AimFitState.Computing
                     else -> AimFitState.NotRequested
                 },
             )
         }
 
-        if (request.aimWanted && core.counted >= AimErrorEstimator.MIN_RECORDS) {
+        if (request.aimWanted && fitShots >= AimErrorEstimator.MIN_RECORDS) {
             val fit = withContext(workDispatcher) { fitAimError(records, selected, request.inputs) }
             mutableState.update {
                 it.copy(
-                    aim = if (fit != null) AimFitState.Ready(fit) else AimFitState.NeedsMore(core.counted),
+                    aim = if (fit != null) AimFitState.Ready(fit) else AimFitState.NeedsMore(fitShots),
                     planFit = if (selected == null) fit else it.planFit,
                 )
             }
@@ -338,17 +346,16 @@ internal class PlayerStatsState(
         return Core(stats, counted, speed, tendency.byTable, advice, plan, lastMiss)
     }
 
-    /** The unlock count of all [records], kept while the records and the inputs stay the same. */
-    private fun unlockFor(records: List<ShotAttemptRecord>, readInputs: StatsInputs): StatsUnlock {
-        val cached = unlockCache
-        if (cached != null && cached.records == records && cached.inputs == readInputs) return cached.unlock
+    /** The shots of all [records] the aim fit can use, kept while the records and the inputs stay the same. */
+    private fun usableFor(records: List<ShotAttemptRecord>, readInputs: StatsInputs): List<ShotAttemptRecord> {
+        val cached = usableCache
+        if (cached != null && cached.records == records && cached.inputs == readInputs) return cached.usable
         val profiles = readInputs.tables.associateBy { it.id }
-        val usable = AimErrorEstimator.usableRecords(
+        return AimErrorEstimator.usableRecords(
             records = records,
             tableFor = { tableForRecord(it, profiles) },
             shaftType = readInputs.shaftType,
-        )
-        return StatsUnlock.of(usable).also { unlockCache = UnlockCache(records, readInputs, it) }
+        ).also { usableCache = UsableCache(records, readInputs, it) }
     }
 
     private fun fitAimError(records: List<ShotAttemptRecord>, selected: String?, readInputs: StatsInputs): AimErrorFit? {

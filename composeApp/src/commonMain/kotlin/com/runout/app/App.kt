@@ -141,6 +141,8 @@ import com.runout.app.profile.SpeedAdvice
 import com.runout.app.profile.StatsInputs
 import com.runout.app.profile.effectivePlayerProfile
 import com.runout.app.profile.rememberPlanProfile
+import com.runout.app.storage.ActivityEntry
+import com.runout.app.storage.ActivityKind
 import com.runout.app.storage.LocalRunoutStorage
 import com.runout.app.storage.DefaultPlanLength
 import com.runout.app.storage.NextButtonMode
@@ -405,6 +407,17 @@ private const val WORKING_TABLE_WRITE_DELAY_MS: Long = 500L
 
 /** The working table as last written to the device, so an unchanged one is not written again. */
 private class WorkingTableWritten(var value: SavedWorkingTable?)
+
+/** Runs [block] off the main thread and drops a failure: for a note kept on the device that nothing else depends on. */
+private suspend fun storeQuietly(block: suspend () -> Unit) {
+    try {
+        withContext(Dispatchers.Default) { block() }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        // The note is lost; the player's own action went ahead.
+    }
+}
 
 /**
  * @param incomingPhotos Where the platform leaves a photo another app shared with Runout, if it can receive them.
@@ -1174,20 +1187,33 @@ internal fun AppContent(
     }
 
     fun skipPlayedShot() {
-        // Exactly what Next does; nothing is recorded.
+        // Exactly what Next does; nothing about the shot is recorded, only that one was skipped.
         playedSheet = null
+        scope.launch { storeQuietly { runoutStorage.ratingState.addSkippedShot() } }
         handleNextStep()
+    }
+
+    /**
+     * Notes in the activity log that the player did something the practice stages count: [kind], now, and for a lesson or
+     * a calibration which one ([subject]). A failed write is dropped: the log is a convenience, never a reason to stop.
+     */
+    fun recordActivity(kind: ActivityKind, subject: String? = null) {
+        val entry = ActivityEntry(kind = kind, atEpochMs = currentEpochMillis(), subject = subject)
+        scope.launch { storeQuietly { runoutStorage.activityLog.add(entry) } }
     }
 
     @OptIn(ExperimentalUuidApi::class)
     fun completeTableUpdate(update: TableUpdateSession) {
         // A sample table is not stored, so a shot played on one is not tied to it.
         val tableId = tableSession.activeProfileId?.takeIf { it !in latestSampleTableProfileIds }
+        // The first shot recorded from a start on a table names the rack; the shots after it keep that name.
+        val rackId = tableSession.rackId ?: Uuid.random().toString()
         val result = update.finish(
             profile = latestPlanProfile,
             tableProfileId = tableId,
             id = Uuid.random().toString(),
             nowEpochMs = currentEpochMillis(),
+            rackId = rackId,
         )
         tableUpdate = null
         foulCheck = null
@@ -1196,13 +1222,14 @@ internal fun AppContent(
         if (foul != null && aftermath != null) {
             // A foul ends the run: the table is where the balls stopped (the game ball put back when the rules say so), the
             // opponent has ball in hand and nothing is planned until the cue ball is placed.
-            val left = tableSession.afterPlayedShot(aftermath.layout, result.rulesAfter)
+            // The foul also ends the rack: what is played after the cue ball is placed starts the next one.
+            val left = tableSession.afterPlayedShot(aftermath.layout, result.rulesAfter).endRack()
             tableSession = left
             ballInHandState = BallInHandState(foul, aftermath.copy(layout = left.layout), result.rulesAfter)
             ballPlacement = null
         } else {
             // The real table is the new start of the plan: the accepted shots are dropped when the planner restarts from it.
-            tableSession = tableSession.afterPlayedShot(result.layoutAfter, result.rulesAfter)
+            tableSession = tableSession.afterPlayedShot(result.layoutAfter, result.rulesAfter).withRack(rackId)
         }
         hasActiveSession = true
         selectedShotIndex = 0
@@ -2381,6 +2408,7 @@ internal fun AppContent(
                                     // The scan replaces the balls; the table keeps its calibration, cloth and pockets
                                     // unless another cloth was set on the scan screen.
                                     tableSession = tableSession.confirmScan(scannedLayout, scannedRules, chosenCloth)
+                                    recordActivity(ActivityKind.PHOTO_SCAN)
                                     ballSetProfile = scannedBallSet
                                     hasActiveSession = true
                                     planRestartToken += 1
@@ -2393,6 +2421,7 @@ internal fun AppContent(
                         is ActiveRoute.LearnWalkthroughPlayer -> WalkthroughDetailPlayerScreen(
                             walkthrough = r.walkthrough,
                             ballSet = ballSetProfile,
+                            onFinished = { lessonId -> recordActivity(ActivityKind.LESSON_FINISHED, lessonId) },
                             onTryOnTablePlanner = { layout, rules ->
                                 tableSession = tableSession.loadLayout(layout, rules)
                                 hasActiveSession = true
@@ -2405,6 +2434,7 @@ internal fun AppContent(
                         is ActiveRoute.LearnTutorialPlayer -> TutorialDetailPlayerScreen(
                             tutorial = r.tutorial,
                             ballSet = ballSetProfile,
+                            onFinished = { lessonId -> recordActivity(ActivityKind.LESSON_FINISHED, lessonId) },
                             onTryOnTablePlanner = { layout, rules ->
                                 tableSession = tableSession.loadLayout(layout, rules)
                                 hasActiveSession = true
@@ -2442,6 +2472,7 @@ internal fun AppContent(
                                 scope.launch {
                                     runoutStorage.tableProfiles.upsert(profile)
                                 }
+                                recordActivity(ActivityKind.CALIBRATION, profile.id)
                                 if (tableSession.canApply(profile)) {
                                     tableSession = tableSession.applyProfile(profile)
                                     hasActiveSession = true
@@ -2483,12 +2514,13 @@ internal fun AppContent(
                             focusedDestination = ToolFocusDestination.SCOREKEEPER_AND_CLOCK,
                             onLoadLayoutIntoPlanner = { _, _ -> navigateToTab(PrimaryTab.PLAN) },
                             displayMode = displayMode,
+                            onActivity = ::recordActivity,
                         )
 
                         ActiveRoute.Defaults -> {
                             // The row can only be turned on once the fit exists, so opening Defaults asks for it when
                             // enough shots are recorded (not at every start, and not for a player who never looks).
-                            val enoughShots = playerStatsUi.recordCount >= AimErrorEstimator.MIN_RECORDS
+                            val enoughShots = playerStatsUi.unlock.unlocked
                             LaunchedEffect(playerStats, enoughShots) {
                                 if (enoughShots) playerStats.requestAimFit()
                             }
@@ -2522,10 +2554,7 @@ internal fun AppContent(
                                 onDeleteShotHistory = {
                                     scope.launch {
                                         val deleted = try {
-                                            withContext(Dispatchers.Default) {
-                                                runoutStorage.shotHistory.deleteAll()
-                                                runoutStorage.tableFeedback.deleteAll()
-                                            }
+                                            withContext(Dispatchers.Default) { runoutStorage.deleteShotHistory() }
                                             true
                                         } catch (cancelled: CancellationException) {
                                             throw cancelled

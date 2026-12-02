@@ -28,12 +28,15 @@ import kotlinx.serialization.Serializable
  * stored here; the caller checks that it still exists.
  * @property planLength The plan length set for this table when it differs from the one the person's defaults give,
  * or `null` to use the default.
+ * @property rackId The random identifier of the rack under way (see [com.runout.app.planning.TableSession.rackId]), or
+ * `null` when no shot has been recorded from this start yet. It is kept so a rack carries on after the app was closed.
  */
 internal data class SavedWorkingTable(
     val layout: TableLayout,
     val rules: GameRulesState,
     val activeProfileId: String? = null,
     val planLength: PlanningHorizonOption? = null,
+    val rackId: String? = null,
 )
 
 /** The version of the stored working table. A stored value of any other version is dropped, never half read. */
@@ -57,7 +60,8 @@ internal data class WorkingBallDto(
 /**
  * The versioned JSON of a [SavedWorkingTable]. Only ball numbers, positions in metres, the table's physical
  * parameters, enum names and the id of a saved table are written: no photo, name of a person or free text beyond the
- * table's own display name. Enums travel by name, like every other stored payload.
+ * table's own display name. Enums travel by name, like every other stored payload. The `rackId` is written only when a
+ * rack is under way, so a table stored before racks existed reads with none and the version stays 1.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -69,6 +73,7 @@ internal data class SavedWorkingTableDto(
     val eightBallGroup: String,
     val activeProfileId: String? = null,
     val planLength: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val rackId: String? = null,
 ) {
     /**
      * The working table this payload holds, or `null` when it is of another version, names a game, group or plan
@@ -99,6 +104,7 @@ internal data class SavedWorkingTableDto(
             rules = GameRulesState(game, group),
             activeProfileId = activeProfileId,
             planLength = length,
+            rackId = rackId,
         )
     }
 
@@ -115,6 +121,7 @@ internal data class SavedWorkingTableDto(
             eightBallGroup = saved.rules.eightBallGroup.name,
             activeProfileId = saved.activeProfileId,
             planLength = saved.planLength?.name,
+            rackId = saved.rackId,
         )
     }
 }

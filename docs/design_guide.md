@@ -1358,32 +1358,211 @@ Step 1: Choose a Photo        Step 2: Set the Corners       Step 3: Place the Ba
 
 ### E. `My Stats & Training` (pushed route)
 
-Opened from the side menu (`Match & Practice Tools`) and from the Home `Your training plan` card. Everything is worked out in memory from the 300 most recent recorded shots; nothing is stored. Shots are recorded with `Played ›` (§9.B).
+Opened from the side menu (`Match & Practice Tools`) and from the Home `Your training plan` card. Shots are recorded with `Played ›` (§9.B). The page opens on the player's progress: their **practice stage**, which shows how much they practise and track with Runout, and a card that opens the **Runout Rating**, which measures how steady their potting is and has its own page (§9.H). The numbers, the last miss and the training plan follow, as before. Stages reward practice and tracking, never skill. The rating measures skill and is never earned by activity. Neither one feeds the other.
 
 ```
-SIMPLE                                  PRO (adds these cards below the same ones)
+SIMPLE                                  PRO (same cards, these additions)
 +-----------------------------------+   +-----------------------------------+
-| <-  My Stats & Training           |   | Shot types                        |
-| [All tables] [Club table 3]       |   |  Shot  Tried  Made  Expected  Flag|
-|                                   |   |  (Weak / Strong from 8 shots)     |
-| Your numbers                      |   |                                   |
-|  62 %      70 %      In words     |   | Speed bands                       |
-|  Shots     Cue ball  Your speed   |   |  Touch, Soft, Medium, Firm, Power |
-|  made      where planned          |   |  "Most accurate up to speed N."   |
-|  Based on 12 shots                |   |                                   |
-|                                   |   | Your aim error                    |
-| Last miss    [Practise this shot] |   |  in degrees with its 90 % range,  |
-| Training plan (up to 3 drills)    |   |  or "Needs 20 shots (you have N)."|
-|   reason line            [Start]  |   |                                   |
-| > More advice                     |   | Speed on each table               |
-+-----------------------------------+   +-----------------------------------+
+| <-  My Stats & Training           |   | Practice stage card, one more line|
+|                                   |   |  "This week 1,020 XP · 4 days"    |
+| +- Practice stage --------------+ |   |                                   |
+| | (4)  Stage 4 of 12            | |   | Runout Rating card, one more line |
+| |      Back Again               | |   |  "From 62 shots · 18 cuts of      |
+| | [==============--------]      | |   |   half-ball or thinner"           |
+| | 2,390 of 2,800 XP · 410 to    | |   |                                   |
+| | Stage 5                       | |   | Below Your numbers, as before:    |
+| | Today +180 XP                 | |   | Shot types                        |
+| | [How to earn XP]            > | |   | Speed bands                       |
+| +-------------------------------+ |   | Your aim error                    |
+|              (12 dp)              |   | Speed on each table               |
+| +- Runout Rating ---------------+ |   +-----------------------------------+
+| | 561.4 ± 93  [Early estimate] >| |
+| | Runout's own measure, from    | |
+| | your recorded shots.          | |
+| +-------------------------------+ |
+|              (24 dp)              |
+| [All tables] [Club table 3]       |
+| Your numbers                      |
+|  62 %      70 %      In words     |
+|  Shots     Cue ball  Your speed   |
+|  made      where planned          |
+| Last miss    [Practise this shot] |
+| Training plan (up to 3 drills)    |
+| > More advice                     |
++-----------------------------------+
 ```
+
+**Order and spacing.** The practice stage card and the Runout Rating card form the first section, `12 dp` apart (`SpaceCard`). Then, `24 dp` below (`SpaceSection`), the table chips (when tables are saved), `8 dp` above `Your numbers`, and the cards that were already there. The stage and the rating cover every table, so the chips sit below them and filter only what follows: `Your numbers`, `Last miss`, `Training plan` and Pro's cards.
+
+**The practice stage card** (the same in Simple and Pro, apart from the Pro line):
+
+| Part | Rule |
+|---|---|
+| Container | Material 3 `Card(onClick = …)`, `SurfaceLow`, `14 dp` corners, `1 dp` `SurfaceHigh` border, `16 dp` padding. A tap opens the `Practice stages` sheet at the stage list (Practice Stages, below). |
+| Badge | `StageBadge`: a `40 dp` circle, `SurfaceMid` fill, `2 dp` ring, the stage number centred (`titleMedium`, SemiBold, `TextPrimary`, tabular figures). The ring is `PrimaryCyan`, `BadgeSilver` from Stage 10 and `BadgeGold` from Stage 12 (tokens below). |
+| Title | `12 dp` right of the badge: *"Stage 4 of 12"* (`labelMedium`, `TextSecondary`) above the stage name *"Back Again"* (`titleMedium`, `TextPrimary`, one line with ellipsis, two lines at large text). |
+| Progress | A Material 3 `LinearProgressIndicator`, `8 dp` high, full width, `12 dp` under the title, `PrimaryCyan` on `SurfaceHigh`. It shows the share of the way from this stage's XP to the next stage's. When the XP grows while the page is open, it fills over `300 ms`, or at once with the system's animations turned off. |
+| XP line | `4 dp` under the bar: *"2,390 of 2,800 XP · 410 to Stage 5"* (`bodySmall`, `TextPrimary`, tabular figures, thousands separated by commas). |
+| Today line | *"Today +180 XP"* (`bodySmall`, `TextSecondary`). With nothing earned today: *"Record a shot to earn XP today."* When every daily limit that the player can still reach today is full: *"Today's XP is full. Shots still count for your stats and rating."* |
+| New line | For 7 days after a stage is reached, or until the sheet has been opened, whichever is first: *"New at Stage 4: your last-session recap"* (`bodySmall`, `TextPrimary`). It replaces the Today line while it shows. |
+| Action row | The text button **How to earn XP** (`48 dp` target) at the start, which opens the sheet at *How you earn XP*; a `24 dp` chevron at the end, which belongs to the card's own click. |
+| Top stage for now | On the last stage open in this version (Stage 12): the bar is full, the XP line reads *"Top stage for now · 2,140 XP toward stages to come"* and one more line (`bodySmall`, `TextSecondary`) says *"New stages come with updates. The XP you earn now counts toward them."* |
+| Pro | One more line under the Today line: *"This week 1,020 XP · 4 active days"* (`bodySmall`, `TextSecondary`). |
+
+**The Runout Rating card:**
+
+| Part | Rule |
+|---|---|
+| Container | The same card tokens. One row: the text column, then a `24 dp` chevron. A tap opens the `Runout Rating` page (§9.H), in every state, locked included. |
+| Locked | Title *"Runout Rating"* (`titleSmall`), then *"Unlocks with your stats at 20 shots: 12 of 20"* (`bodySmall`, `TextPrimary`) and a `4 dp` `LinearProgressIndicator` (`PrimaryCyan` on `SurfaceHigh`). |
+| Unlocked | The figure row: the rating, *"561.4"* (`titleLarge`, SemiBold, `TextPrimary`, tabular figures), then *" ± 93"* (`titleSmall`, `TextPrimary`) unless the rating is settled, then the state pill (*Early estimate*, *Provisional* or *Settled*: `labelMedium`, `TextPrimary` on `SurfaceHigh`, `24 dp` high, `8 dp` side padding). A stale rating adds *"from July"* (`labelMedium`, `TextSecondary`) after the pill. Nothing else sits in the row, so it keeps to the two-badge cap. |
+| Own-measure line | Always, under the figure row: *"Runout's own measure, from your recorded shots."* (`bodySmall`, `TextSecondary`). |
+| Pro | One more line: *"From 62 shots · 18 cuts of half-ball or thinner"* (`bodySmall`, `TextSecondary`). |
+
+#### Unlocking Your Stats and the Rating
+
+One rule unlocks the player's own figures everywhere: the rating, the second colour on the `Plan at a glance` card, and `Defaults` → *Use my stats in plans*. It counts the **shots the aim fit used** (`AimErrorFit.recordCount`), not every stored record, so the progress figure and the fit always agree. Made and missed shots count alike. The figure becomes more certain as shots come in, and the screens say how certain it is in one of three states.
+
+| State | Rule | Range on the rating scale | What the screens show |
+|---|---|---|---|
+| Locked | Fewer than 20 shots the fit used | none | Progress: *"Unlock your stats: 12 of 20 shots"* on the plan card and in `Defaults`; *"Unlocks with your stats at 20 shots: 12 of 20"* on the rating card |
+| **Early estimate** | 20 or more shots the fit used | wide: about ±95 at 20 shots, from the fit's own 90 % range | The rating with its ±; the second ring colour; *Use my stats in plans* can be turned on |
+| **Provisional** | 50 or more, including 15 cuts of half-ball or thinner (22.5° or more, `ShotClassifier` bands `HALF`, `QUARTER`, `THIN`); the 90 % range's high end at most 1.6 times its low end; neither end at the edge of what the fit can measure | about ±62 | The same. From here the range is narrower than the gap between two neighbouring skill levels. |
+| **Settled** | 100 or more, including 30 such cuts; the range ratio at most 1.4; the cuts check passes (§9.H) | about ±45 | The rating without ± on the cards and the page's hero; the range stays in *How sure is this?* |
+
+- The range is worked out with newer shots counting more (§9.H, The scale). The counts are what the screens ask for; the range test is the real gate. When the counts are met but the range is still too wide, the state stays where it is and *How sure is this?* says *"A few more shots: your shots so far vary more than usual."*
+- **Plan at a glance reads this rule.** Its unlock threshold is 20 shots the fit used, and recording shots is the only way to unlock. Racks played with `Played ›` count as their shots (about two full racks make 20). Drill sets saved in the practice log do not unlock stats, because they carry no ball positions; a drill loaded on the table and played with `Played ›` counts shot by shot. The *you* position figure uses the fitted profile's landing cloud from the start. Runout's own measure of cue-ball control joins it later, at 40 made shots where the cue ball was placed where it stopped or taken from a photo (80 to settle). That needs no unlock of its own.
+- **`Defaults` → *Use my stats in plans*** is disabled while locked. In the Early state its line reads *"Using your aim from 23 shots · early estimate"*; from Provisional on, *"Using your aim from N shots"*.
+- When the stats unlock, the plan card's snackbar (*"Your stats are unlocked: plans now show your figures too."*) is the only announcement; the rating card simply shows the rating the next time My Stats opens.
+
+**The rest of the page:**
 
 - **Table chips** (`All tables` and one per saved table) appear only when tables are saved. *"Based on N shots"* shows under 20 shots. The `Cue ball where planned` tile reads `–` with a hint until a shot has been updated with the table after it.
 - **Last miss** names the shot type and opens the Drill Guide on that shot's layout and aim (**Practise this shot**). **Training plan** lists up to three drills with a reason line each; **Start** opens `Learn` → `Drills` with that drill marked *"Suggested for you"*. With fewer than 8 recorded shots the card says how many more are needed; with enough shots and no weakness it says nothing stands out yet. In Simple the further tips sit in the collapsed `More advice` accordion; in Pro they are the card `What your shots say`.
 - **Fouls:** once at least one recorded shot has a foul, one line under `Your numbers` in both modes: *"Fouls: 4 of 40 shots, most often no cushion"*. The foul is named only when one kind is more common than every other; with a tie the line reads *"Fouls: 4 of 40 shots"*. It is a line, not a tile, so Simple keeps three tiles. A made shot with a scratch still counts in `Shots made`, because the ball dropped.
-- **Empty state:** *"Record shots with Played on the Plan screen to see your stats."* with a line on how to turn Played on.
+- **Empty state:** the practice stage card shows Stage 1 (*"Record a shot to earn XP today."*) and the rating card is locked. In place of `Your numbers`: *"Record shots with Played on the Plan screen to see your stats."* with a line on how to turn Played on.
 - **Plans line:** one short line says whether plans use the player's own aim and speed (*"Your plans use your own aim and speed from these shots."*) or the setup answers (pointing to `Defaults` → *Use my stats in plans*).
+
+#### Practice Stages
+
+Stages show how actively the player uses Runout and tracks their game: shots recorded with `Played ›`, tables updated after a shot, racks played through, drills logged, tables saved and described, and, once they are tracked, photo scans, scorekeeper racks, lessons and calibrations. Every action earns **XP**, and XP moves the player up through the stages, each harder to reach than the one before. Stages never measure skill and never gate anything the player needs: planning, rules, stats, the rating and every safety or foul line work the same at Stage 1 as at Stage 12. A stage shows something new about the player's own practice, or a look for the table.
+
+**The name.** *"Practice stage"* in headings and *"Stage N"* in short, always with its number. The stages are never called *levels* (the skill levels `New to Pool`, `Casual / League` and `Advanced / Competitive` are *levels*, and the plan card says *"your level"*), *ranks*, *tiers* (the `Easy` / `Medium` / `Hard` tiers), *grades* or *belts*, and no stage name uses *Pro*, *Advanced*, *Casual*, *New*, *Beginner*, *Competitive*, *League*, *Expert*, *Master*, *Champion*, *Shark* or *Hustler*. The stage names are about habit and time at the table, not ability. Stages are *reached*, and what they bring is *new at Stage N*; the word *unlock* is kept for the player's stats and the rating.
+
+**How XP is earned.** Each source has a daily limit, and the XP from all limited sources together is capped at **1,000 a day**, so steady practice counts for more than one long session. Days are the phone's local calendar days.
+
+| Source | Counts when | XP | Daily limit | Read from |
+|---|---|---|---|---|
+| Record a shot | `Played ›` → Made or Missed → **Done** or **Use this table** | 10 | 50 shots | stored shots (all of them, not only the 300 that the numbers use) |
+| Update the table by hand | on a recorded shot, the cue ball was moved more than 5 mm from where the update started it | +5 | with the shot | the shot's *cue ball placed* value (Before it ships, below) |
+| Update the table from a photo | on a recorded shot, the table after was taken from a photo | +10 (in place of +5) | with the shot | the shot's update source |
+| Say how it missed | on a missed shot, a *How?* chip was chosen | +2 | with the shot | the shot's miss reason |
+| Play a rack through | from a start on a table to `Rack complete`, or to a recorded foul, every shot recorded with `Played ›` and the table updated; at least 5 shots | 50 | 4 racks | the shot's rack (Before it ships) |
+| Log a drill set | a set saved in the practice log (`Learn` → `Drills`); the built-in sample entries never count | 30 | 2 per drill, 6 in all | the practice log |
+| Active day | the first counted shot, rack, drill set or scorekeeper rack of a day | 25 | once | worked out from the above |
+| Save a table | a new saved table is named | 25 | 2; once per table | saved tables |
+| Describe a table | *How does this table play?* is saved (§9.B) | 15 | once per table a day, 3 in all | table notes |
+| Scan a table photo | a photo scan is confirmed as a new table (shared photos included) | 15 | 4 | activity log (Before it ships) |
+| Keep score | a rack or frame is added on the scorekeeper; a `−1` correction takes it back | 10 | 10 | activity log |
+| Finish a lesson | a walkthrough or tutorial is played to its last step | 20 | once per lesson ever; 5 a day | activity log |
+| Calibrate a table | the calibration drills are saved for a table | 40 | once per table in 30 days | activity log |
+
+**One-time milestones** are not limited and do not count toward the 1,000 a day. They reward how much the player has recorded, never how well they played: each is reached on counts alone, whatever the rating's range or the cuts check says.
+
+| Milestone | XP |
+|---|---|
+| First recorded shot | 50 |
+| Stats unlocked: 20 shots the fit used | 100 |
+| 50 shots the fit used, including 15 cuts of half-ball or thinner | 150 |
+| 100 shots the fit used, including 30 such cuts | 200 |
+| 40 made shots with the cue ball placed or from a photo | 150 |
+
+**Rules that keep it honest.**
+- A miss earns exactly what a make earns. Saying how it missed earns a little more, so recording misses honestly is never the worse choice.
+- Nothing about skill earns XP: not the make rate, the rating or its changes, drill scores, or a rack run out. XP never enters the rating, and the rating never enters XP.
+- Daily limits change only XP. A shot over the limit still counts for the stats, the unlock and the rating.
+- XP is kept as a running total on the phone: each source adds its XP once, under that day's limits, and the total only grows. When stages first arrive, history recorded before them is counted once from the day it was recorded, under that day's limits, to start the total. Practice-log entries saved before their dates were stored are dated from the time in their id (`log-<time>-n`).
+- `Delete my shot history` (§9.F) deletes the shots, table notes, activity log and rating history, but not the XP total: the practice stage stays where it is. The confirmation dialog adds *"Your practice stage stays; your stats and rating start again."* Saved tables and the practice log stay.
+- Setting the phone's clock back to earn more only misleads the phone's owner; Runout does not check for it.
+- Not counted: opening a screen, setting up the Drill Guide (the shots played afterwards count), the break-speed meter and the snooker coach, which record nothing to track.
+
+**The stages.** The XP needed to reach Stage *n* is `150 · (n − 1)² + 100 · (n − 1)`, so each stage takes 300 XP more than the one before. This version opens **Stages 1 to 12**. Stages 13 to 20 keep their names and thresholds and open in later updates, together with new things to show at them (new drills, lessons or table looks). XP earned past Stage 12 is kept, so an update that opens more stages places the player at once. The times are a guide, without the milestones, which make the first stages quicker: *casual* is two sessions a week of 20 shots with the table updated and two racks (about 850 XP a week); *regular* is four sessions a week of 30 shots and three racks (about 2,500 XP a week).
+
+| Stage | Name | XP to reach | Takes 300 more each time | Casual | Regular | New at this stage |
+|---|---|---|---|---|---|---|
+| 1 | Chalked Up | 0 | | start | start | The stage card and the XP guide |
+| 2 | Warm-Up | 250 | 250 | first session | first session | Practice calendar: active days over the last 12 weeks |
+| 3 | Open Table | 800 | 550 | 1 week | first week | Table look: blue cloth |
+| 4 | Back Again | 1,650 | 850 | 2 weeks | 1 week | Last-session recap |
+| 5 | Regular | 2,800 | 1,150 | 3 weeks | 1 week | Table look: grey cloth |
+| 6 | Note Keeper | 4,250 | 1,450 | 5 weeks | 2 weeks | Best set per drill in the practice log |
+| 7 | Table Time | 6,000 | 1,750 | 7 weeks | 2 weeks | Table look: camel cloth |
+| 8 | Habit Formed | 8,050 | 2,050 | 9 weeks | 3 weeks | Month in review |
+| 9 | Own Cue | 10,400 | 2,350 | 12 weeks | 4 weeks | Table look: charcoal cloth |
+| 10 | House Regular | 13,050 | 2,650 | 15 weeks | 5 weeks | Silver badge ring |
+| 11 | Cue Case | 16,000 | 2,950 | 19 weeks | 6 weeks | Year in practice: active days over the last 52 weeks |
+| 12 | Late Session | 19,250 | 3,250 | 23 weeks | 8 weeks | Gold badge ring |
+| 13 | Worn Tip | 22,800 | 3,550 | 27 weeks | 9 weeks | (with the update that opens it) |
+| 14 | Long Haul | 26,650 | 3,850 | 31 weeks | 11 weeks | |
+| 15 | Closing Time | 30,800 | 4,150 | 36 weeks | 12 weeks | |
+| 16 | Fixture | 35,250 | 4,450 | 41 weeks | 14 weeks | |
+| 17 | Key Holder | 40,000 | 4,750 | 47 weeks | 16 weeks | |
+| 18 | Devoted | 45,050 | 5,050 | 53 weeks | 18 weeks | |
+| 19 | Marathon | 50,400 | 5,350 | 59 weeks | 20 weeks | |
+| 20 | Part of the Furniture | 56,050 | 5,650 | 66 weeks | 22 weeks | |
+
+What each stage brings:
+- **Practice calendar** and **Year in practice:** a grid in the sheet, one square per day (`12 dp`, `2 dp` apart, weeks as columns, Monday at the top), `PrimaryCyan` on an active day and `SurfaceHigh` otherwise, with *"Active on 18 of the last 84 days"* above it. The 52-week grid scrolls sideways inside its own row, newest week at the end and in view.
+- **Last-session recap:** one line in the sheet, *"Last session: 32 shots · 3 racks · 1 drill set · 14 Nov"*. A session ends after 2 hours without a counted shot, the same boundary as the rating's change line (§9.H).
+- **Best set per drill:** in the practice log, each drill's best saved set (*"Best: 9 of 10, 12 Nov"*). It shows scores the player logged, and earns nothing.
+- **Month in review:** a block in the sheet, *"This month: 14 active days · 412 shots · 9 racks · 6 drill sets"* and under it *"Last month: 10 days · 300 shots · 5 racks · 4 drill sets"*. It compares the player only with themselves.
+- **Table looks:** the cloth colour of the drawn table on `Plan`, the fullscreen table and the cue-ball panels; diagrams in Learn and the photo screens keep their colours. It changes nothing else: not the surface settings, not the physics. The player picks one in the sheet's *Table look* rows. A colour ships only if every ball, the black 8 on charcoal and the blue 2 on blue included, stays easy to tell apart by its colour, number and outline at `1.0x` zoom; a colour that fails is left out, not tuned for each ball.
+- **Badge rings:** the stage badge's ring turns `BadgeSilver` at Stage 10 and `BadgeGold` at Stage 12. They are decoration only, never a status.
+
+**The `Practice stages` sheet.** A `ModalBottomSheet` opened from the practice stage card. It opens partly expanded (about 60 % of the height) and can be dragged to full height; on a wide screen it is at most `640 dp` wide and centred. It closes by dragging down, a tap outside, Back or **Done**. The content is one `LazyColumn`:
+1. The shared sheet header (*"Practice stages"*, **Done**) and the header divider.
+2. *"Stages show how much you practise and track with Runout. They don't measure skill: your Runout Rating does that."* (`bodyMedium`).
+3. **How you earn XP** (`titleSmall`): one `56 dp` two-line row per source that can be earned in this version. Line 1: the source and its XP (*"Record a shot · 10 XP"*). Line 2 (`bodySmall`, `TextSecondary`): the detail (*"Made or missed, the same"*) and today's count against its limit (*"Today 22 of 50"*). A full source shows a check icon and *"Full for today"*. Under the rows: *"Each kind of XP has a daily limit, so steady practice counts most. Limits never change your stats or rating."* (`bodySmall`, `TextSecondary`), then the milestones, each with a check icon once reached.
+4. Stage 2 and on: the **Practice calendar** (Year in practice from Stage 11). Stage 4 and on: the **Last-session recap**. Stage 8 and on: the **Month in review**.
+5. **Stages** (`titleSmall`): one `56 dp` row per open stage, `16 dp`-inset dividers between them. A `32 dp` badge, line 1 *"Stage 5 · Regular"*, line 2 *"2,800 XP · New: grey cloth"*. A reached stage ends with a check icon and *"Reached 12 Nov"*. The current stage sits on `SurfaceMid` and ends with *"You are here"*. A stage not yet reached keeps `TextSecondary` for line 2 and shows nothing at the end. After the last open stage: *"More stages come with updates. XP past Stage 12 is kept."* (`bodySmall`, `TextSecondary`).
+6. **Table look** (Stage 3 and on): `48 dp` radio rows, *Green* (the standard cloth, always there) and each cloth reached, with a `24 dp` swatch at the start of each row. Cloths not yet reached are listed below them as disabled rows reading *"Camel · Stage 7"*.
+
+The card's **How to earn XP** opens the sheet scrolled to item 3; a tap on the card opens it scrolled to the current stage.
+
+**Reaching a stage.** The stage is worked out again whenever something that earns XP is saved. When it goes up, a snackbar says *"Stage 5 reached: Regular"* with the action **See** (opens My Stats), once per stage, on whatever screen the player is on. When the same action records a shot, the two messages are joined: *"Shot recorded · Stage 5 reached"*. When the stats unlock on the same shot, the unlock snackbar comes first. No dialog, sound or full-screen celebration: play is never interrupted. No XP figure appears on `Plan` after a shot; the Today line on the card carries it.
+
+**Simple and Pro.** Stages, XP, limits and the sheet are the same in both modes. Pro adds the *This week* line on the card and, at the end of the sheet's *How you earn XP*, an *All time* line per source (*"All time: 412 shots · 4,120 XP"*).
+
+**Tokens.** `BadgeSilver` `#CBD5E1` and `BadgeGold` `#FCD34D`, used only for the badge ring (each over 3:1 against `SurfaceMid`). They never mark a state, and gold is never used where `WarningAmber` means *medium* or *paused*. Cloth colours: Green is the table's standard cloth; Blue `#1D4E89`, Grey `#4B5563`, Camel `#A0784A`, Charcoal `#2B3036`, each with its cushion shade worked out as the standard cloth's is, and each subject to the ball check above.
+
+**Accessibility.**
+- The practice stage card is one merged node with the role of a button: *"Practice stage 4 of 12, Back Again. 2,390 of 2,800 XP, 410 to stage 5. Today 180 XP. Double-tap for all stages."* The badge and the bar are decorative inside it. **How to earn XP** is a separate node.
+- The rating card is one merged node with the role of a button: *"Runout Rating, 561.4, plus or minus 93, early estimate. Runout's own measure, from your recorded shots. Double-tap for details."* Locked: *"Runout Rating, unlocks with your stats at 20 shots, 12 of 20. Double-tap for details."*
+- In the sheet, each source row is one node (*"Record a shot, 10 XP, made or missed the same. Today 22 of 50."*); each stage row is one node ending *"reached 12 November"*, *"you are here"* or *"not reached"*; the calendar is one node reading its sentence (*"Active on 18 of the last 84 days"*); the *Table look* rows are radio buttons.
+- The stage snackbar is announced once. The bar filling is not announced.
+
+**Narrow screens and large text.** Nothing is cut off or scrolls sideways at `320 dp` or at a font scale of 2, except the 52-week grid inside its own row. On the stage card, when **How to earn XP** and the chevron do not fit on one line, the button takes the full width and the chevron moves to the title row's end. The stage name wraps to two lines. On the rating card, the state pill wraps under the figure when the row is too narrow; the figure itself never wraps.
+
+**What each part needs.** Everything is worked out on the phone; nothing is sent anywhere.
+
+| Part | Data | There today? |
+|---|---|---|
+| XP from shots, updates, miss reasons | Every stored shot, grouped by local day: its time, outcome, update source and miss reason | Yes, except *cue ball placed* |
+| XP from racks | A rack id on each shot and how the rack ended (`Rack complete`, a foul, or left) | No |
+| XP from drill sets | The practice log with a real date | Partly: the date is not stored yet |
+| XP from tables and notes | Saved tables (time created) and table notes (time saved) | Yes |
+| XP from photo scans, scorekeeper, lessons, calibrations | An on-device activity log: the kind of action and its time, nothing else | No |
+| Stage and XP total | A running total and its per-day log of what was counted (date, source, XP), stored on the phone | Kept by `Delete my shot history`; cleared only with the app's data |
+| Table look | One setting, the chosen cloth colour | No |
+| Unlock state and the rating | §9.H, What it needs | Partly |
+
+**Before it ships.** These fixes come first, because stages and the rating would otherwise reward, or be fooled by, the data's known gaps:
+- **Done without moving the cue ball.** An update records the cue ball's rest whether or not the player moved it, so pressing Done at once reads as *"stopped exactly where planned"*. Each new shot stores whether the cue ball was placed (moved more than 5 mm from where the update started it, or taken from a photo). Older shots read as *unknown*: they earn the shot's XP and the photo bonus where it applies, but not the by-hand bonus, and never count as placed.
+- **The practice log's date and count.** A set saved today stores the word *"Today"* instead of a date, and the made counter starts at the drill's pass mark, so saving without touching it records a pass. The log stores the real date and the counter starts at 0. Until then, drill sets earn no XP and drill bests are not shown.
+- **Counting the shots the fit used.** The stats gate counts every record with an outcome, so it can say *"Needs 20 shots (you have 23)"* when some shots no longer rebuild. The unlock and the milestones count the shots the fit used.
+- **Rack id** on each new shot, set when a plan starts on a new table and kept across **Done**.
+- **Activity log** for photo scans, scorekeeper racks, lessons and calibrations. Until it exists, those sources are not offered in the sheet and earn nothing.
+- **Privacy policy.** The activity log, the rating history (§9.H), the XP total with its per-day log, and the cloth setting are listed in the [privacy policy](legal/privacy-policy.md) before they are stored. The activity log and rating history are deleted by `Delete my shot history`; the XP total is kept, and goes with the app's data.
 
 ### F. `Defaults` (pushed route)
 
@@ -1458,6 +1637,153 @@ A tap outside does not close this dialog, and Back does the same as **Undo foul*
 **Other rule sets.** Runout follows WPA and has no rule-set choice. Where other rule sets would change the answer: CSI (BCA) has the same three-foul loss in 9-Ball and 10-Ball, but the opponent may give the warning and it must be acknowledged; **Player warned** stands for that. APA has no consecutive-foul rule, so an APA choice, if one is added, would hide the pill and both dialogs in every game.
 
 **Accessibility.** Each column's label and count form one merged node, which is a polite live region: *"Player 1, 2 fouls in a row, warned"* (*"Player 1, 0 fouls in a row"* after **Legal shot**). The content descriptions are *"Foul by Player 1"* and *"Legal shot by Player 1, clears their fouls"*; a disabled button is read as disabled. The system announces each dialog with its title.
+
+### H. `Runout Rating` (pushed route)
+
+The Runout Rating puts a number on how steady the player's potting is, worked out from their own recorded shots. It has its own page, opened from the Runout Rating card on `My Stats & Training` (§9.E) and from nowhere else. Back and `← Back` return to My Stats; the bottom bar stays hidden. The rating unlocks with the player's stats at 20 shots (§9.E, Unlocking Your Stats and the Rating) and shows how certain it is until it settles.
+
+**What it may and may not say.** The rating is Runout's own measure, on Runout's own scale, from solo practice shots. Every screen that shows the number shows the name *Runout Rating* with it, and the page always carries the own-measure line and the footer below.
+- **Never:** another rating system's or league's name, logo, colours, scale or terms; any comparison, equivalence or conversion (*"about a … in league …"*, *"like …"*, a conversion table); *official*, *certified*, *verified*, *approved*, *accurate*, *precise*, *average* (500 is a starting point, not an average of players), *handicap*.
+- **Always:** the number with its name, the ± while it is not settled, the state word, and *estimate* rather than a claim of accuracy.
+- **No share or export** of the rating in this version.
+- **The name** is written *Runout Rating*. A trademark sign is not shown until the name has been cleared; `™` may follow it once it has, and `®` only after registration.
+
+```
++-----------------------------------+
+| <-  Runout Rating                 |
+|                                   |
+| +-------------------------------+ |
+| | Runout Rating                 | |
+| | 561.4  ± 93   [Early estimate]| |
+| | Based on 23 recorded shots.   | |
+| | ^ +12.6 since your last session |
+| |                               | |
+| | Worked out on this phone from | |
+| | the shots you have recorded.  | |
+| | It is Runout's own measure,   | |
+| | not a league or tournament    | |
+| | rating.                       | |
+| +-------------------------------+ |
+|  0 ------------[==|==]---- 999.9  |
+|              (24 dp)              |
+| How sure is this?                 |
+|  (*) Early  ( ) Provisional       |
+|  ( ) Settled                      |
+|  Likely range 468 to 654          |
+|  32 of 50 shots · 6 of 15 cuts (i)|
+|  [============---------]          |
+|              (24 dp)              |
+| Your rating over time             |
+|  [line, ± band, one dot a session]|
+|  Show as list                     |
+|              (24 dp)              |
+| What it measures                  |
+|  Potting, for now. Cue-ball       |
+|  control joins it later.          |
+|              (24 dp)              |
+| > How it's worked out             |
+|              (24 dp)              |
+| Runout's rating is separate from  |
+| the ratings and handicaps ...     |
++-----------------------------------+
+```
+
+**The scale.**
+- **Figure:** `R = 500 + 200 · log2(0.0021 rad / σ)`, where `σ` is the player's fitted cue-line spread (the aim error of `AimErrorFit`, at the reference stroke speed of 2 m/s). It is clamped to `0.0`–`999.9` and shown with **one decimal** (*"561.4"*). Every halving of the spread adds 200.
+- **Anchors:** 250, 500 and 632 are where Runout's starting profiles for `New to Pool`, `Casual / League` and `Advanced / Competitive` sit. They are Runout's own assumptions before it knows the player, not measured averages of anyone.
+- **±:** half the width of the fit's 90 % range on this scale, as a whole number (*"± 93"*). The **likely range** uses the range's own two ends, which can sit unevenly around the figure, as whole numbers (*"Likely range 468 to 654"*).
+- **Newer shots count more:** each shot's weight halves every 150 newer shots, over the 300 most recent shots, and the range is worked out from the weighted shots.
+- **What goes in:** made and missed shots, each on its own table's pockets and cloth, against the planner's make chance for that shot. Fouls do not enter it. Skipped shots (*Skip, don't record*) leave nothing to count.
+- **Sessions:** a session ends after 2 hours without a recorded shot. The change line compares the rating with what it was before the latest session (worked out by fitting without that session's shots), so nothing extra is stored for it.
+
+**The hero card** (`SurfaceLow`, `14 dp` corners, `1 dp` `SurfaceHigh` border, `16 dp` padding):
+
+| Part | Rule |
+|---|---|
+| Label | *"Runout Rating"* (`titleSmall`, `TextSecondary`). |
+| Figure row | The rating (`headlineLarge`, 32 sp, SemiBold, `TextPrimary`, tabular figures), `8 dp`, *"± 93"* (`titleMedium`, `TextPrimary`; left out when settled), `8 dp`, the state pill (*Early estimate*, *Provisional* or *Settled*: `labelMedium`, `TextPrimary` on `SurfaceHigh`, `24 dp` high). A stale rating adds a second pill, *"From July"*. The state is always a word, never a colour alone. |
+| Count line | *"Based on 23 recorded shots."* (`bodySmall`, `TextSecondary`). |
+| Change line | After the first session: *"+12.6 since your last session"*, *"−4.1 since your last session"* or *"No change since your last session"* (a change under 0.05), with a `16 dp` up or down arrow before it (none for no change). `bodySmall`, `TextPrimary`: green and red are kept for the make tiers, so they do not mark a rise or a fall. Hidden before a second session and in the session after a recalculation. |
+| Own-measure line | `12 dp` below: *"Worked out on this phone from the shots you have recorded. It is Runout's own measure, not a league or tournament rating."* (`bodySmall`, `TextSecondary`). Always shown. |
+
+**The scale bar.** Directly under the card, full width, `48 dp` high: a `4 dp` `SurfaceHigh` track from *"0"* to *"999.9"* (`labelSmall`, `TextSecondary`, at the ends), the likely range as a `12 dp` high `PrimaryCyan` band at 32 %, and the figure as a `PrimaryCyan` marker (`12 dp` circle with a `2 dp` `Background` outline). Settled ratings draw the band too. Pro adds three ticks under the track at 250, 500 and 632, labelled *"New to Pool start"*, *"Casual / League start"*, *"Advanced / Competitive start"* (`labelSmall`, `TextSecondary`), the labels stacking on two lines when they would touch. Simple has no ticks; the *How it's worked out* text names the 500 anchor in words.
+
+**How sure is this?** (`titleMedium` section header). A row of three steps, *Early*, *Provisional* and *Settled*, each a `16 dp` circle and its word (`labelMedium`): a reached step is a filled `PrimaryCyan` circle with a check, the current one is a filled circle with its word in SemiBold, and a later one is an outlined `SurfaceHigh` circle. The steps wrap onto a second line when they do not fit. Under them, the likely range (*"Likely range 468 to 654"*, `bodyMedium`, `TextPrimary`), then the state's text and, until settled, progress toward the next step: one line (*"32 of 50 shots · 6 of 15 cuts"*) and a `4 dp` `LinearProgressIndicator` for the less complete part. The `ⓘ` after the cuts (`48 dp` target) opens *"Cut of half-ball or thinner"*: *"A cut of about 22° or more, where the cue ball hits half the object ball or less."*
+
+| State | Text (`bodySmall`, `TextPrimary`) |
+|---|---|
+| Early estimate | *"Early estimate: your rating can still move a lot. At 50 shots, including 15 cuts of half-ball or thinner, Runout can tell neighbouring skill levels apart."* |
+| Provisional | *"Provisional: the range is narrowing. It settles at 100 shots, including 30 cuts of half-ball or thinner."* |
+| Settled | *"Settled: new shots still move it, a little at a time."* |
+| Counts met, range too wide | *"A few more shots: your shots so far vary more than usual."* |
+| Cuts check fails | *"Your cuts are weaker than your straight pots, so the rating stays provisional. Some half-ball and thinner cuts will help."* |
+| Range end at the edge of what Runout can measure | *"Your shots are at the edge of what Runout can measure yet. More shots will narrow the range."* |
+
+**The cuts check.** Among the shots counted, the cuts of half-ball or thinner must drop about as often as the fitted spread expects: the expected count must lie inside the 90 % Wilson range of the made count. When it does not, the rating stays provisional and the text above says so in words, not as a second number.
+
+**Your rating over time** (`titleMedium`). A line chart, full width, `160 dp` high: one point per session (its end), the line `2 dp` `PrimaryCyan`, each point a `6 dp` dot and the latest an `8 dp` dot labelled with its value (`labelMedium`, `TextPrimary`), the likely range as a band of `PrimaryCyan` at 16 % behind the line. Three horizontal grid lines (`SurfaceHigh`, `1 dp`) labelled on the left (`labelSmall`, `TextSecondary`); the vertical span is at least 200 so a small move does not look like a leap. Dates under the first and last points (*"2 Sep"*, *"28 Nov"*). The latest 24 sessions are drawn; older ones are in the list. A recalculation (below) is a dashed vertical `TextSecondary` line labelled *"Recalculated"*. The chart is not interactive. Under it, the text button **Show as list** (`48 dp`) swaps the chart for a list of sessions, newest first, one line each: *"28 Nov · 561.4 · 62 shots"* (Pro: *"28 Nov · 561.4 ± 62 · 62 shots"*); the button then reads **Show as chart**. Before a second session the section reads *"Your history starts after your next session."*
+
+**What it measures** (`titleMedium`, then `bodyMedium`):
+- Until shots record where the cue ball was placed: *"Right now your rating measures potting: how straight you send the cue ball, allowing for how hard each shot was. Cue-ball control joins it in a later update."*
+- Once they do: the first sentence, then *"Cue-ball control joins it once Runout has 40 made shots where you placed the cue ball where it stopped, or took a photo: 12 of 40."*
+- When cue-ball control has joined: *"Your rating measures potting and cue-ball control: how straight you send the cue ball, and how close it stops to where the plan wanted it."*
+- In every case: *"The scale stays the same as more is measured."*
+
+**How it's worked out.** A collapsed accordion (`48 dp` header, *"How it's worked out"*, chevron), the same in both modes, with Pro's lines added at the end:
+- *"Every shot you record had a chance to drop that depends on how straight you send the cue ball."*
+- *"Runout finds the steadiness that best explains your makes and misses, allowing for how hard each shot was. Missing a hard shot costs less than missing an easy one."*
+- *"Twice as steady adds 200 to your rating. 500 is the accuracy Runout assumes for Casual / League players before it knows you. It is not an average of players."*
+- *"Newer shots count more: a shot from 150 shots ago counts half as much."*
+- *"Made and missed shots count alike, so leaving out a miss makes the rating less true, not higher."*
+- **Pro adds:** *"Your cue-line spread: 0.103° (90 % range 0.086°–0.126°) at 2 m/s"*; *"62 shots used (worth about 55, with newer shots counting more) · 18 cuts of half-ball or thinner"*; *"Cuts check: 11 made where 12.4 were expected"*; *"Scale: 500 + 200 × log₂(0.120° ÷ your spread)"*; *"Closest starting profile: Casual / League"* (by the anchors' midpoints, 375 and 566); and, once skipped shots are counted, *"Skipped without recording: 3 shots"*.
+
+**Footer.** Always shown, `24 dp` under the last section, `bodySmall`, `TextSecondary`: *"Runout's rating is separate from the ratings and handicaps that leagues and tournaments use, and can't be compared with them. It isn't affiliated with or endorsed by any rating organisation."*
+
+**Locked page** (fewer than 20 shots the fit used). The hero card keeps its label and own-measure line; in place of the figure, a `24 dp` lock icon and *"Unlocks with your stats at 20 recorded shots"* (`titleMedium`), *"12 of 20 shots · about 2 full racks with Played"* (`bodySmall`) and a `4 dp` progress bar, then *"Made and missed shots both count. Record them with Played on the Plan screen."* (`bodySmall`, `TextSecondary`). When `Defaults` → *Next button* is *Preview the plan*, the text button **Turn on Played** (`48 dp`) switches it and shows the snackbar *"Played is on"*. The scale bar, *How sure is this?*, the history and *What it measures* are hidden; *How it's worked out* and the footer stay.
+
+**Ageing and recalculation.**
+
+| Case | Rule | Shown |
+|---|---|---|
+| Stale | The newest counted shot is more than 90 days old | The pill *"From July"* (the month, with the year when it is not this year) on the card and the hero; under the count line: *"Your newest counted shot is from 14 July. Record shots to bring it up to date."* |
+| Provisional again | More than 365 days old, until 20 new shots | The state pill reads *Provisional*, the ± returns, and *How sure is this?* reads *"Last played over a year ago: provisional again until you record 20 new shots (3 of 20)."* |
+| Recalculated | Runout's physics changed since the rating was last shown | Once, a banner card at the top of the page (`SurfaceMid`, info icon, close button with a `48 dp` target): *"Recalculated with improved physics. This change isn't progress or a slip: your shots were scored again."* The change line is hidden for that session, and the history marks the point. |
+
+**Simple and Pro.**
+
+| Part | Simple | Pro |
+|---|---|---|
+| Hero card | Figure, ±, state, count line, change line, own-measure line | The same |
+| Scale bar | Track, band, marker | Adds the three starting-profile ticks |
+| How sure is this? | Steps, likely range, state text, progress | The same |
+| History | Chart; list without ± | Chart; list with ± |
+| How it's worked out | Five sentences | Adds the fitted spread, the shots used, the cuts check, the formula, the closest starting profile and skipped shots |
+| Footer | Always | Always |
+
+**Accessibility.**
+- The hero card is one merged node: *"Runout Rating, 561.4, plus or minus 93, early estimate. Based on 23 recorded shots. Up 12.6 since your last session. Worked out on this phone from the shots you have recorded. It is Runout's own measure, not a league or tournament rating."* The arrows and pills are read as their words.
+- The scale bar is one node: *"Scale from 0 to 999.9. Your rating 561.4, likely between 468 and 654."* (Pro adds *"Starting profiles: New to Pool 250, Casual / League 500, Advanced / Competitive 632."*)
+- The steps of *How sure is this?* are one node: *"Early estimate, step 1 of 3. Likely range 468 to 654. 32 of 50 shots, 6 of 15 cuts of half-ball or thinner."* followed by the state text.
+- The chart is one node with a summary: *"Your rating over time: 8 sessions, from 512.3 on 2 September to 561.4 on 28 November."* **Show as list** gives every value as text.
+- The recalculation banner is announced once when the page opens.
+- Contrast: every figure and line is `TextPrimary` or `TextSecondary` on `SurfaceLow` or `Background` (each 6.4:1 or more); the marker and the history line are `PrimaryCyan` (about 8:1 on `Background`); the band is decorative, and the range is always in words as well.
+
+**Narrow screens and large text.** Nothing is cut off or scrolls sideways at `320 dp` or a font scale of 2. In the hero card the figure stays on one line; the ± and the pill wrap under it when they do not fit, the pill last. The scale bar's end labels move above the track when the band would reach them. The three steps wrap. On a wide screen the page content is at most `640 dp` wide and centred.
+
+**What it needs.** All on the phone, from the stored shots.
+
+| Part | Data | There today? |
+|---|---|---|
+| Figure, ±, range | The aim fit (`AimErrorFit`) over the 300 most recent shots, weighted by recency, with its 90 % range and edge flags | The fit and range exist; the weights do not |
+| States | Shots the fit used; cuts of half-ball or thinner among them; the cuts check | The counts can be worked out (`ShotClassifier`); the check is new |
+| Change line | The fit without the latest session | Can be worked out |
+| Stale, provisional again | The time of the newest counted shot | Yes |
+| Recalculated | The physics version the last shown rating used | No |
+| History | One snapshot per session: its end time, the rating, the ±, the shots used and the physics version, stored on the phone and deleted with the shot history | No |
+| Cue-ball control | Whether the cue ball was placed, and the planned position chance, on each shot (§9.E, Before it ships) | No |
+| Skipped shots (Pro) | A count of *Skip, don't record* taps, with nothing else kept | No |
+
+Working the fit out again after every shot must not slow `Played ›` or the plan: it runs off the main thread, as the stats do today, and the prepared shots are kept between fits so each new shot costs one shot's work, not 300.
 
 ## 10. UX Acceptance Checklist
 

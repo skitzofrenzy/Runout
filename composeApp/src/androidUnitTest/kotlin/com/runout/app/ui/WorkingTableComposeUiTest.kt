@@ -21,14 +21,18 @@ import androidx.lifecycle.Lifecycle
 import com.runout.app.AppContent
 import com.runout.app.calibration.SampleCalibrationSessions
 import com.runout.app.legal.LegalConfig
+import com.runout.app.storage.ActivityEntry
+import com.runout.app.storage.ActivityKind
 import com.runout.app.storage.DefaultPlanLength
 import com.runout.app.storage.NextButtonMode
+import com.runout.app.storage.RatingSnapshot
 import com.runout.app.storage.RunoutStorage
 import com.runout.app.storage.SavedSetupPreferences
 import com.runout.app.storage.SavedWorkingTable
 import com.runout.app.storage.SetupPreferencesStore
 import com.runout.app.storage.TableSizePreset
 import com.runout.app.storage.WorkingTablePayloads
+import com.runout.app.storage.XpLedgerEntry
 import com.runout.engine.math.Vec2
 import com.runout.engine.model.Ball
 import com.runout.engine.model.EightBallGroup
@@ -39,6 +43,7 @@ import com.runout.engine.model.TableSpec
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -277,6 +282,31 @@ class WorkingTableComposeUiTest {
         composeRule.waitForIdle()
 
         assertEquals(eightBallTable(), store.storedTable())
+    }
+
+    @Test
+    fun deletingTheShotHistoryKeepsTheXpAndRemovesTheActivityLogAndTheRatingHistory() {
+        val store = WorkingTableStore(prefs, eightBallTable())
+        val storage = RunoutStorage.inMemory()
+        runBlocking {
+            storage.xpLedger.add(listOf(XpLedgerEntry(20_789, "RECORD_SHOT", 300)))
+            storage.activityLog.add(ActivityEntry(ActivityKind.PHOTO_SCAN, 1L))
+            storage.ratingHistory.record(RatingSnapshot(1L, 500.0, 90, 20, 1))
+            storage.ratingState.addSkippedShot()
+        }
+        start(store, storage)
+        waitForText("Pick Up Where You Left Off")
+
+        openDefaultsFromTheMenu()
+        composeRule.onNodeWithText("Delete my shot history …").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+        waitForText("Shot history deleted")
+
+        assertEquals(300, runBlocking { storage.xpLedger.total() })
+        assertEquals(emptyList<ActivityEntry>(), runBlocking { storage.activityLog.all() })
+        assertEquals(emptyList<RatingSnapshot>(), runBlocking { storage.ratingHistory.all() })
+        assertEquals(0, runBlocking { storage.ratingState.skippedShots() })
     }
 }
 

@@ -137,6 +137,7 @@ fun PhasedInteractiveTutorialViewer(
     displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     modifier: Modifier = Modifier,
     initialPhase: TutorialPresentationPhase = TutorialPresentationPhase.PHASE_1_TEXT_AND_DIAGRAMS,
+    onLastStageReached: () -> Unit = {},
 ) {
     var activePhase by remember(layout, targetBallNumber, pocketId) {
         mutableStateOf(initialPhase)
@@ -191,6 +192,7 @@ fun PhasedInteractiveTutorialViewer(
                         speedScale = recommendedSpeedScale,
                         ballSet = ballSet,
                         displayMode = displayMode,
+                        onLastStageReached = onLastStageReached,
                     )
                 }
 
@@ -213,6 +215,8 @@ fun PhasedInteractiveTutorialViewer(
 /**
  * Phase 1 tutorial & walkthrough viewer presenting selectable 4-stage explanations paired with
  * an illustrated 2D diagram sampled from [ShotTimelineAnimator.buildTimeline].
+ *
+ * [onLastStageReached] is called when the last stage is shown, which is how far a lesson is played.
  */
 @Composable
 fun WalkthroughTextAndDiagramViewer(
@@ -225,6 +229,7 @@ fun WalkthroughTextAndDiagramViewer(
     ballSet: BallSetProfile = BallSetProfile.standardPool(),
     displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     modifier: Modifier = Modifier,
+    onLastStageReached: () -> Unit = {},
 ) {
     val unitSystem = LocalUnitSystem.current
     val effectiveStages = remember(stages) {
@@ -233,6 +238,10 @@ fun WalkthroughTextAndDiagramViewer(
     var selectedStageIndex by remember(effectiveStages) { mutableIntStateOf(0) }
     val safeStageIndex = selectedStageIndex.coerceIn(0, (effectiveStages.size - 1).coerceAtLeast(0))
     val selectedStage = effectiveStages[safeStageIndex]
+    val latestOnLastStageReached by rememberUpdatedState(onLastStageReached)
+    LaunchedEffect(effectiveStages, safeStageIndex) {
+        if (safeStageIndex == effectiveStages.lastIndex) latestOnLastStageReached()
+    }
 
     val snappedSpeedUnits = remember(speedScale) {
         PlayerProfile.snapSpeedUnits(speedScale)

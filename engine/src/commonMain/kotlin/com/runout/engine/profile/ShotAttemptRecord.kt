@@ -146,6 +146,13 @@ data class ShotOutcome(
  *
  * Only positions and numbers are stored. [tableProfileId] is the id of the saved table the shot was played on, `null` for
  * a table that was never saved.
+ *
+ * - [cueBallPlaced] says whether the player placed the cue ball: `true` when the table after the shot came from a photo or
+ *   the cue ball was moved more than [CUE_BALL_PLACED_MIN_METERS] from where the update started it, `false` when the update
+ *   was finished with the cue ball where the plan left it, and `null` for a record written before this was stored. A
+ *   shot that is `null` is never counted as placed.
+ * - [rackId] names the rack the shot belongs to: every shot played from one start on a table shares it. It is a random
+ *   identifier with no meaning of its own, `null` for a record written before racks were stored.
  */
 data class ShotAttemptRecord(
     val id: String,
@@ -161,18 +168,27 @@ data class ShotAttemptRecord(
     val source: UpdateSource,
     val aimErrorStdRadAtTime: Double,
     val speedAccuracySlopeAtTime: Double,
+    val cueBallPlaced: Boolean? = null,
+    val rackId: String? = null,
 ) {
     /** `true` when made, `false` when missed, `null` when not recorded. */
     val made: Boolean? get() = outcome.made
 
-    companion object
+    companion object {
+        /**
+         * A cue ball moved further than this (5 mm) from where the update started it counts as placed by the player; a
+         * smaller move is a nudge of the finger, not a placement.
+         */
+        const val CUE_BALL_PLACED_MIN_METERS: Double = 0.005
+    }
 }
 
 /**
  * The record of a planned shot that has been played: [step] is the planner's step, [layoutBefore] the layout it was
  * planned on, [rules] the game, [profile] the player's profile at the time (its aim error and speed-accuracy slope are
  * kept), [tableProfileId] the saved table (or `null`), [id] and [nowEpochMs] the record's identity and time, [outcome]
- * what happened and [source] how it was entered.
+ * what happened and [source] how it was entered. [cueBallPlaced] and [rackId] are stored as given (see
+ * [ShotAttemptRecord]).
  *
  * The planned snapshot takes the cut and the two distances from the step's geometric aim, the make probability from the
  * step's uncertainty result, the position probability from the step, and the planned cue rest from the layout the plan
@@ -189,6 +205,8 @@ fun ShotAttemptRecord.Companion.fromPlannedStep(
     nowEpochMs: Long,
     outcome: ShotOutcome,
     source: UpdateSource,
+    cueBallPlaced: Boolean? = null,
+    rackId: String? = null,
 ): ShotAttemptRecord {
     val table = layoutBefore.table
     val aim = step.compensatedAim.geometricAim
@@ -220,6 +238,8 @@ fun ShotAttemptRecord.Companion.fromPlannedStep(
         source = source,
         aimErrorStdRadAtTime = profile.aimErrorStdRad,
         speedAccuracySlopeAtTime = profile.speedAccuracySlope,
+        cueBallPlaced = cueBallPlaced,
+        rackId = rackId,
     )
 }
 

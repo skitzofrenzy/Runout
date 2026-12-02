@@ -62,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.runout.app.storage.ActivityKind
 import com.runout.app.tools.BreakAudioPreset
 import com.runout.app.tools.InteractiveTutorial
 import com.runout.app.tools.PlatformBreakAudioController
@@ -137,6 +138,7 @@ fun ExtrasAndToolsScreen(
     modifier: Modifier = Modifier,
     focusedDestination: ToolFocusDestination = ToolFocusDestination.ALL,
     displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
+    onActivity: (ActivityKind, String?) -> Unit = { _, _ -> },
 ) {
     var activeSection by remember(focusedDestination) {
         mutableStateOf(
@@ -218,7 +220,11 @@ fun ExtrasAndToolsScreen(
         }
 
         if (activeSection == ToolsSectionFilter.ALL || activeSection == ToolsSectionFilter.METER_AND_SCOREKEEPER) {
-            AcousticBreakAndMatchToolsCard(focusedDestination = focusedDestination, displayMode = displayMode)
+            AcousticBreakAndMatchToolsCard(
+                focusedDestination = focusedDestination,
+                displayMode = displayMode,
+                onActivity = onActivity,
+            )
         }
     }
 }
@@ -1094,6 +1100,7 @@ private fun DrillItemCard(
 private fun AcousticBreakAndMatchToolsCard(
     focusedDestination: ToolFocusDestination = ToolFocusDestination.ALL,
     displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
+    onActivity: (ActivityKind, String?) -> Unit = { _, _ -> },
 ) {
     val audioController = remember { PlatformBreakAudioController() }
     val breakPresets = remember { TutorialsAndDrillsCatalog.sampleBreakAudioPresets() }
@@ -1150,6 +1157,8 @@ private fun AcousticBreakAndMatchToolsCard(
                     raceState = raceState,
                     onUpdateRace = { raceState = it },
                     displayMode = displayMode,
+                    onRackAdded = { onActivity(ActivityKind.SCOREKEEPER_RACK, null) },
+                    onRackTakenBack = { onActivity(ActivityKind.SCOREKEEPER_TAKE_BACK, null) },
                     snookerP1Score = snookerP1Score,
                     snookerP2Score = snookerP2Score,
                     snookerActivePlayer = snookerActivePlayer,
@@ -1411,6 +1420,8 @@ private fun ScorekeeperSection(
     raceState: PoolRaceScoreState,
     onUpdateRace: (PoolRaceScoreState) -> Unit,
     displayMode: AppDisplayMode,
+    onRackAdded: () -> Unit,
+    onRackTakenBack: () -> Unit,
     snookerP1Score: Int,
     snookerP2Score: Int,
     snookerActivePlayer: Int,
@@ -1434,6 +1445,8 @@ private fun ScorekeeperSection(
             raceState = raceState,
             onUpdateRace = onUpdateRace,
             displayMode = displayMode,
+            onRackAdded = onRackAdded,
+            onRackTakenBack = onRackTakenBack,
         )
 
         SnookerFrameCard(
@@ -1619,6 +1632,8 @@ internal fun PoolRaceCard(
     onUpdateRace: (PoolRaceScoreState) -> Unit,
     modifier: Modifier = Modifier,
     displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
+    onRackAdded: () -> Unit = {},
+    onRackTakenBack: () -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -1755,16 +1770,37 @@ internal fun PoolRaceCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(onClick = { onUpdateRace(raceState.awardRack(toPlayer = 1)) }) {
+                Button(
+                    onClick = {
+                        onUpdateRace(raceState.awardRack(toPlayer = 1))
+                        onRackAdded()
+                    },
+                ) {
                     Text("+1 Rack P1")
                 }
-                Button(onClick = { onUpdateRace(raceState.awardRack(toPlayer = 2)) }) {
+                Button(
+                    onClick = {
+                        onUpdateRace(raceState.awardRack(toPlayer = 2))
+                        onRackAdded()
+                    },
+                ) {
                     Text("+1 Rack P2")
                 }
-                OutlinedButton(onClick = { onUpdateRace(raceState.removeRack(fromPlayer = 1)) }) {
+                OutlinedButton(
+                    onClick = {
+                        onUpdateRace(raceState.removeRack(fromPlayer = 1))
+                        // A correction below zero changes nothing, so it takes nothing back.
+                        if (raceState.playerOneRacks > 0) onRackTakenBack()
+                    },
+                ) {
                     Text("-1 P1")
                 }
-                OutlinedButton(onClick = { onUpdateRace(raceState.removeRack(fromPlayer = 2)) }) {
+                OutlinedButton(
+                    onClick = {
+                        onUpdateRace(raceState.removeRack(fromPlayer = 2))
+                        if (raceState.playerTwoRacks > 0) onRackTakenBack()
+                    },
+                ) {
                     Text("-1 P2")
                 }
                 TextButton(onClick = { onUpdateRace(raceState.reset()) }) {
@@ -1808,6 +1844,7 @@ internal fun PoolRaceCard(
                     TextButton(
                         onClick = {
                             onUpdateRace(raceState.giveRackAfterThirdFoul())
+                            onRackAdded()
                             showNotice(rackGivenMessage(winner))
                         },
                     ) {
