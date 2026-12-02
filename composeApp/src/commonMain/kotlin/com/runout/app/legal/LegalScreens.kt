@@ -41,6 +41,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.runout.app.navigation.PlatformBackHandler
 import com.runout.app.ui.RunoutColors
+import com.runout.app.ui.HoldHint
+import com.runout.app.ui.HoldHints
 import com.runout.app.ui.RunoutIcon
 import com.runout.app.ui.RunoutSpacing
 import com.runout.app.ui.RunoutVectorIcon
@@ -71,15 +73,17 @@ fun TermsAcknowledgementScreen(onAgree: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = RunoutSpacing.Element),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
-                IconButton(
-                    onClick = { openDocument = null },
-                    modifier = Modifier.defaultMinSize(RunoutSpacing.MinTouchTarget, RunoutSpacing.MinTouchTarget),
-                ) {
-                    RunoutVectorIcon(
-                        icon = RunoutIcon.BACK,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        contentDescription = "Back",
-                    )
+                HoldHint(hint = HoldHints.GO_BACK, describe = false) {
+                    IconButton(
+                        onClick = { openDocument = null },
+                        modifier = Modifier.defaultMinSize(RunoutSpacing.MinTouchTarget, RunoutSpacing.MinTouchTarget),
+                    ) {
+                        RunoutVectorIcon(
+                            icon = RunoutIcon.BACK,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            contentDescription = "Back",
+                        )
+                    }
                 }
                 Text(
                     text = reading.title,

@@ -27,7 +27,9 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.down
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.moveBy
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
@@ -113,7 +115,7 @@ class PathChipComposeUiTest {
         assertTrue(after.top > before.top + 50f, "the chip followed the finger down")
         assertEquals(1, moves.size, "the new place is reported once, when the drag ends")
         assertNotEquals(PathChipPosition.Default, moves.single())
-        assertEquals(0, composeRule.onAllNodesWithText("Close").fetchSemanticsNodes().size, "the inspector stays closed")
+        assertEquals(0, composeRule.onAllNodesWithContentDescription("Close").fetchSemanticsNodes().size, "the inspector stays closed")
     }
 
     @Test
@@ -129,9 +131,9 @@ class PathChipComposeUiTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Close").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Close").assertIsDisplayed()
         assertTrue(moves.isEmpty(), "a tap does not report a new place")
-        composeRule.onNodeWithText("Close").performTouchInput { click() }
+        composeRule.onNodeWithContentDescription("Close").performTouchInput { click() }
         composeRule.waitForIdle()
         assertEquals(before, chipBounds())
     }

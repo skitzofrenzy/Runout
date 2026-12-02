@@ -231,18 +231,20 @@ internal fun FullscreenTableScreen(
                         Spacer(modifier = Modifier.weight(1f))
                     }
                     if (hasSandboxOverrides) {
-                        FilterChip(
-                            selected = true,
-                            onClick = onResetSandboxDefaults,
-                            modifier = Modifier.defaultMinSize(minHeight = 36.dp),
-                            label = {
-                                Text(
-                                    text = "Reset",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            },
-                        )
+                        HoldHint(hint = HoldHints.RESET_DEFAULTS, describe = false) {
+                            FilterChip(
+                                selected = true,
+                                onClick = onResetSandboxDefaults,
+                                modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+                                label = {
+                                    Text(
+                                        text = "Reset",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
 
@@ -298,6 +300,7 @@ internal fun FullscreenTableScreen(
                     onChooseStopCancelled = chooseStop?.onCancelled,
                     draggableBallNumbers = draggableBalls,
                     cueBallDescription = cueBallDescription,
+                    tableMargin = TABLE_MARGIN,
                 )
 
                 // Floating Prev / Next Step Playback Bar; the banner above the table takes its place while balls are moved.
@@ -417,81 +420,89 @@ internal fun FullscreenTableScreen(
                     FullscreenRailButton(
                         icon = RunoutIcon.EXIT_FULLSCREEN,
                         label = "Exit",
+                        hint = HoldHints.EXIT_FULLSCREEN,
                         highlighted = true,
                         onClick = onToggleFullscreen,
                     )
 
-                    Surface(
-                        onClick = {
-                            onDisplayModeChange(
-                                if (displayMode == AppDisplayMode.SIMPLE) AppDisplayMode.PRO else AppDisplayMode.SIMPLE,
-                            )
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (displayMode == AppDisplayMode.PRO) {
-                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
-                        } else {
-                            RunoutColors.SurfaceMid
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (displayMode == AppDisplayMode.PRO) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
+                    HoldHint(hint = HoldHints.MODE_SWITCH) {
+                        Surface(
+                            onClick = {
+                                onDisplayModeChange(
+                                    if (displayMode == AppDisplayMode.SIMPLE) AppDisplayMode.PRO else AppDisplayMode.SIMPLE,
+                                )
                             },
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Text(
-                                text = displayMode.label.uppercase(),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (displayMode == AppDisplayMode.PRO) {
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (displayMode == AppDisplayMode.PRO) {
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
+                            } else {
+                                RunoutColors.SurfaceMid
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (displayMode == AppDisplayMode.PRO) {
                                     MaterialTheme.colorScheme.secondary
                                 } else {
-                                    MaterialTheme.colorScheme.primary
+                                    MaterialTheme.colorScheme.surfaceVariant
                                 },
-                            )
-                            Text(
-                                text = "Mode",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Text(
+                                    text = displayMode.label.uppercase(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (displayMode == AppDisplayMode.PRO) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                )
+                                Text(
+                                    text = "Mode",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
 
                     FullscreenRailButton(
                         icon = RunoutIcon.SNOOKER,
                         label = "Balls",
+                        hint = HoldHints.EDIT_BALLS,
                         onClick = onOpenEditBallsSheet,
                     )
                     FullscreenRailButton(
                         icon = RunoutIcon.PLAN,
                         label = "Spin",
+                        hint = HoldHints.SPIN_AND_SPEED,
                         highlighted = showCueSandboxPanel || hasSandboxOverrides,
                         onClick = onToggleCueSandbox,
                     )
                     FullscreenRailButton(
                         icon = RunoutIcon.TABLE,
                         label = "Game",
+                        hint = HoldHints.GAME_AND_TABLE,
                         onClick = onOpenGameSetupSheet,
                     )
                     FullscreenRailButton(
                         icon = RunoutIcon.TUNE,
                         label = "Options",
+                        hint = HoldHints.SHOT_OPTIONS,
                         onClick = onOpenShotOptionsSheet,
                     )
                     FullscreenRailButton(
                         icon = RunoutIcon.CAMERA,
                         label = "Scan",
+                        hint = HoldHints.SCAN_PHOTO,
                         onClick = onOpenPhotoScan,
                     )
                 }
@@ -504,43 +515,46 @@ internal fun FullscreenTableScreen(
 private fun FullscreenRailButton(
     icon: RunoutIcon,
     label: String,
+    hint: String,
     highlighted: Boolean = false,
     onClick: () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = if (highlighted) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-        } else {
-            RunoutColors.SurfaceMid
-        },
-        border = BorderStroke(
-            1.dp,
-            if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceVariant,
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp),
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+    HoldHint(hint = hint) {
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(10.dp),
+            color = if (highlighted) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+            } else {
+                RunoutColors.SurfaceMid
+            },
+            border = BorderStroke(
+                1.dp,
+                if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceVariant,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp),
         ) {
-            RunoutVectorIcon(
-                icon = icon,
-                tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
-                color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                textAlign = TextAlign.Center,
-            )
+            Column(
+                modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                RunoutVectorIcon(
+                    icon = icon,
+                    tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
+                    color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }
@@ -638,29 +652,31 @@ internal fun StepPlaybackControlBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                FilledTonalIconButton(
-                    onClick = onPrevStep,
-                    enabled = canGoBack,
-                    modifier = Modifier
-                        .defaultMinSize(
-                            minWidth = RunoutSpacing.MinTouchTarget,
-                            minHeight = RunoutSpacing.MinTouchTarget,
+                HoldHint(hint = HoldHints.PREVIOUS_SHOT, describe = false) {
+                    FilledTonalIconButton(
+                        onClick = onPrevStep,
+                        enabled = canGoBack,
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = RunoutSpacing.MinTouchTarget,
+                                minHeight = RunoutSpacing.MinTouchTarget,
+                            )
+                            .semantics { contentDescription = "Previous shot" },
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = RunoutColors.SurfaceLow,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    ) {
+                        RunoutVectorIcon(
+                            icon = RunoutIcon.PREV,
+                            tint = if (canGoBack) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.size(18.dp),
                         )
-                        .semantics { contentDescription = "Previous shot" },
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = RunoutColors.SurfaceLow,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                ) {
-                    RunoutVectorIcon(
-                        icon = RunoutIcon.PREV,
-                        tint = if (canGoBack) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                        },
-                        modifier = Modifier.size(18.dp),
-                    )
+                    }
                 }
 
                 if (currentStep != null || selectedShot != null) {
@@ -672,13 +688,20 @@ internal fun StepPlaybackControlBar(
                     } else {
                         computeShotTightness(selectedShot!!)
                     }
-                    CueBallHitGuide(
-                        tipOffset = guideTip,
-                        tightness = guideTightness,
-                        showAxisLabels = false,
-                        onClick = onTapCueHitGuide,
-                        modifier = Modifier.size(42.dp),
-                    )
+                    val hitGuide: @Composable () -> Unit = {
+                        CueBallHitGuide(
+                            tipOffset = guideTip,
+                            tightness = guideTightness,
+                            showAxisLabels = false,
+                            onClick = onTapCueHitGuide,
+                            modifier = Modifier.size(42.dp),
+                        )
+                    }
+                    if (onTapCueHitGuide != null) {
+                        HoldHint(hint = HoldHints.SPIN_AND_SPEED, content = hitGuide)
+                    } else {
+                        hitGuide()
+                    }
                 }
 
                 Column(
@@ -834,46 +857,50 @@ internal fun StepPlaybackControlBar(
                 }
 
                 if (steps.size > 1) {
-                    FilterChip(
-                        selected = showAllStepsOverlay,
-                        onClick = onToggleAllSteps,
-                        modifier = Modifier.defaultMinSize(minHeight = 40.dp),
-                        label = {
-                            Text(
-                                text = if (showAllStepsOverlay) "All" else "Step",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        },
-                    )
+                    HoldHint(hint = HoldHints.stepOrAll(showAllStepsOverlay), describe = false) {
+                        FilterChip(
+                            selected = showAllStepsOverlay,
+                            onClick = onToggleAllSteps,
+                            modifier = Modifier.defaultMinSize(minHeight = 40.dp),
+                            label = {
+                                Text(
+                                    text = if (showAllStepsOverlay) "All" else "Step",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            },
+                        )
+                    }
                 }
 
                 if (onPlayed != null) {
                     PlayedButton(onClick = onPlayed, enabled = canPlay)
                 } else {
-                    FilledTonalIconButton(
-                        onClick = onNextStep,
-                        enabled = canAdvance,
-                        modifier = Modifier
-                            .defaultMinSize(
-                                minWidth = RunoutSpacing.MinTouchTarget,
-                                minHeight = RunoutSpacing.MinTouchTarget,
+                    HoldHint(hint = HoldHints.NEXT_SHOT, describe = false) {
+                        FilledTonalIconButton(
+                            onClick = onNextStep,
+                            enabled = canAdvance,
+                            modifier = Modifier
+                                .defaultMinSize(
+                                    minWidth = RunoutSpacing.MinTouchTarget,
+                                    minHeight = RunoutSpacing.MinTouchTarget,
+                                )
+                                .semantics { contentDescription = "Next shot" },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = RunoutColors.SurfaceLow,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                        ) {
+                            RunoutVectorIcon(
+                                icon = RunoutIcon.NEXT,
+                                tint = if (canAdvance) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                },
+                                modifier = Modifier.size(18.dp),
                             )
-                            .semantics { contentDescription = "Next shot" },
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = RunoutColors.SurfaceLow,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                    ) {
-                        RunoutVectorIcon(
-                            icon = RunoutIcon.NEXT,
-                            tint = if (canAdvance) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                            },
-                            modifier = Modifier.size(18.dp),
-                        )
+                        }
                     }
                 }
             }
@@ -1214,35 +1241,39 @@ fun PocketSelectorStrip(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FilterChip(
-            selected = customPocketOverride == null,
-            onClick = { onSelectPocketOverride(null) },
-            modifier = Modifier.defaultMinSize(minHeight = if (compact) 36.dp else 44.dp),
-            label = {
-                Text(
-                    text = "Auto Pocket",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            },
-        )
-        for (pocketId in playablePockets) {
-            val isSelected = customPocketOverride == pocketId ||
-                (customPocketOverride == null && activePocketId == pocketId)
+        HoldHint(hint = HoldHints.AUTO_POCKET, describe = false) {
             FilterChip(
-                selected = isSelected,
-                onClick = {
-                    onSelectPocketOverride(if (customPocketOverride == pocketId) null else pocketId)
-                },
+                selected = customPocketOverride == null,
+                onClick = { onSelectPocketOverride(null) },
                 modifier = Modifier.defaultMinSize(minHeight = if (compact) 36.dp else 44.dp),
                 label = {
                     Text(
-                        text = pocketId.shortLabel(),
+                        text = "Auto Pocket",
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (customPocketOverride == pocketId) FontWeight.Bold else FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 },
             )
+        }
+        for (pocketId in playablePockets) {
+            val isSelected = customPocketOverride == pocketId ||
+                (customPocketOverride == null && activePocketId == pocketId)
+            HoldHint(hint = HoldHints.pocket(pocketId), describe = false) {
+                FilterChip(
+                    selected = isSelected,
+                    onClick = {
+                        onSelectPocketOverride(if (customPocketOverride == pocketId) null else pocketId)
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = if (compact) 36.dp else 44.dp),
+                    label = {
+                        Text(
+                            text = pocketId.shortLabel(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (customPocketOverride == pocketId) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    },
+                )
+            }
         }
     }
 }

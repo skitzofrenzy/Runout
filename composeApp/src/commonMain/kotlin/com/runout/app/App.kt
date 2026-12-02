@@ -159,6 +159,7 @@ import com.runout.app.ui.CueBallSandboxPanel
 import com.runout.app.ui.CueTipSelectorCanvas
 import com.runout.app.ui.DefaultsScreen
 import com.runout.app.ui.TABLE_FEEDBACK_TITLE
+import com.runout.app.ui.TABLE_MARGIN
 import com.runout.app.ui.TableFeedbackSheet
 import com.runout.app.ui.BALL_IN_HAND_BANNER_TEXT
 import com.runout.app.ui.BALL_IN_HAND_CUE_BALL_DESCRIPTION
@@ -209,6 +210,8 @@ import com.runout.app.ui.simulatedRunoutText
 import com.runout.app.ui.ScanCorners
 import com.runout.app.ui.PlayerProfileScreen
 import com.runout.app.ui.PlanningHorizonOption
+import com.runout.app.ui.HoldHint
+import com.runout.app.ui.HoldHints
 import com.runout.app.ui.PocketSelectorStrip
 import com.runout.app.ui.PoolTableCanvas
 import com.runout.app.ui.QuickSpinSheet
@@ -1821,29 +1824,31 @@ internal fun AppContent(
                                 titleContentColor = MaterialTheme.colorScheme.onSurface,
                             ),
                             navigationIcon = {
-                                IconButton(
-                                    onClick = {
-                                        if (isTopLevel) {
-                                            scope.launch { drawerState.open() }
-                                        } else {
-                                            // The same destination as the system Back button.
-                                            val action = backActionFor(
-                                                BackContext(activeRoute, lastPrimaryTab, drillGuideStep = drillGuideState.step),
-                                            )
-                                            if (action is BackAction.Navigate) goToRoute(action.route)
-                                            if (action == BackAction.DrillGuideStepBack) drillGuideState.stepBack()
-                                        }
-                                    },
-                                    modifier = Modifier.defaultMinSize(
-                                        minWidth = RunoutSpacing.MinTouchTarget,
-                                        minHeight = RunoutSpacing.MinTouchTarget,
-                                    ),
-                                ) {
-                                    RunoutVectorIcon(
-                                        icon = if (isTopLevel) RunoutIcon.MENU else RunoutIcon.BACK,
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        contentDescription = if (isTopLevel) "Open menu" else "Back",
-                                    )
+                                HoldHint(hint = if (isTopLevel) HoldHints.OPEN_MENU else HoldHints.GO_BACK, describe = false) {
+                                    IconButton(
+                                        onClick = {
+                                            if (isTopLevel) {
+                                                scope.launch { drawerState.open() }
+                                            } else {
+                                                // The same destination as the system Back button.
+                                                val action = backActionFor(
+                                                    BackContext(activeRoute, lastPrimaryTab, drillGuideStep = drillGuideState.step),
+                                                )
+                                                if (action is BackAction.Navigate) goToRoute(action.route)
+                                                if (action == BackAction.DrillGuideStepBack) drillGuideState.stepBack()
+                                            }
+                                        },
+                                        modifier = Modifier.defaultMinSize(
+                                            minWidth = RunoutSpacing.MinTouchTarget,
+                                            minHeight = RunoutSpacing.MinTouchTarget,
+                                        ),
+                                    ) {
+                                        RunoutVectorIcon(
+                                            icon = if (isTopLevel) RunoutIcon.MENU else RunoutIcon.BACK,
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            contentDescription = if (isTopLevel) "Open menu" else "Back",
+                                        )
+                                    }
                                 }
                             },
                             title = {
@@ -1900,48 +1905,54 @@ internal fun AppContent(
                                                 persistSetupPreferences(mode = nextMode)
                                             },
                                         )
-                                        IconButton(
-                                            onClick = {
-                                                dismissAutoLandscape = false
-                                                isFullscreenTable = true
-                                            },
-                                            modifier = Modifier.defaultMinSize(
-                                                minWidth = RunoutSpacing.MinTouchTarget,
-                                                minHeight = RunoutSpacing.MinTouchTarget,
-                                            ),
-                                        ) {
-                                            RunoutVectorIcon(
-                                                icon = RunoutIcon.FULLSCREEN,
-                                                tint = MaterialTheme.colorScheme.onSurface,
-                                                contentDescription = "Enter fullscreen table",
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { navigateToSubRoute(ActiveRoute.PhotoScan) },
-                                            modifier = Modifier.defaultMinSize(
-                                                minWidth = RunoutSpacing.MinTouchTarget,
-                                                minHeight = RunoutSpacing.MinTouchTarget,
-                                            ),
-                                        ) {
-                                            RunoutVectorIcon(
-                                                icon = RunoutIcon.CAMERA,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                contentDescription = "Scan or import a table photo",
-                                            )
-                                        }
-                                        Box {
+                                        HoldHint(hint = HoldHints.FULLSCREEN_TABLE, describe = false) {
                                             IconButton(
-                                                onClick = { showPlanOverflowMenu = true },
+                                                onClick = {
+                                                    dismissAutoLandscape = false
+                                                    isFullscreenTable = true
+                                                },
                                                 modifier = Modifier.defaultMinSize(
                                                     minWidth = RunoutSpacing.MinTouchTarget,
                                                     minHeight = RunoutSpacing.MinTouchTarget,
                                                 ),
                                             ) {
                                                 RunoutVectorIcon(
-                                                    icon = RunoutIcon.MORE,
+                                                    icon = RunoutIcon.FULLSCREEN,
                                                     tint = MaterialTheme.colorScheme.onSurface,
-                                                    contentDescription = "More options",
+                                                    contentDescription = "Enter fullscreen table",
                                                 )
+                                            }
+                                        }
+                                        HoldHint(hint = HoldHints.SCAN_PHOTO, describe = false) {
+                                            IconButton(
+                                                onClick = { navigateToSubRoute(ActiveRoute.PhotoScan) },
+                                                modifier = Modifier.defaultMinSize(
+                                                    minWidth = RunoutSpacing.MinTouchTarget,
+                                                    minHeight = RunoutSpacing.MinTouchTarget,
+                                                ),
+                                            ) {
+                                                RunoutVectorIcon(
+                                                    icon = RunoutIcon.CAMERA,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    contentDescription = "Scan or import a table photo",
+                                                )
+                                            }
+                                        }
+                                        Box {
+                                            HoldHint(hint = HoldHints.MORE_OPTIONS, describe = false) {
+                                                IconButton(
+                                                    onClick = { showPlanOverflowMenu = true },
+                                                    modifier = Modifier.defaultMinSize(
+                                                        minWidth = RunoutSpacing.MinTouchTarget,
+                                                        minHeight = RunoutSpacing.MinTouchTarget,
+                                                    ),
+                                                ) {
+                                                    RunoutVectorIcon(
+                                                        icon = RunoutIcon.MORE,
+                                                        tint = MaterialTheme.colorScheme.onSurface,
+                                                        contentDescription = "More options",
+                                                    )
+                                                }
                                             }
                                             DropdownMenu(
                                                 expanded = showPlanOverflowMenu,
@@ -2785,30 +2796,38 @@ internal fun RunoutPracticeScreen(
                 } else {
                     rulesState.gameType.displayName
                 }
-                FilterChip(
-                    selected = false,
-                    onClick = onOpenGameSetupSheet,
-                    modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
-                    label = { Text("$gameBadge • ${currentLayout.table.name} ▾") },
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = onOpenEditBallsSheet,
-                    modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
-                    label = { Text("Edit Balls ($totalObjectBallsCount)") },
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = onOpenShotOptionsSheet,
-                    modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
-                    label = { Text("Shot Options") },
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = onEnterFullscreen,
-                    modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
-                    label = { Text("Fullscreen") },
-                )
+                HoldHint(hint = HoldHints.GAME_AND_TABLE) {
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenGameSetupSheet,
+                        modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
+                        label = { Text("$gameBadge • ${currentLayout.table.name} ▾") },
+                    )
+                }
+                HoldHint(hint = HoldHints.EDIT_BALLS) {
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenEditBallsSheet,
+                        modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
+                        label = { Text("Edit Balls ($totalObjectBallsCount)") },
+                    )
+                }
+                HoldHint(hint = HoldHints.SHOT_OPTIONS) {
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenShotOptionsSheet,
+                        modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
+                        label = { Text("Shot Options") },
+                    )
+                }
+                HoldHint(hint = HoldHints.FULLSCREEN_TABLE) {
+                    FilterChip(
+                        selected = false,
+                        onClick = onEnterFullscreen,
+                        modifier = Modifier.defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
+                        label = { Text("Fullscreen") },
+                    )
+                }
             }
 
             Card(
@@ -2860,6 +2879,7 @@ internal fun RunoutPracticeScreen(
                         onChooseStopCancelled = chooseStop?.onCancelled,
                         draggableBallNumbers = draggableBalls,
                         cueBallDescription = cueBallDescription,
+                        tableMargin = TABLE_MARGIN,
                     )
 
                     if (ballInHand != null) {
@@ -2993,19 +3013,21 @@ internal fun RunoutPracticeScreen(
                             )
                         }
                         if (hasSandboxOverrides && !isUpdatingTable) {
-                            FilterChip(
-                                selected = true,
-                                onClick = onResetSandboxDefaults,
-                                modifier = Modifier.height(34.dp),
-                                label = {
-                                    Text(
-                                        text = "Reset Defaults",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                    )
-                                },
-                            )
+                            HoldHint(hint = HoldHints.RESET_DEFAULTS, describe = false) {
+                                FilterChip(
+                                    selected = true,
+                                    onClick = onResetSandboxDefaults,
+                                    modifier = Modifier.height(34.dp),
+                                    label = {
+                                        Text(
+                                            text = "Reset Defaults",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                        )
+                                    },
+                                )
+                            }
                         } else if (displayMode == AppDisplayMode.PRO && showHeatZone && !isUpdatingTable) {
                             Text(
                                 text = "Heat Zone ON",

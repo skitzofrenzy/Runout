@@ -122,8 +122,7 @@ class PlanningLoaderComposeUiTest {
         holdPlanning.set(true)
         val cueBall = assertNotNull(layoutOnStart().cueBall()).position
         val canvas = composeRule.onNodeWithTag(POOL_TABLE_CANVAS_TAG)
-        val size = canvas.fetchSemanticsNode().size
-        val start = computeTableCanvasGeometry(size.width.toFloat(), size.height.toFloat(), table).toCanvasOffset(cueBall)
+        val start = canvas.fetchSemanticsNode().planTableGeometry(table).toCanvasOffset(cueBall)
         canvas.performTouchInput {
             down(start)
             moveBy(Offset(30f, 20f))

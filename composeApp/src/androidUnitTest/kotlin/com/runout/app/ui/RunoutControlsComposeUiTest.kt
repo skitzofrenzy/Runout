@@ -143,7 +143,8 @@ class RunoutControlsComposeUiTest {
         composeRule.mainClock.advanceTimeBy(1_500L)
         assertEquals(0, steps)
         composeRule.onNodeWithContentDescription("More").performTouchInput { up() }
-        assertEquals(1, steps)
+        // The hold showed the button's hint (Hold for Details), so the release is not a tap: still no step.
+        assertEquals(0, steps)
     }
 
     @Test

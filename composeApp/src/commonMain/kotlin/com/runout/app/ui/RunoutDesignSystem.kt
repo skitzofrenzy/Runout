@@ -143,6 +143,7 @@ enum class RunoutIcon {
     PREV,
     NEXT,
     TRASH,
+    CLOSE,
 }
 
 @Composable
@@ -456,6 +457,13 @@ fun RunoutVectorIcon(
                 drawLine(tint, Offset(w * 0.43f, h * 0.44f), Offset(w * 0.44f, h * 0.68f), strokeWidth = stroke * 0.8f, cap = StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.57f, h * 0.44f), Offset(w * 0.56f, h * 0.68f), strokeWidth = stroke * 0.8f, cap = StrokeCap.Round)
             }
+
+            RunoutIcon.CLOSE -> {
+                // Two strokes of 2 dp in the usual 20 dp box (a tenth of its width).
+                val closeStroke = w * 0.10f
+                drawLine(tint, Offset(w * 0.18f, h * 0.18f), Offset(w * 0.82f, h * 0.82f), strokeWidth = closeStroke, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.82f, h * 0.18f), Offset(w * 0.18f, h * 0.82f), strokeWidth = closeStroke, cap = StrokeCap.Round)
+            }
         }
     }
 }
@@ -684,26 +692,28 @@ fun SimpleProTogglePill(
         ) {
             AppDisplayMode.entries.forEach { item ->
                 val selected = item == mode
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(
-                            if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                HoldHint(hint = if (item == AppDisplayMode.SIMPLE) HoldHints.SIMPLE_MODE else HoldHints.PRO_MODE) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            )
+                            .clickable(role = Role.Tab) { onModeChange(item) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                         )
-                        .clickable(role = Role.Tab) { onModeChange(item) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
+                    }
                 }
             }
         }

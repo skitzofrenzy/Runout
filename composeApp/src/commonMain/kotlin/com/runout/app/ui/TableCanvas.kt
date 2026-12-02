@@ -34,6 +34,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -126,6 +127,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.launch
 
 private val RailWoodOuterColor = Color(0xFF3E2415)
 private val RailWoodInnerColor = Color(0xFF54321E)
@@ -168,32 +170,61 @@ internal data class TableCanvasGeometry(
     )
 }
 
+/** The margin round the rails of the inline Plan table and of the fullscreen table, before it is cut back on a narrow screen. */
+internal val TABLE_MARGIN = 24.dp
+
+/** The most the margin may take from the table: its size, with margin, is at least this share of its size without. */
+internal const val TABLE_MARGIN_MAX_SHRINK: Float = 0.10f
+
 /**
- * Fits [table] and its rail band into the canvas. The band is 7.5 % of the short canvas side, widened (and the table
- * shrunk to match) when a pocket's hole would not fit inside it, see [requiredRailBandMeters].
+ * The margin, in pixels, a canvas of [canvasWidth] by [canvasHeight] leaves round the rails: [requestedPx], cut back so
+ * the table is at most [TABLE_MARGIN_MAX_SHRINK] smaller than it would be without a margin.
+ *
+ * A canvas whose height follows its width (the inline table, [fitContainer] off) is held to its width. A canvas that fills
+ * the room it is given is held to its shorter side, since either side may be the one that limits the table.
+ */
+internal fun tableMarginPx(
+    canvasWidth: Float,
+    canvasHeight: Float,
+    requestedPx: Float,
+    fitContainer: Boolean,
+): Float {
+    if (requestedPx <= 0f) return 0f
+    val limitingSide = if (fitContainer) min(canvasWidth, canvasHeight) else canvasWidth
+    return min(requestedPx, limitingSide * TABLE_MARGIN_MAX_SHRINK * 0.5f).coerceAtLeast(0f)
+}
+
+/**
+ * Fits [table] and its rail band into the canvas, less [marginPx] on every side (the margin stays free of the table, so
+ * only the Path physics chip and the zoom control sit in it). The band is 7.5 % of the short side of what is left,
+ * widened (and the table shrunk to match) when a pocket's hole would not fit inside it, see [requiredRailBandMeters].
  */
 internal fun computeTableCanvasGeometry(
     canvasWidth: Float,
     canvasHeight: Float,
     table: TableSpec,
+    marginPx: Float = 0f,
 ): TableCanvasGeometry {
-    val basePaddingPx = min(canvasWidth, canvasHeight) * 0.075f
-    val baseAvailableWidth = (canvasWidth - 2f * basePaddingPx).coerceAtLeast(1f)
-    val baseAvailableHeight = (canvasHeight - 2f * basePaddingPx).coerceAtLeast(1f)
+    val margin = marginPx.coerceIn(0f, min(canvasWidth, canvasHeight) * 0.25f)
+    val innerWidth = canvasWidth - 2f * margin
+    val innerHeight = canvasHeight - 2f * margin
+    val basePaddingPx = min(innerWidth, innerHeight) * 0.075f
+    val baseAvailableWidth = (innerWidth - 2f * basePaddingPx).coerceAtLeast(1f)
+    val baseAvailableHeight = (innerHeight - 2f * basePaddingPx).coerceAtLeast(1f)
     val basePxPerMeter = min(
         baseAvailableWidth / table.lengthMeters.toFloat(),
         baseAvailableHeight / table.widthMeters.toFloat(),
     ).coerceAtLeast(1f)
     val bandMeters = max(basePaddingPx / basePxPerMeter, requiredRailBandMeters(table).toFloat())
     val pxPerMeter = min(
-        canvasWidth / (table.lengthMeters.toFloat() + 2f * bandMeters),
-        canvasHeight / (table.widthMeters.toFloat() + 2f * bandMeters),
+        innerWidth / (table.lengthMeters.toFloat() + 2f * bandMeters),
+        innerHeight / (table.widthMeters.toFloat() + 2f * bandMeters),
     ).coerceAtLeast(1f)
     val railPaddingPx = bandMeters * pxPerMeter
     val playWidth = table.lengthMeters.toFloat() * pxPerMeter
     val playHeight = table.widthMeters.toFloat() * pxPerMeter
-    val playLeft = (canvasWidth - playWidth) * 0.5f
-    val playTop = (canvasHeight - playHeight) * 0.5f
+    val playLeft = margin + (innerWidth - playWidth) * 0.5f
+    val playTop = margin + (innerHeight - playHeight) * 0.5f
     return TableCanvasGeometry(
         railPaddingPx = railPaddingPx,
         pxPerMeter = pxPerMeter,
@@ -377,6 +408,23 @@ internal fun baseToScreenCanvasOffset(
     )
 }
 
+/**
+ * Gives a canvas the width it is offered and the height that holds a table of [aspectRatio] (length over width) with
+ * [margin] round it, cut back as [tableMarginPx] does for a canvas whose height follows its width.
+ */
+private fun Modifier.tableWithMarginAspect(aspectRatio: Float, margin: Dp): Modifier = layout { measurable, constraints ->
+    if (!constraints.hasBoundedWidth) {
+        val placeable = measurable.measure(constraints)
+        return@layout layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+    val width = constraints.maxWidth
+    val marginPx = tableMarginPx(width.toFloat(), 0f, margin.toPx(), fitContainer = false)
+    val height = ((width - 2f * marginPx) / aspectRatio + 2f * marginPx).roundToInt()
+        .coerceIn(constraints.minHeight, constraints.maxHeight)
+    val placeable = measurable.measure(Constraints.fixed(width, height))
+    layout(width, height) { placeable.place(0, 0) }
+}
+
 /** Test tag of the table's drawing surface, which takes the drag gestures. */
 internal const val POOL_TABLE_CANVAS_TAG: String = "poolTableCanvas"
 
@@ -384,6 +432,10 @@ internal const val POOL_TABLE_CANVAS_TAG: String = "poolTableCanvas"
  * Renders a top-down pool or snooker table in accurate `length : width` proportions, mapping SI metres
  * from [layout], [selectedShot], and [activeRunoutPlan] to canvas pixels at the UI boundary and
  * supporting pinch-to-zoom / pan (`1.0x..3.5x`), corner zoom controls, and precision loupe ball dragging.
+ *
+ * With a [tableMargin] the table keeps that much free room outside its rails (cut back so the table loses at most a tenth of
+ * its size, see [tableMarginPx]); only the Path physics chip and the zoom control sit there. The canvas itself, and so the
+ * chip's room, spans the margin.
  */
 @Composable
 fun PoolTableCanvas(
@@ -418,12 +470,24 @@ fun PoolTableCanvas(
     onChooseStopCancelled: (() -> Unit)? = null,
     draggableBallNumbers: Set<Int>? = null,
     cueBallDescription: String? = null,
+    tableMargin: Dp = 0.dp,
 ) {
     val table = layout.table
     val tableAspectRatio = (table.lengthMeters / table.widthMeters).toFloat()
         .takeIf { it.isFinite() && it > 0f } ?: 2f
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    // The room left round the rails: only the Path physics chip and the zoom control sit in it. Everything that maps
+    // between the canvas and the table goes through geometryFor, so the picture and the touches agree on where the table is.
+    val requestedMarginPx by rememberUpdatedState(with(density) { tableMargin.toPx() })
+    val marginFitsContainer by rememberUpdatedState(fitContainer)
+    fun geometryFor(canvasWidth: Float, canvasHeight: Float, forTable: TableSpec): TableCanvasGeometry =
+        computeTableCanvasGeometry(
+            canvasWidth = canvasWidth,
+            canvasHeight = canvasHeight,
+            table = forTable,
+            marginPx = tableMarginPx(canvasWidth, canvasHeight, requestedMarginPx, marginFitsContainer),
+        )
 
     val latestLayout by rememberUpdatedState(layout)
     val latestOnMoveBall by rememberUpdatedState(onMoveBall)
@@ -523,7 +587,7 @@ fun PoolTableCanvas(
             if (isPointOnCallout(calloutCardRect[0], down.position)) return@awaitEachGesture
             val cSize = Size(size.width.toFloat(), size.height.toFloat())
             val startLayout = latestLayout
-            val startGeom = computeTableCanvasGeometry(cSize.width, cSize.height, startLayout.table)
+            val startGeom = geometryFor(cSize.width, cSize.height, startLayout.table)
 
             val ballUnderTouch = if (latestOnMoveBall != null || latestOnTapCueBall != null) {
                 // With ball in hand only the cue ball can be picked up; a touch on any other ball is a touch on the cloth.
@@ -649,7 +713,7 @@ fun PoolTableCanvas(
                                     waypointSelection = null
                                 }
                                 change.consume()
-                                val curGeom = computeTableCanvasGeometry(cSize.width, cSize.height, latestLayout.table)
+                                val curGeom = geometryFor(cSize.width, cSize.height, latestLayout.table)
                                 val fingerTarget = handleScreen + (change.position - down.position)
                                 val baseOffset = screenToBaseCanvasOffset(fingerTarget, cSize, zoomScale, panOffset)
                                 val spot = clampStopSpot(curGeom.toTableMeters(baseOffset), latestLayout.table)
@@ -667,7 +731,7 @@ fun PoolTableCanvas(
                                 }
                                 change.consume()
                                 activeDragCanvasPos = change.position
-                                val curGeom = computeTableCanvasGeometry(cSize.width, cSize.height, latestLayout.table)
+                                val curGeom = geometryFor(cSize.width, cSize.height, latestLayout.table)
                                 val target = ballStartScreen + (change.position - down.position)
                                 val baseOffset = screenToBaseCanvasOffset(target, cSize, zoomScale, panOffset)
                                 latestOnMoveBall?.invoke(hitBall.number, curGeom.toTableMeters(baseOffset))
@@ -713,7 +777,7 @@ fun PoolTableCanvas(
 
             if (!dragWasActive && !enteredPinch && !isPanning && maxSingleMovePx <= touchSlop && !down.isConsumed) {
                 val activeLayout = latestLayout
-                val curGeom = computeTableCanvasGeometry(cSize.width, cSize.height, activeLayout.table)
+                val curGeom = geometryFor(cSize.width, cSize.height, activeLayout.table)
                 var handledTap = false
                 if (touchedHandle) {
                     // A tap on the handle is a tap on the rest marker: the path inspector opens at "Cue ball rests".
@@ -801,10 +865,10 @@ fun PoolTableCanvas(
         }
     }
 
-    val sizeModifier = if (fitContainer) {
-        modifier.fillMaxSize()
-    } else {
-        modifier
+    val sizeModifier = when {
+        fitContainer -> modifier.fillMaxSize()
+        tableMargin > 0.dp -> modifier.fillMaxWidth().tableWithMarginAspect(tableAspectRatio, tableMargin)
+        else -> modifier
             .fillMaxWidth()
             .aspectRatio(tableAspectRatio)
     }
@@ -821,11 +885,7 @@ fun PoolTableCanvas(
                 }
                 .then(interactiveGestureModifier),
         ) {
-            val geom = computeTableCanvasGeometry(
-                canvasWidth = size.width,
-                canvasHeight = size.height,
-                table = table,
-            )
+            val geom = geometryFor(size.width, size.height, table)
             val railPaddingPx = geom.railPaddingPx
             val pxPerMeter = geom.pxPerMeter
             val playLeft = geom.playLeft
@@ -1188,7 +1248,7 @@ fun PoolTableCanvas(
         // The cue ball while it is placed with ball in hand, for a screen reader: it names the ball and how to move it.
         val cueForDescription = layout.cueBall()
         if (cueBallDescription != null && cueForDescription != null && lastCanvasSize.width > 1f && lastCanvasSize.height > 1f) {
-            val geomNow = computeTableCanvasGeometry(lastCanvasSize.width, lastCanvasSize.height, table)
+            val geomNow = geometryFor(lastCanvasSize.width, lastCanvasSize.height, table)
             CueBallNode(
                 centre = baseToScreenCanvasOffset(geomNow.toCanvasOffset(cueForDescription.position), lastCanvasSize, zoomScale, panOffset),
                 radiusPx = with(density) {
@@ -1203,7 +1263,7 @@ fun PoolTableCanvas(
 
         // The cue ball stop handle for a screen reader, and the label of the hint ring.
         if (stopHandle != null && lastCanvasSize.width > 1f && lastCanvasSize.height > 1f) {
-            val geomNow = computeTableCanvasGeometry(lastCanvasSize.width, lastCanvasSize.height, table)
+            val geomNow = geometryFor(lastCanvasSize.width, lastCanvasSize.height, table)
             val ringRadiusPx = (table.ballRadiusMeters * STOP_RING_RADIUS_FACTOR * geomNow.pxPerMeter * zoomScale).toFloat()
             val dpPxNow = with(density) { 1.dp.toPx() }
             StopHandleNode(
@@ -1228,7 +1288,7 @@ fun PoolTableCanvas(
         val tooltipIdx = activeWaypointIndex
         if (tooltipIdx != null && lastCanvasSize.width > 1f && lastCanvasSize.height > 1f) {
             val wp = pathWaypoints[tooltipIdx]
-            val geomNow = computeTableCanvasGeometry(lastCanvasSize.width, lastCanvasSize.height, table)
+            val geomNow = geometryFor(lastCanvasSize.width, lastCanvasSize.height, table)
             val anchor = baseToScreenCanvasOffset(
                 geomNow.toCanvasOffset(wp.position),
                 lastCanvasSize,
@@ -1322,6 +1382,9 @@ internal const val PATH_CHIP_MOVE_ACTION_LABEL: String = "Move to the other corn
  * it instead: [onMove] follows the finger, [onMoveEnd] gets the final position, and the drag consumes the touch so
  * nothing underneath it (a ball, or a side menu that opens on a sideways swipe) acts on it.
  *
+ * A press that stays still until the long-press time shows the chip's hint instead of opening the inspector; a drag shows none.
+ * The chip may go anywhere in the canvas, the margin round the rails included.
+ *
  * The outer box is the 48 dp touch target; the visible pill stays small so it does not cover the felt. A custom
  * accessibility action moves the chip between two corners for people who cannot drag.
  */
@@ -1340,12 +1403,52 @@ internal fun BoxScope.PathPhysicsChip(
     val latestOnMoveEnd by rememberUpdatedState(onMoveEnd)
     var chipSize by remember { mutableStateOf(IntSize.Zero) }
     val shown = position.clamped()
+    // The chip reads its own press, since a drag must not bring the hint up: a press held still shows it.
+    val hintState = rememberHoldHintState()
+    val hintScope = rememberCoroutineScope()
+    val latestShowHint by rememberUpdatedState<() -> Unit> { hintScope.launch { hintState.show() } }
 
     Box(
+        modifier = Modifier.align(
+            BiasAlignment(horizontalBias = shown.fractionX * 2f - 1f, verticalBias = shown.fractionY * 2f - 1f),
+        ),
+    ) {
+        HoldHint(hint = HoldHints.PATH_CHIP, state = hintState, userInput = false) {
+            PathPhysicsChipBody(
+                latestPosition = { latestPosition },
+                latestCanvasSize = { latestCanvasSize },
+                chipSize = chipSize,
+                onChipSize = { chipSize = it },
+                onOpen = { latestOnOpen() },
+                onMove = { latestOnMove(it) },
+                onMoveEnd = { latestOnMoveEnd(it) },
+                onHold = { latestShowHint() },
+            )
+        }
+    }
+}
+
+/** The visible chip and its 48 dp target with the press handling; see [PathPhysicsChip]. */
+@Composable
+private fun PathPhysicsChipBody(
+    latestPosition: () -> PathChipPosition,
+    latestCanvasSize: () -> Size,
+    chipSize: IntSize,
+    onChipSize: (IntSize) -> Unit,
+    onOpen: () -> Unit,
+    onMove: (PathChipPosition) -> Unit,
+    onMoveEnd: (PathChipPosition) -> Unit,
+    onHold: () -> Unit,
+) {
+    val latestOnOpen by rememberUpdatedState(onOpen)
+    val latestOnMove by rememberUpdatedState(onMove)
+    val latestOnMoveEnd by rememberUpdatedState(onMoveEnd)
+    val latestOnHold by rememberUpdatedState(onHold)
+    val latestChipSize by rememberUpdatedState(chipSize)
+    Box(
         modifier = Modifier
-            .align(BiasAlignment(horizontalBias = shown.fractionX * 2f - 1f, verticalBias = shown.fractionY * 2f - 1f))
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-            .onSizeChanged { chipSize = it }
+            .onSizeChanged { onChipSize(it) }
             .testTag(PATH_CHIP_TAG)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
@@ -1355,7 +1458,7 @@ internal fun BoxScope.PathPhysicsChip(
                 }
                 customActions = listOf(
                     CustomAccessibilityAction(PATH_CHIP_MOVE_ACTION_LABEL) {
-                        val moved = latestPosition.toggledCorner()
+                        val moved = latestPosition().toggledCorner()
                         latestOnMove(moved)
                         latestOnMoveEnd(moved)
                         true
@@ -1366,16 +1469,33 @@ internal fun BoxScope.PathPhysicsChip(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val touchSlop = viewConfiguration.touchSlop
+                    val holdMillis = viewConfiguration.longPressTimeoutMillis
                     var travelled = Offset.Zero
-                    var current = latestPosition.clamped()
+                    var current = latestPosition().clamped()
                     var dragging = false
+                    var held = false
+                    var lastUptime = down.uptimeMillis
                     while (true) {
-                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        val event = if (dragging || held) {
+                            awaitPointerEvent()
+                        } else {
+                            // A press that stays still until the long-press time shows the hint, and is not a tap.
+                            withTimeoutOrNull((holdMillis - (lastUptime - down.uptimeMillis)).coerceAtLeast(1L)) {
+                                awaitPointerEvent()
+                            }
+                        }
+                        if (event == null) {
+                            held = true
+                            latestOnHold()
+                            continue
+                        }
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        lastUptime = change.uptimeMillis
                         // Something else took the touch before it became a drag: leave it be.
                         if (!dragging && change.isConsumed) break
                         if (!change.pressed) {
                             change.consume()
-                            if (dragging) latestOnMoveEnd(current) else latestOnOpen()
+                            if (dragging) latestOnMoveEnd(current) else if (!held) latestOnOpen()
                             break
                         }
                         val delta = change.positionChange()
@@ -1390,8 +1510,8 @@ internal fun BoxScope.PathPhysicsChip(
                         }
                         if (dragging) {
                             change.consume()
-                            val roomX = latestCanvasSize.width - chipSize.width
-                            val roomY = latestCanvasSize.height - chipSize.height
+                            val roomX = latestCanvasSize().width - latestChipSize.width
+                            val roomY = latestCanvasSize().height - latestChipSize.height
                             current = PathChipPosition(
                                 fractionX = if (roomX > 0f) current.fractionX + step.x / roomX else current.fractionX,
                                 fractionY = if (roomY > 0f) current.fractionY + step.y / roomY else current.fractionY,
@@ -2262,7 +2382,7 @@ private fun PathWaypointCallout(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        CalloutButton(label = "Close", enabled = true, onClick = onClose)
+                        CalloutCloseButton(onClick = onClose)
                     }
                     // The lines take the height they need; a very tall card scrolls here, so the title row
                     // and the navigation row stay in reach.
@@ -2376,6 +2496,32 @@ private fun PathWaypointCallout(
     }
 }
 
+/**
+ * The X that closes the path inspector: two 2 dp strokes in a 20 dp box, inside a 48 dp touch target. Its name is "Close";
+ * holding it shows what it closes.
+ */
+@Composable
+private fun CalloutCloseButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    HoldHint(hint = HoldHints.CLOSE_PATH_INSPECTOR, modifier = modifier, describe = false) {
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minWidth = RunoutSpacing.MinTouchTarget, minHeight = RunoutSpacing.MinTouchTarget)
+                .semantics { contentDescription = CALLOUT_CLOSE_DESCRIPTION }
+                .clickable(role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            RunoutVectorIcon(
+                icon = RunoutIcon.CLOSE,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+/** The accessible name of the path inspector's X. */
+internal const val CALLOUT_CLOSE_DESCRIPTION: String = "Close"
+
 /** Text button with a 48 dp touch target around a smaller visible pill. */
 @Composable
 private fun CalloutButton(label: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -2430,72 +2576,80 @@ private fun TableZoomControlsPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .defaultMinSize(minWidth = 28.dp, minHeight = 24.dp)
-                    .semantics { contentDescription = "Zoom out" }
-                    .clickable(enabled = isZoomed, role = Role.Button, onClick = onZoomOut),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "−",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isZoomed) RunoutColors.TextPrimary else RunoutColors.TextSecondary.copy(alpha = 0.45f),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .defaultMinSize(minWidth = 36.dp, minHeight = 24.dp)
-                    .background(
-                        color = if (isZoomed) RunoutColors.PrimaryCyan.copy(alpha = 0.12f) else Color.Transparent,
-                        shape = RoundedCornerShape(999.dp),
-                    )
-                    .semantics { contentDescription = "Reset zoom" }
-                    .clickable(enabled = isZoomed, role = Role.Button, onClick = onResetZoom)
-                    .padding(horizontal = 5.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = zoomLabel,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isZoomed) RunoutColors.PrimaryCyan else RunoutColors.TextSecondary,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .defaultMinSize(minWidth = 28.dp, minHeight = 24.dp)
-                    .semantics { contentDescription = "Zoom in" }
-                    .clickable(enabled = zoomScale < MAX_TABLE_ZOOM - 0.02f, role = Role.Button, onClick = onZoomIn),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "+",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (zoomScale < MAX_TABLE_ZOOM - 0.02f) {
-                        RunoutColors.TextPrimary
-                    } else {
-                        RunoutColors.TextSecondary.copy(alpha = 0.45f)
-                    },
-                )
-            }
-            if (onToggleFullscreen != null) {
+            HoldHint(hint = HoldHints.ZOOM_OUT, describe = false) {
                 Box(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 28.dp, minHeight = 24.dp)
-                        .semantics {
-                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen"
-                        }
-                        .clickable(role = Role.Button, onClick = onToggleFullscreen),
+                        .semantics { contentDescription = "Zoom out" }
+                        .clickable(enabled = isZoomed, role = Role.Button, onClick = onZoomOut),
                     contentAlignment = Alignment.Center,
                 ) {
-                    RunoutVectorIcon(
-                        icon = if (isFullscreen) RunoutIcon.EXIT_FULLSCREEN else RunoutIcon.FULLSCREEN,
-                        tint = RunoutColors.TextPrimary,
-                        modifier = Modifier.size(15.dp),
+                    Text(
+                        text = "−",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isZoomed) RunoutColors.TextPrimary else RunoutColors.TextSecondary.copy(alpha = 0.45f),
                     )
+                }
+            }
+            HoldHint(hint = HoldHints.ZOOM_RESET, describe = false) {
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 36.dp, minHeight = 24.dp)
+                        .background(
+                            color = if (isZoomed) RunoutColors.PrimaryCyan.copy(alpha = 0.12f) else Color.Transparent,
+                            shape = RoundedCornerShape(999.dp),
+                        )
+                        .semantics { contentDescription = "Reset zoom" }
+                        .clickable(enabled = isZoomed, role = Role.Button, onClick = onResetZoom)
+                        .padding(horizontal = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = zoomLabel,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isZoomed) RunoutColors.PrimaryCyan else RunoutColors.TextSecondary,
+                    )
+                }
+            }
+            HoldHint(hint = HoldHints.ZOOM_IN, describe = false) {
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 28.dp, minHeight = 24.dp)
+                        .semantics { contentDescription = "Zoom in" }
+                        .clickable(enabled = zoomScale < MAX_TABLE_ZOOM - 0.02f, role = Role.Button, onClick = onZoomIn),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "+",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (zoomScale < MAX_TABLE_ZOOM - 0.02f) {
+                            RunoutColors.TextPrimary
+                        } else {
+                            RunoutColors.TextSecondary.copy(alpha = 0.45f)
+                        },
+                    )
+                }
+            }
+            if (onToggleFullscreen != null) {
+                HoldHint(hint = HoldHints.fullscreenToggle(isFullscreen), describe = false) {
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 28.dp, minHeight = 24.dp)
+                            .semantics {
+                                contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen"
+                            }
+                            .clickable(role = Role.Button, onClick = onToggleFullscreen),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        RunoutVectorIcon(
+                            icon = if (isFullscreen) RunoutIcon.EXIT_FULLSCREEN else RunoutIcon.FULLSCREEN,
+                            tint = RunoutColors.TextPrimary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
                 }
             }
         }

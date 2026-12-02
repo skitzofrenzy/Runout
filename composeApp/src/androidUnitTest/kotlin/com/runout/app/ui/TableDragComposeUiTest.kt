@@ -118,8 +118,7 @@ class TableDragComposeUiTest {
     /** Drags the ball that sits at [from] on the table on screen by a few finger moves. */
     private fun dragBallAt(from: Vec2, by: Offset = Offset(90f, 60f)) {
         val canvas = composeRule.onNodeWithTag(POOL_TABLE_CANVAS_TAG)
-        val size = canvas.fetchSemanticsNode().size
-        val geometry = computeTableCanvasGeometry(size.width.toFloat(), size.height.toFloat(), table)
+        val geometry = canvas.fetchSemanticsNode().planTableGeometry(table)
         val start = geometry.toCanvasOffset(from)
         canvas.performTouchInput {
             down(start)

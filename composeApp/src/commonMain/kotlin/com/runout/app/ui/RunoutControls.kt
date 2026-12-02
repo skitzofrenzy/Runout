@@ -112,6 +112,8 @@ private val BubbleSideRise = 24.dp
  * @param canIncrease Whether the value can still go up; the `+` button is disabled when it cannot.
  * @param decreaseLabel The content description of `−`, naming the effect ("Softer").
  * @param increaseLabel The content description of `+`, naming the effect ("Harder").
+ * @param decreaseHint The line shown when `−` is held; the label itself unless the caller has a fuller line.
+ * @param increaseHint The line shown when `+` is held; the label itself unless the caller has a fuller line.
  */
 @Composable
 fun RunoutStepper(
@@ -123,14 +125,20 @@ fun RunoutStepper(
     increaseLabel: String,
     modifier: Modifier = Modifier,
     repeatOnHold: Boolean = false,
+    decreaseHint: String = decreaseLabel,
+    increaseHint: String = increaseLabel,
 ) {
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StepperButton(glyph = "−", label = decreaseLabel, enabled = canDecrease, repeatOnHold = repeatOnHold, onStep = onDecrease)
-        StepperButton(glyph = "+", label = increaseLabel, enabled = canIncrease, repeatOnHold = repeatOnHold, onStep = onIncrease)
+        HoldHint(hint = decreaseHint, describe = false) {
+            StepperButton(glyph = "−", label = decreaseLabel, enabled = canDecrease, repeatOnHold = repeatOnHold, onStep = onDecrease)
+        }
+        HoldHint(hint = increaseHint, describe = false) {
+            StepperButton(glyph = "+", label = increaseLabel, enabled = canIncrease, repeatOnHold = repeatOnHold, onStep = onIncrease)
+        }
     }
 }
 

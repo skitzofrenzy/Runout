@@ -111,8 +111,7 @@ class ChooseStopFlowComposeUiTest {
      */
     private fun dragHandleBy(rest: Vec2, table: com.runout.engine.model.TableSpec, shift: Vec2) {
         val canvas = composeRule.onNodeWithTag(POOL_TABLE_CANVAS_TAG)
-        val size = canvas.fetchSemanticsNode().size
-        val geometry = computeTableCanvasGeometry(size.width.toFloat(), size.height.toFloat(), table)
+        val geometry = canvas.fetchSemanticsNode().planTableGeometry(table)
         val start = geometry.toCanvasOffset(rest)
         val end = geometry.toCanvasOffset(rest + shift)
         val out = Offset(-60f, 0f)
