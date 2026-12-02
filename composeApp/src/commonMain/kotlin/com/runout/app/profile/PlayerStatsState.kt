@@ -102,6 +102,8 @@ internal sealed interface AimFitState {
  * @property planFit The aim error fitted to the shots of all tables, which plans may use. It is kept while a table is
  * selected and while a new fit is being worked out, so that it only changes when a new fit is ready (or when too few
  * shots remain); `null` until then.
+ * @property unlock How many of the recorded shots the aim fit can use, over all tables whatever table is selected: the
+ * count behind "Unlock your stats" ([StatsUnlock]).
  */
 internal data class PlayerStatsUiState(
     val loaded: Boolean = false,
@@ -119,6 +121,7 @@ internal data class PlayerStatsUiState(
     val lastMiss: ShotAttemptRecord? = null,
     val aim: AimFitState = AimFitState.NotRequested,
     val planFit: AimErrorFit? = null,
+    val unlock: StatsUnlock = StatsUnlock.Locked,
 ) {
     /** True when nothing is recorded to show (no shot with a known outcome in the selection). */
     val isEmpty: Boolean get() = loaded && counted == 0
@@ -181,6 +184,14 @@ internal class PlayerStatsState(
         val inputs: StatsInputs,
         val aimWanted: Boolean,
     )
+
+    private class UnlockCache(
+        val records: List<ShotAttemptRecord>,
+        val inputs: StatsInputs,
+        val unlock: StatsUnlock,
+    )
+
+    private var unlockCache: UnlockCache? = null
 
     private class TendencyCache(
         val records: List<ShotAttemptRecord>,
@@ -246,10 +257,12 @@ internal class PlayerStatsState(
         }.toMap()
 
         val core = withContext(workDispatcher) { computeCore(records, selected, request.inputs, feel) }
+        val unlock = withContext(workDispatcher) { unlockFor(records, request.inputs) }
         mutableState.update {
             it.copy(
                 loaded = true,
                 working = false,
+                unlock = unlock,
                 stats = core.stats,
                 counted = core.counted,
                 speed = core.speed,
@@ -323,6 +336,19 @@ internal class PlayerStatsState(
             titles[item.drillId]?.let { TrainingPlanRow(item.drillId, it, item.reason) }
         }
         return Core(stats, counted, speed, tendency.byTable, advice, plan, lastMiss)
+    }
+
+    /** The unlock count of all [records], kept while the records and the inputs stay the same. */
+    private fun unlockFor(records: List<ShotAttemptRecord>, readInputs: StatsInputs): StatsUnlock {
+        val cached = unlockCache
+        if (cached != null && cached.records == records && cached.inputs == readInputs) return cached.unlock
+        val profiles = readInputs.tables.associateBy { it.id }
+        val usable = AimErrorEstimator.usableRecords(
+            records = records,
+            tableFor = { tableForRecord(it, profiles) },
+            shaftType = readInputs.shaftType,
+        )
+        return StatsUnlock.of(usable).also { unlockCache = UnlockCache(records, readInputs, it) }
     }
 
     private fun fitAimError(records: List<ShotAttemptRecord>, selected: String?, readInputs: StatsInputs): AimErrorFit? {

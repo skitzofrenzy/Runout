@@ -24,6 +24,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -104,6 +105,11 @@ class RunoutChancesComposeUiTest {
 
     private fun percentFigures(texts: List<String>): Int = texts.sumOf { PERCENT.findAll(it).count() }
 
+    /** The texts of the plan-at-a-glance card, as the card's merged node lists them. */
+    private fun cardTexts(): List<String> =
+        composeRule.onNodeWithTag(PLAN_GLANCE_CARD_TAG).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)
+            ?.map { it.text }.orEmpty()
+
     private fun hasNoText(fragment: String) =
         composeRule.onAllNodesWithText(fragment, substring = true).fetchSemanticsNodes().isEmpty()
 
@@ -130,6 +136,8 @@ class RunoutChancesComposeUiTest {
                         onToggleAllSteps = {},
                         onResetStep = {},
                         chances = chances,
+                        // The run-out chance is in the information line of the fullscreen bar; portrait has the card.
+                        onOpenBreakdown = {},
                     )
                 }
             }
@@ -175,6 +183,7 @@ class RunoutChancesComposeUiTest {
                         onToggleAllSteps = {},
                         onResetStep = {},
                         chances = PlanChances(estimate(0.61, 2, wholeRack = false), displayMode = AppDisplayMode.SIMPLE),
+                        onOpenBreakdown = {},
                     )
                 }
             }
@@ -387,12 +396,17 @@ class RunoutChancesComposeUiTest {
     }
 
     @Test
-    fun theAppShowsTheRunoutLineUnderTheStepBarWithTheSwitchOnAndNotWithItOff() {
+    fun theAppShowsTheRunoutChanceInTheCardAndTheStepBarKeepsTwoNumbers() {
         launchApp(ChanceSetupStore(prefs(showRunout = true)))
         waitForPlan()
-        waitForText("Next 2 shots: about ", substring = true)
-        val figures = percentFigures(allTexts().filter { it.startsWith("Make ") || it.startsWith("Next 2 shots") })
-        assertEquals(3, figures, "Make, Position and the run-out chance, nothing more, in the Simple step bar")
+        waitForText("Next 2 shots")
+        waitForText("about ", substring = true)
+        val card = cardTexts()
+        assertEquals(3, percentFigures(card), "Make, Position and the run-out chance in the Simple card: $card")
+        val bar = allTexts().filter { it.startsWith("Make ") && "Position" in it }
+        assertEquals(1, bar.size, "the step bar: $bar")
+        assertEquals(2, percentFigures(bar), "the inline step bar shows Make and Position only")
+        assertTrue(allTexts().none { it.startsWith("Next 2 shots:") || it.startsWith("Run-out chance:") }, "no run-out line under the bar")
     }
 
     @Test
@@ -400,7 +414,7 @@ class RunoutChancesComposeUiTest {
         val store = ChanceSetupStore(prefs(showRunout = true))
         launchApp(store)
         waitForPlan()
-        waitForText("Next 2 shots: about ", substring = true)
+        waitForText("Next 2 shots")
 
         composeRule.onNodeWithContentDescription("Open menu").performClick()
         composeRule.waitForIdle()
@@ -415,7 +429,8 @@ class RunoutChancesComposeUiTest {
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("Plan").onFirst().performClick()
         waitForPlan()
-        assertTrue(hasNoText("Next 2 shots"), "switch off: no run-out line")
+        composeRule.waitForIdle()
+        assertTrue(hasNoText("Next 2 shots"), "switch off: no run-out block in the card")
         assertTrue(hasNoText("Run-out chance"))
     }
 
@@ -429,31 +444,22 @@ class RunoutChancesComposeUiTest {
     }
 
     @Test
-    fun theProPlanCardShowsTheEstimateWithItsInfoTextAndTheSimulationRunsAndStopsOnATableChange() {
+    fun theProCardShowsTheEstimateWithItsInfoTextAndTheSimulationRunsAndStopsOnATableChange() {
         launchApp(ChanceSetupStore(prefs(mode = AppDisplayMode.PRO)))
         waitForPlan()
-        waitForText("Next 2 shots: ", substring = true)
-        val lines = allTexts().filter { it.startsWith("Next 2 shots: ") }
-        assertEquals(2, lines.size, "the step bar line and the Pro plan card: $lines")
-        assertTrue(lines.all { PRO_WINDOW_LINE.matches(it) }, "whole percentages in Pro: $lines")
+        waitForText("Next 2 shots")
+        waitForText("%", substring = true)
+        val card = cardTexts()
+        assertTrue(card.any { PRO_RUNOUT_FIGURE.matches(it) }, "a whole percentage in Pro, once, in the card: $card")
+        assertTrue(allTexts().none { it.startsWith("Next 2 shots:") }, "the Pro plan card no longer repeats the run-out chance")
 
-        // The info text beside the plan card's figure.
-        val infoButtons = composeRule.onAllNodes(hasContentDescription("More information"))
-        var found = false
-        for (index in infoButtons.fetchSemanticsNodes().indices) {
-            infoButtons[index].performScrollTo().performClick()
-            composeRule.waitForIdle()
-            if (composeRule.onAllNodesWithText(RUNOUT_CHANCE_INFO).fetchSemanticsNodes().isNotEmpty()) {
-                found = true
-                composeRule.onNodeWithText("Got it").performClick()
-                composeRule.waitForIdle()
-                break
-            }
-            composeRule.onNodeWithText("Got it").performClick()
-            composeRule.waitForIdle()
-        }
-        assertTrue(found, "an info button opens the run-out explanation")
-        assertTrue(RUNOUT_CHANCE_INFO.split(" ").size < 25, "under 25 words")
+        // The info text beside the card's run-out label.
+        composeRule.onNode(hasContentDescription("More information: Average or run-out?")).performClick()
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithText(AVERAGE_OR_RUNOUT_EXPLANATION).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(AVERAGE_OR_RUNOUT_EXPLANATION.split(" ").size < 35, "a short explanation")
+        composeRule.onNodeWithText("Got it").performClick()
+        composeRule.waitForIdle()
 
         // Simulate, see the progress, and end it with a change of the table (the focused shot moves on).
         composeRule.onNodeWithText("Simulate Run-Out Rate").performScrollTo().performClick()
@@ -471,7 +477,7 @@ class RunoutChancesComposeUiTest {
 
     private companion object {
         val PERCENT = Regex("""\d+ ?%""")
-        val PRO_WINDOW_LINE = Regex("""Next 2 shots: \d+ %""")
+        val PRO_RUNOUT_FIGURE = Regex("""\d+ %""")
     }
 }
 

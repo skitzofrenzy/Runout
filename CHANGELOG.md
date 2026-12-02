@@ -2,6 +2,16 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.11.0] - 2026-12-01
+
+### Added
+- **Plan at a Glance:** A card at the top of Plan shows two rings for the plan's average make chance and average position chance per shot, the run-out chance, and the skill level likely to run it out. Tap it for the **Plan breakdown**: one row per shot with the same figures, opening into what makes the shot and the position hard.
+- **Your Own Figures:** After 20 recorded shots, the rings and the breakdown also show the plan with your own measured accuracy, next to your chosen level. Until then the card shows how many shots are left.
+
+### Changed
+- **Position Means Cue-Ball Control:** Position now measures how likely the cue ball is to stop where the next shot stays easy, without counting the next shot's own difficulty again.
+- **A Calmer Plan Screen:** The run-out chance moves into the card; the step bar fits on two rows on narrow phones and names the shot ("Shot 3 · #3 → Foot Right"); the Fullscreen and Reset Defaults chips are gone (fullscreen stays in the top bar, Reset step stays); the hint line shows until you first use the table; percentages read the same everywhere.
+
 ## [0.10.4] - 2026-12-01
 
 ### Improved

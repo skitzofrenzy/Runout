@@ -88,6 +88,12 @@ object RunoutColors {
     val OnSuccess = Color(0xFF052E16)
     val WarningAmber = Color(0xFFFBBF24)
     val DangerCoral = Color(0xFFF87171)
+
+    /** The level series on the plan card: solid outer arcs and legend swatch. */
+    val LevelSeries = PrimaryCyan
+
+    /** The player's own series: dashed inner arcs and legend swatch. Always dashed and inside, never colour alone. */
+    val YouSeries = TextPrimary
 }
 
 val RunoutDarkColorScheme = darkColorScheme(
@@ -620,6 +626,9 @@ fun CollapsibleSectionCard(
 
 /**
  * Tap-to-reveal glossary helper meeting the 48 dp minimum touch target (never relies on hover).
+ *
+ * With [compact] the button is only as large as its 18 dp icon and does not make its row taller; the touch target is the
+ * 48 dp square Compose extends around a small clickable.
  */
 @Composable
 fun GlossaryInfoButton(
@@ -627,12 +636,19 @@ fun GlossaryInfoButton(
     explanation: String,
     modifier: Modifier = Modifier,
     contentDescription: String = "More information",
+    compact: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
-            .defaultMinSize(minWidth = RunoutSpacing.MinTouchTarget, minHeight = RunoutSpacing.MinTouchTarget)
+            .then(
+                if (compact) {
+                    Modifier.size(18.dp)
+                } else {
+                    Modifier.defaultMinSize(minWidth = RunoutSpacing.MinTouchTarget, minHeight = RunoutSpacing.MinTouchTarget)
+                },
+            )
             .clip(CircleShape)
             .clickable(role = Role.Button) { open = true },
         contentAlignment = Alignment.Center,
@@ -768,7 +784,7 @@ fun ShotDifficultyPairRow(
                     maxLines = 1,
                 )
                 Text(
-                    text = "$makePct% • ${makeTier.label}",
+                    text = "$makePct % • ${makeTier.label}",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = makeColor,
@@ -797,7 +813,7 @@ fun ShotDifficultyPairRow(
                 )
                 Text(
                     text = if (posPct != null && posTier != null) {
-                        "$posPct% • ${posTier.label}"
+                        "$posPct % • ${posTier.label}"
                     } else {
                         "Last ball"
                     },

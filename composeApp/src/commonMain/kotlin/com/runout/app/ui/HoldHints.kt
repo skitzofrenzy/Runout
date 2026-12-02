@@ -37,11 +37,10 @@ internal object HoldHints {
     const val PRO_MODE: String = "Every number and option"
     const val MODE_SWITCH: String = "Switch between Simple and Pro"
 
-    // The chips above the table, which the fullscreen table's side rail repeats as buttons.
+    // The chips above the table, which the fullscreen table's side rail repeats as buttons, and the cue ball's controls.
     const val GAME_AND_TABLE: String = "Change the game and the table"
     const val EDIT_BALLS: String = "Add or remove balls on the table"
     const val SHOT_OPTIONS: String = "Set how far to plan, speed and overlays"
-    const val RESET_DEFAULTS: String = "Put spin and speed back to the plan's choice"
     const val SPIN_AND_SPEED: String = "Set the cue ball's spin and speed"
 
     // The step bar and the pocket chips.
@@ -74,7 +73,7 @@ internal object HoldHints {
     /** Every fixed line, for the guide and the tests. */
     val fixed: List<String> = listOf(
         OPEN_MENU, GO_BACK, FULLSCREEN_TABLE, EXIT_FULLSCREEN, SCAN_PHOTO, MORE_OPTIONS, SIMPLE_MODE, PRO_MODE, MODE_SWITCH,
-        GAME_AND_TABLE, EDIT_BALLS, SHOT_OPTIONS, RESET_DEFAULTS, SPIN_AND_SPEED,
+        GAME_AND_TABLE, EDIT_BALLS, SHOT_OPTIONS, SPIN_AND_SPEED,
         PREVIOUS_SHOT, NEXT_SHOT, STEP_MODE, ALL_MODE, AUTO_POCKET,
         ZOOM_OUT, ZOOM_RESET, ZOOM_IN, PATH_CHIP, CLOSE_PATH_INSPECTOR,
         STEPPER_SOFTER, STEPPER_HARDER,

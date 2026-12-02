@@ -172,7 +172,7 @@ internal fun fallbackAdviceFor(state: RollingPlanState?): FallbackAdvice? {
 }
 
 /**
- * True when the focused step is the user's edit and the controls that undo it ("Reset step", "Reset Defaults") should
+ * True when the focused step is the user's edit and the controls that undo it ("Reset step", the sandbox panel's reset) should
  * be on offer; the planner's own answer, so every screen agrees.
  */
 internal val RollingPlanState.showsFocusEdit: Boolean

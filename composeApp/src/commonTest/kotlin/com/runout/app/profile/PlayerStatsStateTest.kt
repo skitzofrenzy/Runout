@@ -9,6 +9,7 @@ import com.runout.app.storage.db.dto.ShotAttemptPayloads
 import com.runout.app.tools.TutorialsAndDrillsCatalog
 import com.runout.engine.model.PocketId
 import com.runout.engine.model.TableSpec
+import com.runout.engine.profile.AimErrorEstimator
 import com.runout.engine.profile.AimErrorFit
 import com.runout.engine.profile.FoulKind
 import com.runout.engine.profile.FoulSummary
@@ -343,5 +344,28 @@ class PlayerStatsStateTest {
         assertEquals("0.14° (0.10° to 0.21°)", PlayerStatsText.aimError(fit))
         val atEdge = fit.copy(highAtGridEdge = true)
         assertTrue(PlayerStatsText.aimError(atEdge).contains("over 0.21°"))
+    }
+
+    @Test
+    fun theUnlockCountsTheShotsTheAimFitCanUseOverEveryTableWhateverTableIsSelected() = runTest {
+        val records = thirtyRecords()
+        val state = stateOver(stored(records))
+        val expected = StatsUnlock.of(AimErrorEstimator.usableRecords(records, { it.nominalTable() }))
+        assertTrue(expected.shots > 0, "the synthetic shots can be rebuilt")
+
+        assertEquals(expected, state.settled().unlock)
+        state.selectTable("table-a")
+        assertEquals(expected, state.settled { it.tableFilter == "table-a" }.unlock)
+    }
+
+    @Test
+    fun aShotTheQuestionWasSkippedForDoesNotCountTowardTheUnlock() = runTest {
+        val answered = thirtyRecords()
+        val skipped = answered.mapIndexed { index, record ->
+            if (index < 15) record.copy(outcome = record.outcome.copy(made = null)) else record
+        }
+        val ui = stateOver(stored(skipped)).settled()
+        assertEquals(15, ui.unlock.shots)
+        assertFalse(ui.unlock.unlocked)
     }
 }

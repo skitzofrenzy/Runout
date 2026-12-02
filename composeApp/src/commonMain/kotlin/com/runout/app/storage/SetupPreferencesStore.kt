@@ -97,6 +97,8 @@ data class SavedSetupPreferences(
     val speedAdvice: Boolean = true,
     /** True once the one-line tip under the step bar ("Played records what really happened...") has been shown. */
     val playedTipSeen: Boolean = false,
+    /** True once the player has dragged a ball or tapped the cue ball or a pocket: the hint line under the table goes. */
+    val tableHintSeen: Boolean = false,
 ) {
     fun toKeyValueMap(): Map<String, String> = buildMap {
         put(KEY_SETUP_COMPLETED, hasCompletedSetup.toString())
@@ -117,6 +119,7 @@ data class SavedSetupPreferences(
         put(KEY_USE_MY_STATS, useMyStats.toString())
         put(KEY_SPEED_ADVICE, speedAdvice.toString())
         put(KEY_PLAYED_TIP_SEEN, playedTipSeen.toString())
+        put(KEY_TABLE_HINT_SEEN, tableHintSeen.toString())
     }
 
     /**
@@ -166,6 +169,7 @@ data class SavedSetupPreferences(
         const val KEY_USE_MY_STATS: String = "use_my_stats"
         const val KEY_SPEED_ADVICE: String = "speed_advice"
         const val KEY_PLAYED_TIP_SEEN: String = "played_tip_seen"
+        const val KEY_TABLE_HINT_SEEN: String = "table_hint_seen"
 
         /** Legacy key from the previous per-player linear speed scale; read once during migration and then dropped. */
         const val KEY_SPEED_CONTROL_RATING: String = "speed_control_rating"
@@ -196,6 +200,7 @@ data class SavedSetupPreferences(
             KEY_USE_MY_STATS,
             KEY_SPEED_ADVICE,
             KEY_PLAYED_TIP_SEEN,
+            KEY_TABLE_HINT_SEEN,
         )
 
         val LEGACY_KEYS: List<String> = listOf(
@@ -294,6 +299,7 @@ data class SavedSetupPreferences(
                 useMyStats = map[KEY_USE_MY_STATS]?.toBooleanStrictOrNull() ?: false,
                 speedAdvice = map[KEY_SPEED_ADVICE]?.toBooleanStrictOrNull() ?: true,
                 playedTipSeen = map[KEY_PLAYED_TIP_SEEN]?.toBooleanStrictOrNull() ?: false,
+                tableHintSeen = map[KEY_TABLE_HINT_SEEN]?.toBooleanStrictOrNull() ?: false,
             )
             return prefs to needsMigration
         }

@@ -75,7 +75,7 @@ class FallbackAdviceSessionTest {
         assertEquals("Legal hit", fallbackChanceLabel(FallbackKind.KICK))
         assertEquals("No pot left", fallbackChanceLabel(FallbackKind.SAFETY))
         val pro = fallbackProDetails(advice(FallbackKind.KICK, listOf(1), cushion = Vec2(1.115, 1.2414)))
-        assertTrue("Legal hit 98.7%" in pro && "cushion point x 1.12 m, y 1.24 m" in pro, pro)
+        assertTrue("Legal hit 98.7 %" in pro && "cushion point x 1.12 m, y 1.24 m" in pro, pro)
     }
 
     private fun advice(kind: FallbackKind, safetySuccess: SafetySuccess? = null) = FallbackAdvice(
@@ -115,7 +115,7 @@ class FallbackAdviceSessionTest {
 
         assertEquals("Make: 99%", fallbackChanceLine(advice(FallbackKind.COMBINATION), off, legacy = "Make: 99%"))
         assertEquals("Legal hit: 99%", fallbackChanceLine(advice(FallbackKind.KICK), off, legacy = "Legal hit: 99%"))
-        assertTrue("Legal hit 98.7%" in fallbackProDetails(advice(FallbackKind.KICK), showSafetyChance = false))
+        assertTrue("Legal hit 98.7 %" in fallbackProDetails(advice(FallbackKind.KICK), showSafetyChance = false))
     }
 
     @Test
@@ -123,11 +123,11 @@ class FallbackAdviceSessionTest {
         val on = PlanChances(displayMode = AppDisplayMode.SIMPLE)
         val none = advice(FallbackKind.SAFETY, safetySuccess = null)
         assertEquals("No pot left: 99%", fallbackChanceLine(none, on, legacy = "No pot left: 99%"))
-        assertTrue("No pot left 98.7%" in fallbackProDetails(none))
+        assertTrue("No pot left 98.7 %" in fallbackProDetails(none))
 
         val empty = advice(FallbackKind.SAFETY, SafetySuccess(0.0, 0.0, samplesRun = 0))
         assertEquals("No pot left: 99%", fallbackChanceLine(empty, on, legacy = "No pot left: 99%"))
-        assertTrue("No pot left 98.7%" in fallbackProDetails(empty))
+        assertTrue("No pot left 98.7 %" in fallbackProDetails(empty))
     }
 
     @Test

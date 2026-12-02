@@ -82,14 +82,15 @@ class PlanControlsAfterNewTableComposeUiTest {
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("Plan").onFirst().performClick()
         waitForNextShot()
-        composeRule.onNode(hasText("Fullscreen") and hasClickAction()).performClick()
+        // The Fullscreen chip is gone from the action strip; the top bar opens fullscreen.
+        composeRule.onNode(hasContentDescription("Enter fullscreen table")).performClick()
         waitForNextShot()
 
         composeRule.onNode(hasText("Game") and hasClickAction()).performClick()
         composeRule.waitForIdle()
         clickInSheet(tenBall.title)
         // Rotation: the 1 first, then the 10.
-        waitForText("Shot 1 · balls 1, 10", substring = true)
+        waitForText("Shot 1 · #1 →", substring = true)
         waitForNextShot()
     }
 

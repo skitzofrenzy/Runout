@@ -1,8 +1,12 @@
 package com.runout.engine.profile
 
+import com.runout.engine.model.Ball
 import com.runout.engine.model.PlayerProfile
+import com.runout.engine.model.PocketSpec
 import com.runout.engine.model.ShaftType
+import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
+import com.runout.engine.physics.GhostBallAim
 import com.runout.engine.physics.GhostBallAiming
 import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.SpinPhysics
@@ -159,10 +163,33 @@ object AimErrorEstimator {
     }
 
     /**
-     * The planned stroke of [record] on [table] prepared for the fit, or `null` when it cannot be rebuilt (the balls are
-     * missing from the layout, or the planned pot is no longer a playable aim) or has no outcome.
+     * The records among [records] that [fit] counts: those with a recorded outcome whose planned shot can be rebuilt on
+     * their table ([tableFor]) as a playable pot. Cheap (no probabilities are worked out), so a screen can show how close
+     * the player is to the [MIN_RECORDS] a fit needs.
      */
-    internal fun prepare(record: ShotAttemptRecord, table: TableSpec, shaftType: ShaftType): PreparedShot? {
+    fun usableRecords(
+        records: List<ShotAttemptRecord>,
+        tableFor: (ShotAttemptRecord) -> TableSpec = { it.nominalTable() },
+        shaftType: ShaftType = ShaftType.STANDARD,
+    ): List<ShotAttemptRecord> = records.filter { rebuild(it, tableFor(it), shaftType) != null }
+
+    /** A recorded stroke rebuilt as a playable pot: everything the fit needs before it works out any probability. */
+    private class Rebuilt(
+        val made: Boolean,
+        val layout: TableLayout,
+        val target: Ball,
+        val cueRadiusMeters: Double,
+        val pocket: PocketSpec,
+        val geometric: GhostBallAim,
+        val speed: Double,
+        val tip: TipOffset,
+    )
+
+    /**
+     * The planned stroke of [record] on [table] rebuilt, or `null` when it cannot be (no outcome, the balls are missing
+     * from the layout, or the planned pot is no longer a playable aim).
+     */
+    private fun rebuild(record: ShotAttemptRecord, table: TableSpec, shaftType: ShaftType): Rebuilt? {
         val made = record.made ?: return null
         val planned = record.planned
         val layout = record.layoutBefore.toLayout(table)
@@ -177,12 +204,27 @@ object AimErrorEstimator {
             aim, cue.radiusMeters, target.radiusMeters, speed, tip, shaftType, table,
         )?.geometricAim ?: return null
         if (!geometric.isShotPlayable) return null
+        return Rebuilt(made, layout, target, cue.radiusMeters, pocket, geometric, speed, tip)
+    }
 
+    /**
+     * The planned stroke of [record] on [table] prepared for the fit, or `null` when it cannot be rebuilt (the balls are
+     * missing from the layout, or the planned pot is no longer a playable aim) or has no outcome.
+     */
+    internal fun prepare(record: ShotAttemptRecord, table: TableSpec, shaftType: ShaftType): PreparedShot? {
+        val rebuilt = rebuild(record, table, shaftType) ?: return null
+        val made = rebuilt.made
+        val layout = rebuilt.layout
+        val target = rebuilt.target
+        val pocket = rebuilt.pocket
+        val geometric = rebuilt.geometric
+        val speed = rebuilt.speed
+        val tip = rebuilt.tip
         val windows = PocketEntry.Cache.shared(table)
         val nodes = Array(SIGMA_STEPS) { j ->
             val speedFraction = ExecutionErrorModel.speedErrorFraction(PlayerProfile(aimErrorStdRad = sigmaAt(j)))
             ExecutionErrorModel.makeSpeedNodes(
-                table, target, cue.radiusMeters, pocket, geometric, speed, tip, speedFraction, layout.balls, windows,
+                table, target, rebuilt.cueRadiusMeters, pocket, geometric, speed, tip, speedFraction, layout.balls, windows,
             )
         }
         val judgement = ExecutionErrorModel.sideSpinJudgementRad(shaftType, geometric, speed, tip, table)
