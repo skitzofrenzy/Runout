@@ -6,6 +6,7 @@ import com.runout.engine.model.CushionId
 import com.runout.engine.physics.CueBallSpinPreset
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
 /** The words for choosing where the cue ball stops: the same text for the card, the step bar, the sheet and a screen reader. */
@@ -14,11 +15,11 @@ class ChosenStopWordingTest {
 
     @Test
     fun distancesAreWholeCentimetresAndMetresWithOneDecimalFromOneMetre() {
-        assertEquals("18 cm", ChosenStopWording.distance(0.18))
-        assertEquals("0 cm", ChosenStopWording.distance(0.004))
-        assertEquals("99 cm", ChosenStopWording.distance(0.99))
-        assertEquals("1.2 m", ChosenStopWording.distance(1.2))
-        assertEquals("1.0 m", ChosenStopWording.distance(1.0))
+        assertEquals("18 cm", UnitSystem.METRIC.distance(0.18))
+        assertEquals("0 cm", UnitSystem.METRIC.distance(0.004))
+        assertEquals("99 cm", UnitSystem.METRIC.distance(0.99))
+        assertEquals("1.2 m", UnitSystem.METRIC.distance(1.2))
+        assertEquals("1.0 m", UnitSystem.METRIC.distance(1.0))
     }
 
     // ---- Speed and spin ----------------------------------------------------------------------------------------
@@ -113,13 +114,13 @@ class ChosenStopWordingTest {
         assertEquals(
             "To stop here: a touch softer with a little more draw (speed 6.25), off the right long cushion, then the foot cushion. " +
                 "Lands about 4 cm away.",
-            ChosenStopWording.strokeSentence(chosenStopResult()),
+            ChosenStopWording.strokeSentence(chosenStopResult(), units = UnitSystem.METRIC),
         )
     }
 
     @Test
     fun theSimpleSentenceLandsRightOnTheSpotUnderTwoCentimetres() {
-        val sentence = ChosenStopWording.strokeSentence(chosenStopResult(candidates = listOf(stopCandidate(miss = 0.015, cushions = emptyList()))))
+        val sentence = ChosenStopWording.strokeSentence(chosenStopResult(candidates = listOf(stopCandidate(miss = 0.015, cushions = emptyList()))), units = UnitSystem.METRIC)
         assertEquals(
             "To stop here: a touch softer with a little more draw (speed 6.25), with no cushion. Lands right on the spot.",
             sentence,
@@ -130,7 +131,7 @@ class ChosenStopWordingTest {
     fun theSimpleSentenceWithoutThePlannersStrokeLeavesOutTheComparison() {
         assertEquals(
             "To stop here: speed 6.25, off the right long cushion, then the foot cushion. Lands about 4 cm away.",
-            ChosenStopWording.strokeSentence(chosenStopResult(stroke = null)),
+            ChosenStopWording.strokeSentence(chosenStopResult(stroke = null), units = UnitSystem.METRIC),
         )
     }
 
@@ -168,9 +169,9 @@ class ChosenStopWordingTest {
     @Test
     fun theProLinesAreTheGuidesExamples() {
         val applied = stopCandidate()
-        assertEquals("Stops 4 cm from your spot", ChosenStopWording.proTitle(0.04))
-        assertEquals("Stops under 1 cm from your spot", ChosenStopWording.proTitle(0.004))
-        assertEquals("Speed 6.25 · 1.43 m/s · tip side 0.00 R, height −0.30 R", ChosenStopWording.proStrokeLine(applied, 1.43))
+        assertEquals("Stops 4 cm from your spot", ChosenStopWording.proTitle(0.04, units = UnitSystem.METRIC))
+        assertEquals("Stops under 1 cm from your spot", ChosenStopWording.proTitle(0.004, units = UnitSystem.METRIC))
+        assertEquals("Speed 6.25 · 1.43 m/s · tip side 0.00 R, height −0.30 R", ChosenStopWording.proStrokeLine(applied, 1.43, units = UnitSystem.METRIC))
         assertEquals("Change from plan: speed −0.75 (7 → 6.25), height −0.20 R", ChosenStopWording.proChangeLine(plannerStroke(), applied))
     }
 
@@ -190,22 +191,22 @@ class ChosenStopWordingTest {
 
     @Test
     fun theNextBallComparesDistanceAngleAndPotInPlainWords() {
-        assertEquals("Next ball #4: closer, a straighter angle, an easier pot.", ChosenStopWording.nextBallLine(chosenStopResult(), simple = true))
+        assertEquals("Next ball #4: closer, a straighter angle, an easier pot.", ChosenStopWording.nextBallLine(chosenStopResult(), simple = true, units = UnitSystem.METRIC))
 
         val worse = chosenStopResult(appliedLeave = nextLeave(4, 100.0, 40.0, 0.70))
-        assertEquals("Next ball #4: further away, a wider angle, a harder pot.", ChosenStopWording.nextBallLine(worse, simple = true))
+        assertEquals("Next ball #4: further away, a wider angle, a harder pot.", ChosenStopWording.nextBallLine(worse, simple = true, units = UnitSystem.METRIC))
 
         val mixed = chosenStopResult(appliedLeave = nextLeave(4, 80.0, 30.0, 0.94))
         assertEquals(
             "Next ball #4: about as close, about the same angle, an easier pot.",
-            ChosenStopWording.nextBallLine(mixed, simple = true),
+            ChosenStopWording.nextBallLine(mixed, simple = true, units = UnitSystem.METRIC),
         )
     }
 
     @Test
     fun aLeaveThatIsTheSameInAllThreeWaysSaysSo() {
         val same = chosenStopResult(appliedLeave = nextLeave(4, 85.0, 32.0, 0.86))
-        assertEquals("Next ball #4: about the same leave as the plan's.", ChosenStopWording.nextBallLine(same, simple = true))
+        assertEquals("Next ball #4: about the same leave as the plan's.", ChosenStopWording.nextBallLine(same, simple = true, units = UnitSystem.METRIC))
     }
 
     @Test
@@ -213,11 +214,11 @@ class ChosenStopWordingTest {
         val other = chosenStopResult(appliedLeave = nextLeave(5, 40.0, 15.0, 0.94))
         assertEquals(
             "Next shot is now #5 (was #4): closer, a straighter angle, an easier pot.",
-            ChosenStopWording.nextBallLine(other, simple = true),
+            ChosenStopWording.nextBallLine(other, simple = true, units = UnitSystem.METRIC),
         )
         assertEquals(
             "Next ball #5: 40 cm away, 15° cut, 94 % (plan: #4, 85 cm, 32°, 86 %)",
-            ChosenStopWording.nextBallLine(other, simple = false),
+            ChosenStopWording.nextBallLine(other, simple = false, units = UnitSystem.METRIC),
         )
     }
 
@@ -225,16 +226,16 @@ class ChosenStopWordingTest {
     fun theProNextBallGivesFiguresWithThePlansInBrackets() {
         assertEquals(
             "Next ball #4: 40 cm away, 15° cut, 94 % (plan: 85 cm, 32°, 86 %)",
-            ChosenStopWording.nextBallLine(chosenStopResult(), simple = false),
+            ChosenStopWording.nextBallLine(chosenStopResult(), simple = false, units = UnitSystem.METRIC),
         )
     }
 
     @Test
     fun noNextBallLineWithoutASecondShotAndNoPlanFiguresWithoutTheOriginal() {
-        assertNull(ChosenStopWording.nextBallLine(chosenStopResult(appliedLeave = null), simple = true))
-        assertNull(ChosenStopWording.nextBallLine(chosenStopResult(appliedLeave = null), simple = false))
-        assertEquals("Next ball #4.", ChosenStopWording.nextBallLine(chosenStopResult(plannerLeave = null), simple = true))
-        assertEquals("Next ball #4: 40 cm away, 15° cut, 94 %", ChosenStopWording.nextBallLine(chosenStopResult(plannerLeave = null), simple = false))
+        assertNull(ChosenStopWording.nextBallLine(chosenStopResult(appliedLeave = null), simple = true, units = UnitSystem.METRIC))
+        assertNull(ChosenStopWording.nextBallLine(chosenStopResult(appliedLeave = null), simple = false, units = UnitSystem.METRIC))
+        assertEquals("Next ball #4.", ChosenStopWording.nextBallLine(chosenStopResult(plannerLeave = null), simple = true, units = UnitSystem.METRIC))
+        assertEquals("Next ball #4: 40 cm away, 15° cut, 94 %", ChosenStopWording.nextBallLine(chosenStopResult(plannerLeave = null), simple = false, units = UnitSystem.METRIC))
     }
 
     // ---- A spot no stroke reaches ------------------------------------------------------------------------------
@@ -257,23 +258,23 @@ class ChosenStopWordingTest {
 
     @Test
     fun theNotReachedMessageNamesTheDistanceAndDirection() {
-        assertEquals("No stroke stops there. Closest: 18 cm short.", ChosenStopWording.notReachedMessage(notReached(Vec2(0.82, 1.0))))
-        assertEquals("No stroke stops there. Closest: 18 cm past.", ChosenStopWording.notReachedMessage(notReached(Vec2(1.18, 1.0))))
+        assertEquals("No stroke stops there. Closest: 18 cm short.", ChosenStopWording.notReachedMessage(notReached(Vec2(0.82, 1.0)), units = UnitSystem.METRIC))
+        assertEquals("No stroke stops there. Closest: 18 cm past.", ChosenStopWording.notReachedMessage(notReached(Vec2(1.18, 1.0)), units = UnitSystem.METRIC))
         assertEquals(
             "No stroke stops there. Closest: 1.2 m to the side.",
-            ChosenStopWording.notReachedMessage(notReached(Vec2(1.0, 2.2), miss = 1.2)),
+            ChosenStopWording.notReachedMessage(notReached(Vec2(1.0, 2.2), miss = 1.2), units = UnitSystem.METRIC),
         )
         assertEquals(
             "No stroke stops there. Closest: 18 cm away.",
-            ChosenStopWording.notReachedMessage(notReached(Vec2(0.82, 1.0), heading = null)),
+            ChosenStopWording.notReachedMessage(notReached(Vec2(0.82, 1.0), heading = null), units = UnitSystem.METRIC),
         )
     }
 
     @Test
     fun aSpotWithNoStrokeAtAllGetsOnlyTheFirstSentence() {
         val nothing = chosenStopResult(candidates = emptyList(), outcome = ChosenStopOutcome.NOT_REACHED)
-        assertEquals(listOf("No stroke stops there."), ChosenStopWording.notReachedLines(nothing, simple = true))
-        assertEquals(listOf("No stroke stops there."), ChosenStopWording.notReachedLines(nothing, simple = false))
+        assertEquals(listOf("No stroke stops there."), ChosenStopWording.notReachedLines(nothing, simple = true, units = UnitSystem.METRIC))
+        assertEquals(listOf("No stroke stops there."), ChosenStopWording.notReachedLines(nothing, simple = false, units = UnitSystem.METRIC))
     }
 
     @Test
@@ -281,7 +282,7 @@ class ChosenStopWordingTest {
         val result = notReached(Vec2(0.82, 1.0))
         assertEquals(
             listOf("No stroke stops there. Closest: 18 cm short.", "Drag the stop to the amber ring to use it."),
-            ChosenStopWording.notReachedLines(result, simple = true),
+            ChosenStopWording.notReachedLines(result, simple = true, units = UnitSystem.METRIC),
         )
         assertEquals(
             listOf(
@@ -289,7 +290,7 @@ class ChosenStopWordingTest {
                 "Drag the stop to the amber ring to use it.",
                 "Closest stroke: Follow · speed 9.5 · right long, foot",
             ),
-            ChosenStopWording.notReachedLines(result, simple = false),
+            ChosenStopWording.notReachedLines(result, simple = false, units = UnitSystem.METRIC),
         )
     }
 
@@ -297,39 +298,39 @@ class ChosenStopWordingTest {
 
     @Test
     fun theStepBarLineForEveryOutcome() {
-        assertEquals("Stops about 4 cm from your spot", ChosenStopWording.stepBarLine(chosenStopResult(), simple = true))
+        assertEquals("Stops about 4 cm from your spot", ChosenStopWording.stepBarLine(chosenStopResult(), simple = true, units = UnitSystem.METRIC))
         assertEquals(
             "Stops right on your spot",
-            ChosenStopWording.stepBarLine(chosenStopResult(candidates = listOf(stopCandidate(miss = 0.01))), simple = true),
+            ChosenStopWording.stepBarLine(chosenStopResult(candidates = listOf(stopCandidate(miss = 0.01))), simple = true, units = UnitSystem.METRIC),
         )
-        assertEquals("Stops 4 cm from your spot · 2 cushions", ChosenStopWording.stepBarLine(chosenStopResult(), simple = false))
+        assertEquals("Stops 4 cm from your spot · 2 cushions", ChosenStopWording.stepBarLine(chosenStopResult(), simple = false, units = UnitSystem.METRIC))
         assertEquals(
             "Stops under 1 cm from your spot · no cushion",
-            ChosenStopWording.stepBarLine(chosenStopResult(candidates = listOf(stopCandidate(miss = 0.004, cushions = emptyList()))), simple = false),
+            ChosenStopWording.stepBarLine(chosenStopResult(candidates = listOf(stopCandidate(miss = 0.004, cushions = emptyList()))), simple = false, units = UnitSystem.METRIC),
         )
         val missed = notReached(Vec2(0.82, 1.0))
-        assertEquals("No stroke stops there. Closest: 18 cm short.", ChosenStopWording.stepBarLine(missed, simple = true))
-        assertEquals("No stroke stops there. Closest: 18 cm short.", ChosenStopWording.stepBarLine(missed, simple = false))
+        assertEquals("No stroke stops there. Closest: 18 cm short.", ChosenStopWording.stepBarLine(missed, simple = true, units = UnitSystem.METRIC))
+        assertEquals("No stroke stops there. Closest: 18 cm short.", ChosenStopWording.stepBarLine(missed, simple = false, units = UnitSystem.METRIC))
         val failed = chosenStopResult(outcome = ChosenStopOutcome.FAILED, candidates = emptyList())
-        assertEquals("Couldn't work out a stroke for that spot. The plan is unchanged.", ChosenStopWording.stepBarLine(failed, simple = true))
+        assertEquals("Couldn't work out a stroke for that spot. The plan is unchanged.", ChosenStopWording.stepBarLine(failed, simple = true, units = UnitSystem.METRIC))
     }
 
     @Test
     fun theAnnouncementReadsTheWholeResultOnce() {
         assertEquals(
             "To stop here: a touch softer with a little more draw (speed 6.25), off the right long cushion, then the foot cushion. " +
-                "Lands about 4 cm away. Next ball #4: closer, a straighter angle, an easier pot.",
-            ChosenStopWording.announcement(chosenStopResult(), simple = true),
+                "Lands about 4 centimetres away. Next ball #4: closer, a straighter angle, an easier pot.",
+            ChosenStopWording.announcement(chosenStopResult(), simple = true, units = UnitSystem.METRIC),
         )
         assertEquals(
-            "Stops 4 cm from your spot. Speed 6.25 · 1.43 m/s · tip side 0.00 R, height −0.30 R. " +
+            "Stops 4 centimetres from your spot. Speed 6.25 · 1.43 metres per second · tip side 0.00 R, height −0.30 R. " +
                 "Route: off the right long cushion, then the foot cushion. " +
-                "Next ball #4: 40 cm away, 15° cut, 94 % (plan: 85 cm, 32°, 86 %).",
-            ChosenStopWording.announcement(chosenStopResult(), simple = false),
+                "Next ball #4: 40 centimetres away, 15° cut, 94 % (plan: 85 centimetres, 32°, 86 %).",
+            ChosenStopWording.announcement(chosenStopResult(), simple = false, units = UnitSystem.METRIC),
         )
         assertEquals(
-            "No stroke stops there. Closest: 18 cm short. The plan is unchanged.",
-            ChosenStopWording.announcement(notReached(Vec2(0.82, 1.0)), simple = true),
+            "No stroke stops there. Closest: 18 centimetres short. The plan is unchanged.",
+            ChosenStopWording.announcement(notReached(Vec2(0.82, 1.0)), simple = true, units = UnitSystem.METRIC),
         )
     }
 
@@ -345,8 +346,8 @@ class ChosenStopWordingTest {
     fun aWayIsTwoLines() {
         val way = stopCandidate(speed = 6.25, miss = 0.04, make = 0.88)
         assertEquals("Draw · speed 6.25 · right long, foot", ChosenStopWording.wayStroke(way))
-        assertEquals("4 cm off · make 88 %", ChosenStopWording.wayOutcome(way))
-        assertEquals("under 1 cm off · make 88 %", ChosenStopWording.wayOutcome(stopCandidate(miss = 0.003)))
+        assertEquals("4 cm off · make 88 %", ChosenStopWording.wayOutcome(way, units = UnitSystem.METRIC))
+        assertEquals("under 1 cm off · make 88 %", ChosenStopWording.wayOutcome(stopCandidate(miss = 0.003), units = UnitSystem.METRIC))
         assertEquals("Stun", ChosenStopWording.familyLabel(CueBallSpinPreset.STUN))
     }
 
@@ -354,15 +355,82 @@ class ChosenStopWordingTest {
 
     @Test
     fun theMagnifierBadgeIsPlainInSimpleAndTheDistanceToTheNextBallInPro() {
-        assertEquals("Cue ball stop", ChosenStopWording.loupeBadge(simple = true, distanceToNextMeters = 0.38, nextBallNumber = 4))
-        assertEquals("38 cm to #4", ChosenStopWording.loupeBadge(simple = false, distanceToNextMeters = 0.38, nextBallNumber = 4))
-        assertEquals("Cue ball stop", ChosenStopWording.loupeBadge(simple = false, distanceToNextMeters = null, nextBallNumber = null))
+        assertEquals("Cue ball stop", ChosenStopWording.loupeBadge(simple = true, distanceToNextMeters = 0.38, nextBallNumber = 4, units = UnitSystem.METRIC))
+        assertEquals("38 cm to #4", ChosenStopWording.loupeBadge(simple = false, distanceToNextMeters = 0.38, nextBallNumber = 4, units = UnitSystem.METRIC))
+        assertEquals("Cue ball stop", ChosenStopWording.loupeBadge(simple = false, distanceToNextMeters = null, nextBallNumber = null, units = UnitSystem.METRIC))
     }
 
     @Test
     fun theHandleStateIsThePlannersUntilAStrokeIsApplied() {
-        assertEquals("Planned by Runout", ChosenStopWording.handleStateDescription(null))
-        assertEquals("Planned by Runout", ChosenStopWording.handleStateDescription(notReached(Vec2(0.82, 1.0))))
-        assertEquals("Your spot, stops 4 cm away", ChosenStopWording.handleStateDescription(chosenStopResult()))
+        assertEquals("Planned by Runout", ChosenStopWording.handleStateDescription(null, units = UnitSystem.METRIC))
+        assertEquals("Planned by Runout", ChosenStopWording.handleStateDescription(notReached(Vec2(0.82, 1.0)), units = UnitSystem.METRIC))
+        assertEquals("Your spot, stops 4 centimetres away", ChosenStopWording.handleStateDescription(chosenStopResult(), units = UnitSystem.METRIC))
+    }
+
+    // ---- Imperial ----------------------------------------------------------------------------------------------
+
+    private val imperial = UnitSystem.IMPERIAL
+
+    @Test
+    fun withImperialSetTheSimpleWordsNameInchesAndFeet() {
+        assertEquals(
+            "To stop here: a touch softer with a little more draw (speed 6.25), off the right long cushion, then the foot cushion. " +
+                "Lands about 1.6 in away.",
+            ChosenStopWording.strokeSentence(chosenStopResult(), imperial),
+        )
+        assertEquals("Stops about 1.6 in from your spot", ChosenStopWording.stepBarLine(chosenStopResult(), simple = true, units = imperial))
+        assertEquals(
+            "No stroke stops there. Closest: 7.1 in short.",
+            ChosenStopWording.notReachedMessage(notReached(Vec2(0.82, 1.0)), imperial),
+        )
+    }
+
+    @Test
+    fun withImperialSetTheProFiguresAreInchesAndFeetPerSecond() {
+        assertEquals("Stops 1.6 in from your spot", ChosenStopWording.proTitle(0.04, imperial))
+        assertEquals("Stops under 0.4 in from your spot", ChosenStopWording.proTitle(0.004, imperial))
+        assertEquals(
+            "Speed 6.25 · 4.7 ft/s · tip side 0.00 R, height −0.30 R",
+            ChosenStopWording.proStrokeLine(stopCandidate(), 1.43, imperial),
+        )
+        assertEquals(
+            "Next ball #4: 16 in away, 15° cut, 94 % (plan: 33 in, 32°, 86 %)",
+            ChosenStopWording.nextBallLine(chosenStopResult(), simple = false, units = imperial),
+        )
+        assertEquals("1.6 in off · make 88 %", ChosenStopWording.wayOutcome(stopCandidate(), imperial))
+        assertEquals("under 0.4 in off · make 88 %", ChosenStopWording.wayOutcome(stopCandidate(miss = 0.003), imperial))
+        assertEquals("15 in to #4", ChosenStopWording.loupeBadge(simple = false, distanceToNextMeters = 0.38, nextBallNumber = 4, units = imperial))
+        assertEquals("Stops 1.6 in from your spot · 2 cushions", ChosenStopWording.stepBarLine(chosenStopResult(), simple = false, units = imperial))
+    }
+
+    @Test
+    fun withImperialSetWhatAScreenReaderSpeaksUsesWordsNotAbbreviations() {
+        assertEquals("Your spot, stops 1.6 inches away", ChosenStopWording.handleStateDescription(chosenStopResult(), imperial))
+        assertEquals(
+            "Stops 1.6 inches from your spot. Speed 6.25 · 4.7 feet per second · tip side 0.00 R, height −0.30 R. " +
+                "Route: off the right long cushion, then the foot cushion. " +
+                "Next ball #4: 16 inches away, 15° cut, 94 % (plan: 33 inches, 32°, 86 %).",
+            ChosenStopWording.announcement(chosenStopResult(), simple = false, units = imperial),
+        )
+        assertEquals(
+            "No stroke stops there. Closest: 7.1 inches short. The plan is unchanged.",
+            ChosenStopWording.announcement(notReached(Vec2(0.82, 1.0)), simple = true, units = imperial),
+        )
+    }
+
+    @Test
+    fun withImperialSetNoLineNamesAMetricUnit() {
+        val metricUnit = Regex("""(\bm/s\b|\bcm\b|\bmm\b|\d m\b|metre)""")
+        val texts = listOf(
+            ChosenStopWording.strokeSentence(chosenStopResult(), imperial),
+            ChosenStopWording.stepBarLine(chosenStopResult(), simple = true, units = imperial),
+            ChosenStopWording.stepBarLine(chosenStopResult(), simple = false, units = imperial),
+            ChosenStopWording.announcement(chosenStopResult(), simple = true, units = imperial),
+            ChosenStopWording.announcement(chosenStopResult(), simple = false, units = imperial),
+            ChosenStopWording.proStrokeLine(stopCandidate(), 1.43, imperial),
+            ChosenStopWording.nextBallLine(chosenStopResult(), simple = false, units = imperial).orEmpty(),
+            ChosenStopWording.handleStateDescription(chosenStopResult(), imperial),
+        ) + ChosenStopWording.notReachedLines(notReached(Vec2(0.82, 1.0)), simple = false, units = imperial)
+        for (text in texts) assertFalse(metricUnit.containsMatchIn(text), text)
     }
 }

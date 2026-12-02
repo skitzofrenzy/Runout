@@ -343,6 +343,45 @@ class VisionPipelineTest {
     }
 
     @Test
+    fun aDetectionWithNoFreeNumberKeepsItsBestColourNumberAndIsFlaggedForReview() {
+        val homography = topDownHomography()
+        val camera = headEndCameraPosition
+        fun pixelFor(x: Double, y: Double) = homography.ballCenterMetersToImage(Vec2(x, y), r, camera)
+
+        // Sixteen balls take every number; a seventeenth red one has none left of its own.
+        val sixteen = (0..15).map { n ->
+            val color = BallSetProfile.standardPool().colorForBall(n)
+            candidate(
+                id = n + 1,
+                color = color,
+                whiteFraction = if (n in 9..15) 0.55 else if (n == 0) 0.95 else 0.05,
+                centerPx = pixelFor(0.2 + 0.15 * (n % 8), 0.25 + 0.30 * (n / 8)),
+            )
+        }
+        val extra = candidate(
+            id = 99,
+            color = BallPaletteColor.RED,
+            whiteFraction = 0.05,
+            centerPx = pixelFor(1.9, 0.9),
+        )
+        val result = BallIdentificationAndAssignment.rectifyAndIdentifyBalls(
+            candidates = sixteen + extra,
+            homography = homography,
+            table = table,
+            cameraPositionMeters = camera,
+        )
+
+        assertEquals(17, result.identifiedBalls.size, "no detection is dropped for lack of a free number")
+        val shared = result.identifiedBalls.first { it.candidateId == 99 }
+        assertTrue(shared.needsUserReview)
+        assertEquals(
+            2,
+            result.identifiedBalls.count { it.ball.number == shared.ball.number },
+            "the extra ball shares the number it fits best",
+        )
+    }
+
+    @Test
     fun overlappingDetectionsArePushedApartClampedAndReportedFrozen() {
         val homography = topDownHomography()
         val camera = headEndCameraPosition

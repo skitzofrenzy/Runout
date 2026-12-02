@@ -209,8 +209,14 @@ class CoreFeaturesComposeUiTest {
         assertTrue(fullscreenToggled)
     }
 
-    @Test
-    fun photoReviewRemoveClearAllAndUndoFlowWorksEndToEnd() {
+    /** The photo review's balls are laid out away from the main thread: waits until the table view shows them. */
+    private fun waitForTheBallTable() {
+        composeRule.waitUntil(timeoutMillis = 60_000L) {
+            composeRule.onAllNodes(hasText("Your table (", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun showPhotoReviewOfTheFirstSample() {
         composeRule.setContent {
             MaterialTheme(colorScheme = RunoutDarkColorScheme) {
                 PhotoCaptureAndConfirmScreen(
@@ -220,33 +226,32 @@ class CoreFeaturesComposeUiTest {
                 )
             }
         }
-
         composeRule.onNodeWithText("No table nearby? Try a built-in sample photo")
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
-
         composeRule.onNodeWithText("9-ft 9-Ball (Foot-End Angled)")
             .performScrollTo()
             .performClick()
-        composeRule.waitForIdle()
+        waitForTheBallTable()
+    }
 
-        // Step 2: Review Table -> Clear Balls -> Undo within the 5-second window restores balls cleanly
-        composeRule.mainClock.autoAdvance = false
-        composeRule.onNodeWithText("Clear Balls")
-            .performScrollTo()
-            .performClick()
-        composeRule.mainClock.advanceTimeBy(300L)
-        composeRule.waitForIdle()
+    @Test
+    fun photoReviewClearAllAndUndoFlowWorksEndToEnd() {
+        showPhotoReviewOfTheFirstSample()
 
-        composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
-        composeRule.mainClock.advanceTimeBy(300L)
-        composeRule.mainClock.autoAdvance = true
+        // Step 2: Clear balls takes every ball off, and Undo in the history bar puts them back.
+        composeRule.onNodeWithTag(PHOTO_UNDO_TAG).assertIsNotEnabled()
+        composeRule.onNodeWithText(CLEAR_BALLS_TEXT).performScrollTo().performClick()
         composeRule.waitForIdle()
+        composeRule.onNode(hasText("Cleared", substring = true)).assertExists()
+        composeRule.onNodeWithText("Your table (0 balls)").assertExists()
 
+        composeRule.onNodeWithTag(PHOTO_UNDO_TAG).performScrollTo().assertIsEnabled().performClick()
+        composeRule.waitForIdle()
         assertTrue(
-            "Undo banner should dismiss immediately after restoring balls",
-            composeRule.onAllNodesWithText("Undo").fetchSemanticsNodes().isEmpty(),
+            "Undo puts the cleared balls back",
+            composeRule.onAllNodesWithText("Your table (0 balls)").fetchSemanticsNodes().isEmpty(),
         )
 
         // Advance to Step 3: Confirm Game
@@ -259,42 +264,22 @@ class CoreFeaturesComposeUiTest {
     }
 
     @Test
-    fun photoReviewUndoBannerAutoDismissesAfterFiveSeconds() {
-        composeRule.setContent {
-            MaterialTheme(colorScheme = RunoutDarkColorScheme) {
-                PhotoCaptureAndConfirmScreen(
-                    ballSet = BallSetProfile.standardPool(),
-                    lastPlayedGameType = GameType.NINE_BALL,
-                    onConfirmScannedLayout = { _, _, _, _ -> },
-                )
-            }
-        }
-
-        composeRule.onNodeWithText("No table nearby? Try a built-in sample photo")
-            .performScrollTo()
-            .performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("9-ft 9-Ball (Foot-End Angled)")
-            .performScrollTo()
-            .performClick()
-        composeRule.waitForIdle()
+    fun photoReviewUndoStaysAvailableAndNoTimedBannerAppears() {
+        showPhotoReviewOfTheFirstSample()
 
         composeRule.mainClock.autoAdvance = false
-        composeRule.onNodeWithText("Clear Balls")
-            .performScrollTo()
-            .performClick()
+        composeRule.onNodeWithText(CLEAR_BALLS_TEXT).performScrollTo().performClick()
         composeRule.mainClock.advanceTimeBy(300L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Undo").assertIsDisplayed()
-
-        // After the 5-second undo window elapses, the banner auto-dismisses.
-        composeRule.mainClock.advanceTimeBy(BALL_REMOVAL_UNDO_TIMEOUT_MS + 400L)
+        // Undo is the history bar's, not a banner that goes away: it is still there after the old five-second window.
+        composeRule.mainClock.advanceTimeBy(6_400L)
         composeRule.mainClock.autoAdvance = true
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(PHOTO_UNDO_TAG).performScrollTo().assertIsEnabled()
         assertTrue(
-            "Undo banner should auto-dismiss after the 5-second timeout",
-            composeRule.onAllNodesWithText("Undo").fetchSemanticsNodes().isEmpty(),
+            "The removal banner is gone",
+            composeRule.onAllNodesWithText("recent removals available to undo", substring = true).fetchSemanticsNodes().isEmpty(),
         )
     }
 
@@ -693,6 +678,9 @@ class CoreFeaturesComposeUiTest {
         waitForNoText("Did it drop?")
         waitForText("Shot 2 · ", substring = true)
         assertEquals(0, runBlocking { storage.shotHistory.count() })
+        // Only the fact that a shot was skipped is kept, as a count; Cancel counted nothing.
+        composeRule.waitUntil(timeoutMillis = 60_000L) { runBlocking { storage.ratingState.skippedShots() } == 1 }
+        assertEquals(1, runBlocking { storage.ratingState.skippedShots() })
     }
 
     /** Opens the built-in sample photo on the scan screen that the sheet's Take a photo opened. */

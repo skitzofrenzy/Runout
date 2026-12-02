@@ -166,7 +166,7 @@ class TableSessionTest {
         assertSnooker(session, "start")
 
         session = session.moveBall(
-            ballNumber = 0,
+            ballId = 0,
             position = Vec2(session.table.lengthMeters * 0.4, session.table.widthMeters * 0.4),
         )
         assertSnooker(session, "move a ball")

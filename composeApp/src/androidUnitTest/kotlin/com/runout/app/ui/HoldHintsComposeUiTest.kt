@@ -96,7 +96,7 @@ class HoldHintsComposeUiTest {
     private fun showCanvas(
         pathChipPosition: PathChipPosition = PathChipPosition.Default,
         onMoveBall: ((Int, Vec2) -> Unit)? = null,
-        onSelectPocket: ((PocketId) -> Unit)? = null,
+        onSelectPocket: ((PocketId, androidx.compose.ui.geometry.Offset) -> Unit)? = null,
         pockets: List<PocketId> = emptyList(),
         onToggleFullscreen: (() -> Unit)? = null,
     ) {

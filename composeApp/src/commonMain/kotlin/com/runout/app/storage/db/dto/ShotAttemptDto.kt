@@ -19,6 +19,15 @@ import kotlinx.serialization.Serializable
  * The version [ShotAttemptDto] is written as. Version 2 adds the outcome's `foul`; the change is additive, so a version 1
  * payload (no `foul` key) still decodes, as a shot with no foul, and an older build reading a version 2 payload ignores
  * the key. The payload is JSON in an existing column, so no database migration goes with it.
+ *
+ * `cueBallPlaced` and `rackId` ([ShotAttemptDto]) are written only when the record has them, so a record written before
+ * they existed is unchanged and reads with both unknown (`null`). Neither changes how an older field is read, so they
+ * need no version of their own.
+ *
+ * A ball's `id` ([BallSpotDto.id]) and the planned target's `targetBallId` ([PlannedShotDto.targetBallId]) tell two balls
+ * of one printed number apart. They are written only where they differ from the number, so a record of a table where
+ * every number appears once is the same as before, and a record without them reads with ids equal to numbers. No
+ * reader gates on the version, so they need none of their own.
  */
 internal const val SHOT_ATTEMPT_SCHEMA_VERSION: Int = 2
 
@@ -44,6 +53,8 @@ data class ShotAttemptDto(
     val source: String,
     val aimErrorStdRadAtTime: Double,
     val speedAccuracySlopeAtTime: Double,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val cueBallPlaced: Boolean? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val rackId: String? = null,
 ) {
     /** The record this payload holds; throws when the game, pocket preset or source is not one this build knows. */
     fun toDomain(): ShotAttemptRecord = ShotAttemptRecord(
@@ -60,6 +71,8 @@ data class ShotAttemptDto(
         source = UpdateSource.valueOf(source),
         aimErrorStdRadAtTime = aimErrorStdRadAtTime,
         speedAccuracySlopeAtTime = speedAccuracySlopeAtTime,
+        cueBallPlaced = cueBallPlaced,
+        rackId = rackId,
     )
 
     companion object {
@@ -78,20 +91,25 @@ data class ShotAttemptDto(
             source = r.source.name,
             aimErrorStdRadAtTime = r.aimErrorStdRadAtTime,
             speedAccuracySlopeAtTime = r.speedAccuracySlopeAtTime,
+            cueBallPlaced = r.cueBallPlaced,
+            rackId = r.rackId,
         )
     }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class BallSpotDto(
     val number: Int,
     val x: Double,
     val y: Double,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val id: Int? = null,
 ) {
-    fun toDomain(): BallSpot = BallSpot(number = number, x = x, y = y)
+    fun toDomain(): BallSpot = BallSpot(number = number, x = x, y = y, id = id ?: number)
 
     companion object {
-        fun fromDomain(s: BallSpot): BallSpotDto = BallSpotDto(number = s.number, x = s.x, y = s.y)
+        fun fromDomain(s: BallSpot): BallSpotDto =
+            BallSpotDto(number = s.number, x = s.x, y = s.y, id = s.id.takeIf { it != s.number })
     }
 }
 
@@ -99,13 +117,15 @@ data class BallSpotDto(
 data class LayoutSnapshotDto(
     val balls: List<BallSpotDto>,
 ) {
-    fun toDomain(): LayoutSnapshot = LayoutSnapshot(balls.map { it.toDomain() })
+    /** The snapshot; a record that holds one number twice without ids reads with distinct ids (the first keeps it). */
+    fun toDomain(): LayoutSnapshot = LayoutSnapshot(balls.map { it.toDomain() }).withDistinctIds()
 
     companion object {
         fun fromDomain(l: LayoutSnapshot): LayoutSnapshotDto = LayoutSnapshotDto(l.balls.map { BallSpotDto.fromDomain(it) })
     }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class PlannedShotDto(
     val targetBall: Int,
@@ -119,6 +139,7 @@ data class PlannedShotDto(
     val plannedMakeProbability: Double,
     val plannedPositionProbability: Double? = null,
     val plannedCueRest: BallSpotDto? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val targetBallId: Int? = null,
 ) {
     fun toDomain(): PlannedShotSnapshot = PlannedShotSnapshot(
         targetBall = targetBall,
@@ -132,6 +153,7 @@ data class PlannedShotDto(
         plannedMakeProbability = plannedMakeProbability,
         plannedPositionProbability = plannedPositionProbability,
         plannedCueRest = plannedCueRest?.toDomain(),
+        targetBallId = targetBallId ?: targetBall,
     )
 
     companion object {
@@ -147,6 +169,7 @@ data class PlannedShotDto(
             plannedMakeProbability = p.plannedMakeProbability,
             plannedPositionProbability = p.plannedPositionProbability,
             plannedCueRest = p.plannedCueRest?.let { BallSpotDto.fromDomain(it) },
+            targetBallId = p.targetBallId.takeIf { it != p.targetBall },
         )
     }
 }

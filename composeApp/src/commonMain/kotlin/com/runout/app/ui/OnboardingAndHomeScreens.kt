@@ -238,21 +238,21 @@ fun OnboardingFlowScreen(
 
                         Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Card)) {
                             ExperienceChoiceCard(
-                                title = "New to Pool",
+                                title = ExperienceLevel.BEGINNER.skillLevelName,
                                 badge = "Simple Mode",
                                 description = "Plain-English shot advice, 8-Ball starter guides, and tap-to-explain pool terms.",
                                 selected = selectedLevel == ExperienceLevel.BEGINNER,
                                 onClick = { selectedLevel = ExperienceLevel.BEGINNER },
                             )
                             ExperienceChoiceCard(
-                                title = "Casual / League Player",
+                                title = ExperienceLevel.INTERMEDIATE.skillLevelName,
                                 badge = "Recommended",
                                 description = "Balanced Simple Mode with 3-ball shape plans, speed ratings (1–10), and optional spin.",
                                 selected = selectedLevel == ExperienceLevel.INTERMEDIATE,
                                 onClick = { selectedLevel = ExperienceLevel.INTERMEDIATE },
                             )
                             ExperienceChoiceCard(
-                                title = "Advanced / Competitive",
+                                title = ExperienceLevel.ADVANCED.skillLevelName,
                                 badge = "Pro Mode",
                                 description = "Starts in Pro Mode with 2D English control, heat zones, landing clouds, and deep run-outs.",
                                 selected = selectedLevel == ExperienceLevel.ADVANCED,

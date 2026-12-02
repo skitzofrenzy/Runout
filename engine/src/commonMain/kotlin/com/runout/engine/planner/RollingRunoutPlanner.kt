@@ -7,6 +7,7 @@ import com.runout.engine.model.GameType
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.PocketId
 import com.runout.engine.model.TableLayout
+import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.PostShotTableSimulation
 import com.runout.engine.physics.TipOffset
 import com.runout.engine.rules.LegalShotRules
@@ -20,17 +21,20 @@ import kotlin.math.roundToInt
  * @property tip Cue-tip contact point.
  * @property speedUnits Stroke speed on the 20-point `0.5..10.0` scale.
  * @property pocketId Pocket the object ball is aimed at.
- * @property targetBallNumber Object ball to pot (only meaningful where the rules allow a choice).
+ * @property targetBallNumber Object ball to pot (only meaningful where the rules allow a choice): its printed number.
+ * @property targetBallId [com.runout.engine.model.Ball.id] of that ball, which tells it from another ball of the same
+ *   number. When set the planner pins this ball; when `null` it pins a ball printed [targetBallNumber].
  */
 data class StepOverride(
     val tip: TipOffset? = null,
     val speedUnits: Double? = null,
     val pocketId: PocketId? = null,
     val targetBallNumber: Int? = null,
+    val targetBallId: Int? = null,
 ) {
     /** True when no choice is overridden. */
     val isEmpty: Boolean
-        get() = tip == null && speedUnits == null && pocketId == null && targetBallNumber == null
+        get() = tip == null && speedUnits == null && pocketId == null && targetBallNumber == null && targetBallId == null
 
     companion object {
         /** An override that pins every choice of [step], so re-planning reproduces that shot. */
@@ -39,6 +43,7 @@ data class StepOverride(
             speedUnits = step.recommendedSpeedUnits,
             pocketId = step.pocketId,
             targetBallNumber = step.targetBall.number,
+            targetBallId = step.targetBall.id,
         )
     }
 }
@@ -1022,6 +1027,135 @@ object RollingRunoutPlanner {
     ) ?: state
 
     // ---------------------------------------------------------------------------------------------
+    // Other shots at the focus
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * The direct pots the player may play instead of the focused step, at once and without a search: every legal ball
+     * at the focus ([GameRulesState.legalTargetBalls]: the player's group, or the 8 once it is cleared, in 8-ball; the
+     * lowest ball in 9-ball and 10-ball) into [pocketId], or into any pocket when it is `null`, whose make probability is
+     * above `0`. The make probability here is the stroke-free one the planner gives a next shot
+     * ([CandidateShot.makeProbability]); [evaluateCandidate] replaces it with that of the planner's stroke. Sorted by it,
+     * best first; the planner's own pick at the focus ([RollingPlanState.defaultFocusStep]) and the focused step are
+     * marked (at a focus with an override the pick is only known once [withDefaultFocusStep] has worked it out). Empty
+     * when the rack is complete.
+     */
+    fun quickCandidateShots(state: RollingPlanState, pocketId: PocketId? = null): List<CandidateShot> {
+        if (state.isRackComplete) return emptyList()
+        val layout = state.focusLayout
+        val cue = layout.cueBall() ?: return emptyList()
+        val windows = PocketEntry.Cache.shared(layout.table)
+        val planChoice = state.defaultFocusStep
+        val onTable = state.focusStep
+        val pockets = layout.table.pockets.filter { pocketId == null || it.id == pocketId }
+        val result = ArrayList<CandidateShot>()
+        for (target in state.focusRules.legalTargetBalls(layout)) {
+            for (pocket in pockets) {
+                val aim = MultiShotPlanner.playableAim(layout, cue, target, pocket, windows) ?: continue
+                val make = HeatZoneGenerator.shotQuality(aim, pocket, state.profile.aimErrorStdRad, layout.balls, windows)
+                if (make <= 0.0) continue
+                result += CandidateShot(
+                    targetBallNumber = target.number,
+                    pocketId = pocket.id,
+                    makeProbability = make,
+                    positionChance = null,
+                    isPlanChoice = planChoice != null && planChoice.isPair(target.id, pocket.id),
+                    isOnTable = onTable != null && onTable.isPair(target.id, pocket.id),
+                    targetBallId = target.id,
+                )
+            }
+        }
+        return result.sortedWith(
+            compareByDescending<CandidateShot> { it.makeProbability }
+                .thenBy { it.targetBallNumber }
+                .thenBy { it.targetBallId }
+                .thenBy { it.pocketId.ordinal },
+        )
+    }
+
+    /**
+     * [candidate] (from [quickCandidateShots]) with the planner's stroke for it: a one-shot search from the focus with
+     * the candidate's ball and pocket pinned ([MultiShotPlanner.planRunoutWithStatus], `horizonShots = 1`, so its score
+     * weighs the leave by the best pot after it). For the focused step's own ball and pocket the step's stroke is pinned
+     * too, and for the planner's own pick at an edited focus the pick's stroke, so their figures are exactly those of the
+     * step shown. The result has the stroke's make probability, its position chance, the search's score and the step;
+     * a candidate with no stroke that plays as planned is returned with [CandidateShot.step] `null` and its quick make
+     * probability (unless it is the focused step itself, whose forced stroke is evaluated as it is shown). `null` when
+     * [shouldStop] fired.
+     */
+    fun evaluateCandidate(
+        state: RollingPlanState,
+        candidate: CandidateShot,
+        shouldStop: () -> Boolean = { false },
+    ): CandidateShot? {
+        val ball = candidate.targetBallId
+        val pocket = candidate.pocketId
+        val focus = state.focusStep
+        val pick = state.defaultFocusStep
+        val pinned = when {
+            focus != null && focus.isPair(ball, pocket) -> StepOverride.of(focus)
+            pick != null && pick.isPair(ball, pocket) -> StepOverride.of(pick)
+            else -> StepOverride(pocketId = pocket, targetBallNumber = candidate.targetBallNumber, targetBallId = ball)
+        }
+        fun run(allowNonPotting: Boolean): RunoutSearchResult = MultiShotPlanner.planRunoutWithStatus(
+            layout = state.focusLayout,
+            rulesState = state.focusRules,
+            playerProfile = state.profile,
+            horizonShots = 1,
+            customFirstShotTip = pinned.tip,
+            customFirstShotSpeedUnits = pinned.speedUnits,
+            customFirstShotTargetBallId = ball,
+            customFirstShotPocketId = pocket,
+            allowHighScratchFirstShot = allowNonPotting,
+            firstStepNumber = state.focusIndex + 1,
+            shouldStop = shouldStop,
+        )
+        var found = run(allowNonPotting = false)
+        if (found.stopped) return null
+        if (found.plans.isEmpty() && candidate.isOnTable) {
+            found = run(allowNonPotting = true)
+            if (found.stopped) return null
+        }
+        val plan = found.plans.firstOrNull() ?: return candidate.copy(step = null, score = null)
+        val step = plan.steps.first()
+        return candidate.copy(
+            makeProbability = step.uncertainty.makeProbability,
+            positionChance = step.positionChance,
+            score = plan.expectedValueScore,
+            step = step,
+        )
+    }
+
+    /**
+     * The other shots at the focus with the planner's figures: [quickCandidateShots] into [pocketId] (or any pocket),
+     * each through [evaluateCandidate], keeping those whose stroke pots with a make probability above `0`. Sorted by the
+     * planner's score, best first, with the planner's own pick and the focused step marked. `null` when [shouldStop]
+     * fired; nothing partial is returned. Costs one one-shot search per candidate (of one ball and pocket each); a caller
+     * that wants the rows to fill in one by one calls [quickCandidateShots] and then [evaluateCandidate] itself.
+     */
+    fun candidateShots(
+        state: RollingPlanState,
+        pocketId: PocketId? = null,
+        shouldStop: () -> Boolean = { false },
+    ): List<CandidateShot>? {
+        val evaluated = ArrayList<CandidateShot>()
+        for (candidate in quickCandidateShots(state, pocketId)) {
+            if (shouldStop()) return null
+            val full = evaluateCandidate(state, candidate, shouldStop) ?: return null
+            if (full.step != null && full.makeProbability > 0.0) evaluated += full
+        }
+        return evaluated.sortedWith(
+            compareByDescending<CandidateShot> { it.score ?: 0.0 }
+                .thenBy { it.targetBallNumber }
+                .thenBy { it.targetBallId }
+                .thenBy { it.pocketId.ordinal },
+        )
+    }
+
+    private fun PlannedShotStep.isPair(ballId: Int, pocket: PocketId): Boolean =
+        targetBall.id == ballId && pocketId == pocket
+
+    // ---------------------------------------------------------------------------------------------
     // Internals
     // ---------------------------------------------------------------------------------------------
 
@@ -1103,7 +1237,7 @@ object RollingRunoutPlanner {
         val prevSeam = previousSteps[prefixLen - 1]
         val afterPrev = nextTableAfter(prevSeam, rulesBeforePrevLast, gameType) ?: return fresh
 
-        if (freshSeam.targetBall.number != prevSeam.targetBall.number ||
+        if (freshSeam.targetBall.id != prevSeam.targetBall.id ||
             freshSeam.pocketId != prevSeam.pocketId ||
             afterFresh.rules != afterPrev.rules ||
             !sameTable(afterFresh.layout, afterPrev.layout)
@@ -1145,9 +1279,10 @@ object RollingRunoutPlanner {
 
     private fun sameTable(a: TableLayout, b: TableLayout): Boolean {
         if (a.table != b.table || a.balls.size != b.balls.size) return false
-        val byNumber = b.balls.associateBy { it.number }
+        val byId = b.balls.associateBy { it.id }
         for (ball in a.balls) {
-            val other = byNumber[ball.number] ?: return false
+            val other = byId[ball.id] ?: return false
+            if (ball.number != other.number) return false
             if (ball.radiusMeters != other.radiusMeters) return false
             if (ball.position.distanceTo(other.position) > TABLE_MATCH_TOLERANCE_METERS) return false
         }
@@ -1156,8 +1291,8 @@ object RollingRunoutPlanner {
 
     private fun stepMatchesTable(step: PlannedShotStep, layout: TableLayout, rules: GameRulesState): Boolean {
         val cue = layout.cueBall() ?: return false
-        val target = layout.ballByNumber(step.targetBall.number) ?: return false
-        if (rules.legalTargetBalls(layout).none { it.number == step.targetBall.number }) return false
+        val target = layout.ballById(step.targetBall.id) ?: return false
+        if (rules.legalTargetBalls(layout).none { it.id == step.targetBall.id }) return false
         if (cue.position.distanceTo(step.compensatedAim.geometricAim.cueBallPos) > TABLE_MATCH_TOLERANCE_METERS) {
             return false
         }
@@ -1396,6 +1531,7 @@ object RollingRunoutPlanner {
                 customFirstShotTip = override?.tip,
                 customFirstShotSpeedUnits = override?.speedUnits,
                 customFirstShotTargetBallNumber = override?.targetBallNumber,
+                customFirstShotTargetBallId = override?.targetBallId,
                 customFirstShotPocketId = override?.pocketId,
                 allowHighScratchFirstShot = allowNonPotting,
                 shouldStop = shouldStop,
@@ -1527,12 +1663,12 @@ object RollingRunoutPlanner {
         val first = chosen?.steps?.firstOrNull() ?: return emptyList()
         return candidates.filter { plan ->
             val other = plan.steps.firstOrNull()
-            other != null && (other.targetBall.number != first.targetBall.number || other.pocketId != first.pocketId)
+            other != null && (other.targetBall.id != first.targetBall.id || other.pocketId != first.pocketId)
         }
     }
 
     private fun sameChoice(a: PlannedShotStep, b: PlannedShotStep): Boolean =
-        a.targetBall.number == b.targetBall.number &&
+        a.targetBall.id == b.targetBall.id &&
             a.pocketId == b.pocketId &&
             a.recommendedTip == b.recommendedTip &&
             a.recommendedSpeedUnits == b.recommendedSpeedUnits
@@ -1559,7 +1695,7 @@ object RollingRunoutPlanner {
             val old = before[index]
             val new = after[index]
             when {
-                old.targetBall.number != new.targetBall.number || old.pocketId != new.pocketId ->
+                old.targetBall.id != new.targetBall.id || old.pocketId != new.pocketId ->
                     route += new.stepNumber
                 !sameChoice(old, new) -> stroke += new.stepNumber
             }
@@ -1580,6 +1716,32 @@ object RollingRunoutPlanner {
         )
     }
 }
+
+/**
+ * A direct pot the player may play at the focus instead of the planned shot ([RollingRunoutPlanner.quickCandidateShots],
+ * [RollingRunoutPlanner.evaluateCandidate]).
+ *
+ * [makeProbability] is, until the candidate is evaluated ([step] `null`), the stroke-free make probability the planner
+ * gives a next shot ([HeatZoneGenerator.shotQuality] at the player's aim error), and once it is, the make probability of
+ * the planner's stroke ([PlannedShotStep.uncertainty]). [positionChance] is that stroke's
+ * [PlannedShotStep.positionChance], `null` until evaluated and on the rack's last ball. [score] is the planner's score
+ * of the candidate's one-shot plan ([RunoutPlan.expectedValueScore]), `null` until evaluated. [isPlanChoice] marks the
+ * planner's own pick at the focus, [isOnTable] the ball and pocket of the focused step (the two differ after an edit).
+ * Pin a candidate with `StepOverride(pocketId = pocketId, targetBallNumber = targetBallNumber, targetBallId =
+ * targetBallId)` through [RollingRunoutPlanner.setOverride]. [targetBallId] is the ball's
+ * [com.runout.engine.model.Ball.id] (equal to [targetBallNumber] unless that number is on the table twice).
+ */
+data class CandidateShot(
+    val targetBallNumber: Int,
+    val pocketId: PocketId,
+    val makeProbability: Double,
+    val positionChance: Double?,
+    val isPlanChoice: Boolean,
+    val isOnTable: Boolean,
+    val score: Double? = null,
+    val step: PlannedShotStep? = null,
+    val targetBallId: Int = targetBallNumber,
+)
 
 /** The kind of an [AdvanceRefusal]. [isFoul] is true when what the step does is a foul (ball in hand to the opponent). */
 enum class AdvanceRefusalKind(val isFoul: Boolean) {

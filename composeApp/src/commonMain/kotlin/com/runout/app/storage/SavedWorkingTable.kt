@@ -28,29 +28,40 @@ import kotlinx.serialization.Serializable
  * stored here; the caller checks that it still exists.
  * @property planLength The plan length set for this table when it differs from the one the person's defaults give,
  * or `null` to use the default.
+ * @property rackId The random identifier of the rack under way (see [com.runout.app.planning.TableSession.rackId]), or
+ * `null` when no shot has been recorded from this start yet. It is kept so a rack carries on after the app was closed.
  */
 internal data class SavedWorkingTable(
     val layout: TableLayout,
     val rules: GameRulesState,
     val activeProfileId: String? = null,
     val planLength: PlanningHorizonOption? = null,
+    val rackId: String? = null,
 )
 
 /** The version of the stored working table. A stored value of any other version is dropped, never half read. */
 internal const val SAVED_WORKING_TABLE_VERSION: Int = 1
 
+/**
+ * One stored ball. [id] is the ball's [Ball.id], written only when it differs from [number] (a second ball of a number),
+ * so a table where every number appears once is stored exactly as before ids existed; a payload without it reads with
+ * the id equal to the number.
+ */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 internal data class WorkingBallDto(
     val number: Int,
     val x: Double,
     val y: Double,
     val radiusMeters: Double,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val id: Int? = null,
 )
 
 /**
  * The versioned JSON of a [SavedWorkingTable]. Only ball numbers, positions in metres, the table's physical
  * parameters, enum names and the id of a saved table are written: no photo, name of a person or free text beyond the
- * table's own display name. Enums travel by name, like every other stored payload.
+ * table's own display name. Enums travel by name, like every other stored payload. The `rackId` is written only when a
+ * rack is under way, so a table stored before racks existed reads with none and the version stays 1.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -62,10 +73,12 @@ internal data class SavedWorkingTableDto(
     val eightBallGroup: String,
     val activeProfileId: String? = null,
     val planLength: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val rackId: String? = null,
 ) {
     /**
      * The working table this payload holds, or `null` when it is of another version, names a game, group or plan
-     * length this build does not know, or holds a number that cannot describe a table.
+     * length this build does not know, or holds a number that cannot describe a table: a ball number outside `0..15`,
+     * two balls with one id, or two cue balls. Two object balls may share a printed number when their ids differ.
      */
     fun toDomainOrNull(): SavedWorkingTable? {
         if (v != SAVED_WORKING_TABLE_VERSION) return null
@@ -78,18 +91,20 @@ internal data class SavedWorkingTableDto(
         }
         val spec = table.toDomain()
         if (!spec.hasUsableSize()) return null
-        if (balls.map { it.number }.toSet().size != balls.size) return null
+        if (balls.map { it.id ?: it.number }.toSet().size != balls.size) return null
+        if (balls.count { it.number == 0 } > 1) return null
         val restored = balls.map { ball ->
             if (ball.number !in BALL_NUMBERS) return null
             if (!ball.x.isFinite() || !ball.y.isFinite()) return null
             if (!ball.radiusMeters.isFinite() || ball.radiusMeters <= 0.0) return null
-            Ball(ball.number, Vec2(ball.x, ball.y), radiusMeters = ball.radiusMeters)
+            Ball(ball.number, Vec2(ball.x, ball.y), radiusMeters = ball.radiusMeters, id = ball.id ?: ball.number)
         }
         return SavedWorkingTable(
             layout = TableLayout(spec, restored),
             rules = GameRulesState(game, group),
             activeProfileId = activeProfileId,
             planLength = length,
+            rackId = rackId,
         )
     }
 
@@ -99,11 +114,14 @@ internal data class SavedWorkingTableDto(
         fun fromDomain(saved: SavedWorkingTable): SavedWorkingTableDto = SavedWorkingTableDto(
             v = SAVED_WORKING_TABLE_VERSION,
             table = TableSpecDto.fromDomain(saved.layout.table),
-            balls = saved.layout.balls.map { WorkingBallDto(it.number, it.position.x, it.position.y, it.radiusMeters) },
+            balls = saved.layout.balls.map {
+                WorkingBallDto(it.number, it.position.x, it.position.y, it.radiusMeters, id = it.id.takeIf { id -> id != it.number })
+            },
             gameType = saved.rules.gameType.name,
             eightBallGroup = saved.rules.eightBallGroup.name,
             activeProfileId = saved.activeProfileId,
             planLength = saved.planLength?.name,
+            rackId = saved.rackId,
         )
     }
 }

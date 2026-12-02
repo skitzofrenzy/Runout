@@ -2,6 +2,7 @@ package com.runout.app.planning
 
 import com.runout.app.ui.AppDisplayMode
 import com.runout.app.ui.SampleLayouts
+import com.runout.app.ui.UnitSystem
 import com.runout.app.ui.cueRestFact
 import com.runout.app.ui.shotRecordedMessage
 import com.runout.engine.math.Vec2
@@ -269,15 +270,15 @@ class TableUpdateSessionTest {
     @Test
     fun theSnackbarSaysShotRecordedAndProAddsTheCueBallFact() {
         val past = CueRestComparison(0.24, CueRestSide.PAST)
-        assertEquals("Shot recorded", shotRecordedMessage(AppDisplayMode.SIMPLE, past))
-        assertEquals("Shot recorded · cue ball 24 cm past the plan", shotRecordedMessage(AppDisplayMode.PRO, past))
+        assertEquals("Shot recorded", shotRecordedMessage(AppDisplayMode.SIMPLE, past, units = UnitSystem.METRIC))
+        assertEquals("Shot recorded · cue ball 24 cm past the plan", shotRecordedMessage(AppDisplayMode.PRO, past, units = UnitSystem.METRIC))
         assertEquals(
             "Shot recorded · cue ball 31 cm short of the plan",
-            shotRecordedMessage(AppDisplayMode.PRO, CueRestComparison(0.31, CueRestSide.SHORT)),
+            shotRecordedMessage(AppDisplayMode.PRO, CueRestComparison(0.31, CueRestSide.SHORT), units = UnitSystem.METRIC),
         )
-        assertEquals("cue ball 9 cm off the plan", cueRestFact(CueRestComparison(0.09, CueRestSide.SIDEWAYS)))
-        assertEquals("cue ball on the plan", cueRestFact(CueRestComparison(0.004, CueRestSide.ON_PLAN)))
-        assertEquals("Shot recorded", shotRecordedMessage(AppDisplayMode.PRO, null))
+        assertEquals("cue ball 9 cm off the plan", cueRestFact(CueRestComparison(0.09, CueRestSide.SIDEWAYS), units = UnitSystem.METRIC))
+        assertEquals("cue ball on the plan", cueRestFact(CueRestComparison(0.004, CueRestSide.ON_PLAN), units = UnitSystem.METRIC))
+        assertEquals("Shot recorded", shotRecordedMessage(AppDisplayMode.PRO, null, units = UnitSystem.METRIC))
     }
 
     @Test
@@ -583,15 +584,15 @@ class TableUpdateSessionTest {
         val past = CueRestComparison(0.24, CueRestSide.PAST)
         assertEquals(
             "Shot recorded · foul, ball in hand to your opponent",
-            shotRecordedMessage(AppDisplayMode.SIMPLE, past, FoulKind.NO_CUSHION),
+            shotRecordedMessage(AppDisplayMode.SIMPLE, past, UnitSystem.METRIC, FoulKind.NO_CUSHION),
         )
         assertEquals(
             "Shot recorded · foul (no cushion), ball in hand to your opponent",
-            shotRecordedMessage(AppDisplayMode.PRO, past, FoulKind.NO_CUSHION),
+            shotRecordedMessage(AppDisplayMode.PRO, past, UnitSystem.METRIC, FoulKind.NO_CUSHION),
         )
         assertEquals(
             "Shot recorded · foul (ball off the table), ball in hand to your opponent",
-            shotRecordedMessage(AppDisplayMode.PRO, null, FoulKind.BALL_OFF_TABLE),
+            shotRecordedMessage(AppDisplayMode.PRO, null, UnitSystem.METRIC, FoulKind.BALL_OFF_TABLE),
         )
     }
 
@@ -606,5 +607,18 @@ class TableUpdateSessionTest {
         assertNotNull(restored.layout.ballByNumber(step.targetBall.number))
         assertEquals(update.layoutBefore, restored.layoutBefore, "the table before the shot is never edited")
         assertEquals(update.layout.table, restored.layout.table)
+    }
+
+    @Test
+    fun withImperialSetTheSnackbarFactIsInInches() {
+        val past = CueRestComparison(0.24, CueRestSide.PAST)
+        assertEquals("Shot recorded · cue ball 9.4 in past the plan", shotRecordedMessage(AppDisplayMode.PRO, past, units = UnitSystem.IMPERIAL))
+        assertEquals(
+            "Shot recorded · cue ball 12 in short of the plan",
+            shotRecordedMessage(AppDisplayMode.PRO, CueRestComparison(0.31, CueRestSide.SHORT), units = UnitSystem.IMPERIAL),
+        )
+        assertEquals("cue ball 3.5 in off the plan", cueRestFact(CueRestComparison(0.09, CueRestSide.SIDEWAYS), units = UnitSystem.IMPERIAL))
+        assertEquals("cue ball 0.4 in past the plan", cueRestFact(CueRestComparison(0.002, CueRestSide.PAST), units = UnitSystem.IMPERIAL))
+        assertEquals("cue ball 1 cm past the plan", cueRestFact(CueRestComparison(0.002, CueRestSide.PAST), units = UnitSystem.METRIC))
     }
 }

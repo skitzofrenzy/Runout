@@ -8,6 +8,7 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,7 +49,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -75,6 +79,7 @@ import com.runout.engine.planner.PlanningReadinessResult
 import com.runout.engine.planner.PlannedShotStep
 import com.runout.engine.planner.RollingPlanState
 import com.runout.engine.planner.RollingRunoutPlanner
+import com.runout.engine.planner.ShotDifficultyTier
 import com.runout.engine.planner.ShotRecommendation
 import kotlin.math.roundToInt
 
@@ -101,7 +106,8 @@ internal fun FullscreenTableScreen(
     playablePockets: List<PocketId>,
     customPocketOverride: PocketId?,
     onSelectPocketOverride: (PocketId?) -> Unit,
-    onMoveBall: (ballNumber: Int, newPosition: Vec2) -> Unit,
+    shotChoice: ShotChoiceUi,
+    onMoveBall: (ballId: Int, newPosition: Vec2) -> Unit,
     onDragStateChanged: (Boolean) -> Unit,
     onPrevStep: () -> Unit,
     onNextStep: () -> Unit,
@@ -140,6 +146,7 @@ internal fun FullscreenTableScreen(
     draggableBalls: Set<Int>? = null,
     planLoading: PlanLoading = PlanLoading.Idle,
     cueBallDescription: String? = null,
+    onOpenBreakdown: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val activePlan = rollingPlan?.window
@@ -218,7 +225,10 @@ internal fun FullscreenTableScreen(
                         }
                     }
 
-                    if (!isUpdatingTable && rollingPlan != null && (playablePockets.size > 1 || customPocketOverride != null)) {
+                    // The chips are Pro's; Simple chooses a pocket by tapping it on the table.
+                    if (displayMode == AppDisplayMode.PRO && !isUpdatingTable && rollingPlan != null &&
+                        (playablePockets.size > 1 || customPocketOverride != null)
+                    ) {
                         PocketSelectorStrip(
                             playablePockets = playablePockets,
                             activePocketId = activeTargetPocketId,
@@ -229,22 +239,6 @@ internal fun FullscreenTableScreen(
                         )
                     } else {
                         Spacer(modifier = Modifier.weight(1f))
-                    }
-                    if (hasSandboxOverrides) {
-                        HoldHint(hint = HoldHints.RESET_DEFAULTS, describe = false) {
-                            FilterChip(
-                                selected = true,
-                                onClick = onResetSandboxDefaults,
-                                modifier = Modifier.defaultMinSize(minHeight = 36.dp),
-                                label = {
-                                    Text(
-                                        text = "Reset",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                },
-                            )
-                        }
                     }
                 }
 
@@ -263,45 +257,43 @@ internal fun FullscreenTableScreen(
                 }
 
                 // Expanded Pool Table Canvas
-                PoolTableCanvas(
-                    layout = displayedLayout,
-                    selectedShot = if (isUpdatingTable) null else selectedShot,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    ballSet = ballSetProfile,
-                    onMoveBall = if (ballInHand != null) null else onMoveBall,
-                    onDragStateChanged = onDragStateChanged,
-                    visibleSpins = visibleSpins,
-                    activeRunoutPlan = if (isUpdatingTable) null else activePlan,
-                    // The window starts at the focused shot: one line set in Step mode, all of it in All mode.
-                    focusedStepIndex = if (showAllStepsOverlay) null else 0,
-                    isDraggingBall = isDraggingBall,
-                    availablePockets = if (isUpdatingTable) emptyList() else playablePockets,
-                    onSelectPocket = if (isUpdatingTable) null else { pocketId ->
-                        onSelectPocketOverride(if (customPocketOverride == pocketId) null else pocketId)
-                    },
-                    onTapCueBall = if (planningReadiness.isReady && !isUpdatingTable) onToggleCueSandbox else null,
-                    highlightCueBall = showCueSandboxPanel || hasSandboxOverrides,
-                    showHeatZone = displayMode == AppDisplayMode.PRO && showHeatZone,
-                    showLandingCloud = if (displayMode == AppDisplayMode.SIMPLE) true else showLandingCloud,
-                    displayMode = displayMode,
-                    fitContainer = true,
-                    isFullscreen = true,
-                    onToggleFullscreen = onToggleFullscreen,
-                    fallbackAdvice = if (isUpdatingTable) null else fallbackAdvice,
-                    plannedRestMarker = plannedRestMarker,
-                    pathChipPosition = pathChipPosition,
-                    onPathChipMoved = onPathChipMoved,
-                    chooseStopHandle = chooseStop?.handle,
-                    chooseStopOverlay = chooseStop?.overlay ?: ChooseStopOverlay(),
-                    onChooseStopDrag = chooseStop?.onDrag,
-                    onChooseStopReleased = chooseStop?.onReleased,
-                    onChooseStopCancelled = chooseStop?.onCancelled,
-                    draggableBallNumbers = draggableBalls,
-                    cueBallDescription = cueBallDescription,
-                    tableMargin = TABLE_MARGIN,
-                )
+                PocketChooserHost(ui = shotChoice, modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    PoolTableCanvas(
+                        layout = displayedLayout,
+                        selectedShot = if (isUpdatingTable) null else selectedShot,
+                        modifier = Modifier.fillMaxSize(),
+                        ballSet = ballSetProfile,
+                        onMoveBall = if (ballInHand != null) null else onMoveBall,
+                        onDragStateChanged = onDragStateChanged,
+                        visibleSpins = visibleSpins,
+                        activeRunoutPlan = if (isUpdatingTable) null else activePlan,
+                        // The window starts at the focused shot: one line set in Step mode, all of it in All mode.
+                        focusedStepIndex = if (showAllStepsOverlay) null else 0,
+                        isDraggingBall = isDraggingBall,
+                        availablePockets = if (isUpdatingTable) emptyList() else shotChoice.pockets,
+                        onSelectPocket = if (isUpdatingTable) null else { pocketId, anchor -> shotChoice.onTapPocket(pocketId, anchor) },
+                        onTapCueBall = if (planningReadiness.isReady && !isUpdatingTable) onToggleCueSandbox else null,
+                        highlightCueBall = showCueSandboxPanel || hasSandboxOverrides,
+                        showHeatZone = displayMode == AppDisplayMode.PRO && showHeatZone,
+                        showLandingCloud = if (displayMode == AppDisplayMode.SIMPLE) true else showLandingCloud,
+                        displayMode = displayMode,
+                        fitContainer = true,
+                        isFullscreen = true,
+                        onToggleFullscreen = onToggleFullscreen,
+                        fallbackAdvice = if (isUpdatingTable) null else fallbackAdvice,
+                        plannedRestMarker = plannedRestMarker,
+                        pathChipPosition = pathChipPosition,
+                        onPathChipMoved = onPathChipMoved,
+                        chooseStopHandle = chooseStop?.handle,
+                        chooseStopOverlay = chooseStop?.overlay ?: ChooseStopOverlay(),
+                        onChooseStopDrag = chooseStop?.onDrag,
+                        onChooseStopReleased = chooseStop?.onReleased,
+                        onChooseStopCancelled = chooseStop?.onCancelled,
+                        draggableBallNumbers = draggableBalls,
+                        cueBallDescription = cueBallDescription,
+                        tableMargin = TABLE_MARGIN,
+                    )
+                }
 
                 // Floating Prev / Next Step Playback Bar; the banner above the table takes its place while balls are moved.
                 // After a foul it reads "Foul · run over", with the Ball in Hand card (without its body) under it.
@@ -344,6 +336,7 @@ internal fun FullscreenTableScreen(
                         controlsLocked = chooseStop?.isDragging == true,
                         showMissLine = true,
                         planLoading = planLoading,
+                        onOpenBreakdown = onOpenBreakdown,
                     )
                 }
             }
@@ -571,12 +564,15 @@ private fun FullscreenRailButton(
  * really happened rather than accepting the planned outcome. It is on offer for any shot on screen, since the shot may
  * be played whether or not the plan could move on from it. [showPlayedTip] adds the one-line tip under the bar.
  *
- * [chances] adds one line under the controls with the run-out chance of the window ("Run-out chance 42 %", or "Next 5
- * shots: 61 %" while the window stops short of the end of the rack) and words a safety's chance as "Safety works X %";
- * either is left out when its default is off.
+ * [chances] words a safety's chance as "Safety works X %" and, on the fullscreen table (which has no plan-at-a-glance card),
+ * the information line. With [onOpenBreakdown] set (the fullscreen table) one line under the controls carries the run-out
+ * chance of the window ("Run-out chance 42 %", or "Next 5 shots: 61 %" while the window stops short of the end of the
+ * rack), the miss line "If it misses: ..." (with [showMissLine]; see [MissLineWording] for when it shows) and a
+ * "Breakdown ›" link that calls [onOpenBreakdown]; the run-out chance is left out when its default is off. Portrait
+ * screens show the run-out chance in the card above the table instead.
  *
- * With [showMissLine] set (the fullscreen table, which has no shot card) the bar also carries the miss line "If it
- * misses: ..." under the run-out line, in Simple or Pro words by [chances]; see [MissLineWording] for when it shows.
+ * With [compactWidth] (a screen under 600 dp wide) the bar takes two rows: the controls and the shot's name, then the Make
+ * and Position figures at full width; the small cue-ball hit guide, which the shot card has too, is left out.
  *
  * After a recorded foul ([foulRunOver]) the player's run is over: the bar reads "Foul · run over" in place of the shot, and
  * Prev, Next and Played stay disabled.
@@ -604,6 +600,8 @@ internal fun StepPlaybackControlBar(
     foulRunOver: Boolean = false,
     showMissLine: Boolean = false,
     planLoading: PlanLoading = PlanLoading.Idle,
+    compactWidth: Boolean = false,
+    onOpenBreakdown: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val steps = rollingPlan?.window?.steps.orEmpty()
@@ -620,9 +618,11 @@ internal fun StepPlaybackControlBar(
     } else {
         null
     }
-    // The same word as the "Reset Defaults" chip beside the table: the planner's own answer.
+    // The planner's own answer on whether the focused step is an edit; "Reset step" shows exactly then.
     val isEdited = rollingPlan?.showsFocusEdit == true
     val resetInMainRow = isEdited && compactLandscape
+    // The two-row layout of a compact portrait screen; the figures leave the controls' row for a row of their own.
+    val twoRows = compactWidth && !compactLandscape
     // What a miss costs, for a shot that plays as set. Left out while the planner is busy, so no stale shot is compared.
     val missStep = currentStep?.takeIf {
         showMissLine && it.legalAsPlanned && !isRackComplete && !isPlanning && !foulRunOver
@@ -679,7 +679,7 @@ internal fun StepPlaybackControlBar(
                     }
                 }
 
-                if (currentStep != null || selectedShot != null) {
+                if ((currentStep != null || selectedShot != null) && !twoRows) {
                     val guideTip = currentStep?.recommendedTip
                         ?: selectedShot?.solvedTip(tableSpec)
                         ?: TipOffset()
@@ -732,11 +732,6 @@ internal fun StepPlaybackControlBar(
                             overflow = TextOverflow.Ellipsis,
                         )
                     } else if (currentStep != null) {
-                        val makePct = (currentStep.uncertainty.makeProbability * 100.0).roundToInt()
-                        val makeTier = currentStep.makeDifficulty
-                        val posProb = currentStep.positionSuccessProbability
-                        val posTier = currentStep.positionDifficulty
-                        val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -748,61 +743,21 @@ internal fun StepPlaybackControlBar(
                                     .background(ballBaseColor(currentStep.targetBall.number, ballSetProfile)),
                             )
                             Text(
-                                text = "Shot ${currentStep.stepNumber} · ${formatBallRange(steps.map { it.targetBall.number })}",
+                                text = stepBarTitle(currentStep),
                                 style = if (compactLandscape) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
+                                maxLines = if (twoRows) 2 else 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        val subtitle = buildAnnotatedString {
-                            withStyle(SpanStyle(color = shotDifficultyColor(makeTier), fontWeight = FontWeight.SemiBold)) {
-                                append("Make $makePct% ${makeTier.label}")
-                            }
-                            withStyle(SpanStyle(color = mutedColor)) {
-                                append(" • ")
-                            }
-                            if (posProb != null && posTier != null) {
-                                val posPct = (posProb.coerceIn(0.0, 1.0) * 100.0).roundToInt()
-                                withStyle(SpanStyle(color = shotDifficultyColor(posTier), fontWeight = FontWeight.SemiBold)) {
-                                    append("Position $posPct% ${posTier.label}")
-                                }
-                            } else {
-                                withStyle(SpanStyle(color = RunoutColors.PrimaryCyan, fontWeight = FontWeight.SemiBold)) {
-                                    append("Final ball")
-                                }
-                            }
-                            if (!isPlanning && currentStep.disturbedBalls.isNotEmpty()) {
-                                val bumped = currentStep.disturbedBalls.joinToString(", ") { "#${it.ballNumber}" }
-                                withStyle(SpanStyle(color = RunoutColors.WarningAmber)) {
-                                    append(" • Bumps $bumped")
-                                }
-                            }
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            // The figures of the plan stay while it is redone, dimmed; the loader says why.
-                            Text(
-                                text = subtitle,
-                                modifier = Modifier.weight(1f, fill = false).dimmedWhileUpdating(planLoading.dimsFigures),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            InlineLoader(
-                                state = planLoading.inline,
-                                phrase = planLoading.phrase,
-                                announceKey = LoadingPhrases.PLAN_ANNOUNCE_KEY,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                        if (!twoRows) {
+                            StepFiguresRow(currentStep, isPlanning, planLoading)
                         }
                     } else if (selectedShot != null) {
                         val makePct = (selectedShot.makeProbability.coerceIn(0.0, 1.0) * 100.0).roundToInt()
                         Text(
-                            text = "Single shot: #${selectedShot.targetBall.number} -> ${selectedShot.pocket.id.displayName} (Make $makePct%)",
+                            text = "Single shot: #${selectedShot.targetBall.number} -> ${selectedShot.pocket.id.displayName} (Make $makePct %)",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -821,7 +776,7 @@ internal fun StepPlaybackControlBar(
                         val chanceLine = fallbackChanceLine(
                             advice = fallbackAdvice,
                             chances = chances,
-                            legacy = "${fallbackChanceLabel(fallbackAdvice.kind)} ${(fallbackAdvice.outcomeProbability * 100.0).roundToInt()}%",
+                            legacy = "${fallbackChanceLabel(fallbackAdvice.kind)} ${(fallbackAdvice.outcomeProbability * 100.0).roundToInt()} %",
                         )
                         val speedLine = "speed ${PlayerProfile.formatSpeedUnits(fallbackAdvice.speedUnits)}/10"
                         Text(
@@ -905,50 +860,23 @@ internal fun StepPlaybackControlBar(
                 }
             }
 
-            // While a spot the player chose is worked out the line below takes the run-out line's place.
-            val runoutLine = if (currentStep != null && !isRackComplete && stopLine?.isWorking != true) {
-                chances.runoutLine()
-            } else {
-                null
+            if (twoRows && currentStep != null && !isRackComplete && !foulRunOver) {
+                StepFiguresRow(currentStep, isPlanning, planLoading, modifier = Modifier.padding(horizontal = 4.dp))
             }
-            val runoutWaits = planLoading.inline.showing && chances.showRunoutChance && !isRackComplete &&
-                stopLine?.isWorking != true && !foulRunOver
-            if (runoutWaits) {
-                // The label stays; the figure is dimmed while the plan is redone and gone while a new table is planned.
-                Row(
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = runoutLine ?: RUNOUT_CHANCE_LABEL,
-                        modifier = Modifier.weight(1f, fill = false).dimmedWhileUpdating(planLoading.dimsFigures),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    InlineLoader(
-                        state = planLoading.inline,
-                        phrase = planLoading.phrase,
-                        announceKey = LoadingPhrases.PLAN_ANNOUNCE_KEY,
-                        style = MaterialTheme.typography.bodySmall,
+
+            if (onOpenBreakdown != null) {
+                // While a spot the player chose is worked out the line below takes the information line's place.
+                val infoShown = currentStep != null && !isRackComplete && stopLine?.isWorking != true && !foulRunOver
+                if (infoShown) {
+                    FullscreenInfoLine(
+                        runoutText = if (chances.showRunoutChance) chances.runoutLine() ?: RUNOUT_CHANCE_LABEL else null,
+                        runoutWaiting = chances.showRunoutChance && planLoading.inline.showing,
+                        planLoading = planLoading,
+                        missLine = missLine,
+                        missAnnouncement = missAnnouncement,
+                        onOpenBreakdown = onOpenBreakdown,
                     )
                 }
-            } else if (runoutLine != null) {
-                Text(
-                    text = runoutLine,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (missLine != null) {
-                MissLineRow(line = missLine, announcement = missAnnouncement, modifier = Modifier.padding(start = 4.dp))
             }
             if (stopLine != null && currentStep != null && !isRackComplete) {
                 StopBarLineRow(line = stopLine)
@@ -1190,7 +1118,7 @@ private fun StepMarkChip(
 
 /** A small padlock: an accepted shot is frozen and the plan no longer changes it. */
 @Composable
-private fun LockMark(tint: Color, modifier: Modifier = Modifier.size(10.dp)) {
+internal fun LockMark(tint: Color, modifier: Modifier = Modifier.size(10.dp)) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -1212,15 +1140,156 @@ private fun LockMark(tint: Color, modifier: Modifier = Modifier.size(10.dp)) {
     }
 }
 
+/** The step bar's title for [step]: "Shot 3 · #3 → Foot Right". */
+internal fun stepBarTitle(step: PlannedShotStep): String =
+    "Shot ${step.stepNumber} · #${step.targetBall.number} → ${step.pocketId.displayName}"
+
 /**
- * Names the balls of a plan window: `ball 3`, `balls 3–5` for a run of consecutive numbers, otherwise the numbers
- * in shooting order (`balls 1, 5, 3`).
+ * The step bar's figures for [step], the level's own: "Make 87 % Easy • Position 75 % Easy", the last ball reading
+ * "Last ball", and the balls the shot moves. The figures of a plan that is being redone stay, dimmed; the loader says why.
  */
-internal fun formatBallRange(ballNumbers: List<Int>): String = when {
-    ballNumbers.isEmpty() -> ""
-    ballNumbers.size == 1 -> "ball ${ballNumbers.first()}"
-    ballNumbers.zipWithNext().all { (a, b) -> b == a + 1 } -> "balls ${ballNumbers.first()}–${ballNumbers.last()}"
-    else -> "balls " + ballNumbers.joinToString(", ")
+@Composable
+private fun StepFiguresRow(
+    step: PlannedShotStep,
+    isPlanning: Boolean,
+    planLoading: PlanLoading,
+    modifier: Modifier = Modifier,
+) {
+    val make = step.uncertainty.makeProbability
+    val makeTier = ShotDifficultyTier.fromProbability(make)
+    val position = step.positionChance
+    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val subtitle = buildAnnotatedString {
+        withStyle(SpanStyle(color = shotDifficultyColor(makeTier), fontWeight = FontWeight.SemiBold)) {
+            append(PlanBreakdownWording.makeText(make))
+        }
+        withStyle(SpanStyle(color = mutedColor)) {
+            append(" • ")
+        }
+        if (position != null) {
+            withStyle(SpanStyle(color = shotDifficultyColor(ShotDifficultyTier.fromProbability(position)), fontWeight = FontWeight.SemiBold)) {
+                append(PlanBreakdownWording.positionText(position))
+            }
+        } else {
+            withStyle(SpanStyle(color = RunoutColors.PrimaryCyan, fontWeight = FontWeight.SemiBold)) {
+                append(PlanGlanceWording.LAST_BALL)
+            }
+        }
+        if (!isPlanning && step.disturbedBalls.isNotEmpty()) {
+            val bumped = step.disturbedBalls.joinToString(", ") { "#${it.ballNumber}" }
+            withStyle(SpanStyle(color = RunoutColors.WarningAmber)) {
+                append(" • Bumps $bumped")
+            }
+        }
+    }
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = subtitle,
+            modifier = Modifier.weight(1f, fill = false).dimmedWhileUpdating(planLoading.dimsFigures),
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        InlineLoader(
+            state = planLoading.inline,
+            phrase = planLoading.phrase,
+            announceKey = LoadingPhrases.PLAN_ANNOUNCE_KEY,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+/** Test tag of the fullscreen table's information line. */
+internal const val FULLSCREEN_INFO_LINE_TAG: String = "fullscreen-info-line"
+
+/** Test tag of the "Breakdown ›" link of the fullscreen table's information line. */
+internal const val FULLSCREEN_BREAKDOWN_LINK_TAG: String = "fullscreen-breakdown-link"
+
+/** The link at the end of the fullscreen information line. */
+internal const val BREAKDOWN_LINK_TEXT: String = "Breakdown ›"
+
+/**
+ * The one line under the fullscreen controls: "Run-out chance 78 % · If it misses: legal", the miss line's `ⓘ` and the link
+ * "Breakdown ›" at the end. The text wraps on a narrow screen; the link stays at the end. The bar does not grow for it: the
+ * `ⓘ` and the link are small, and the 48 dp target is the area Compose extends around each.
+ */
+@Composable
+private fun FullscreenInfoLine(
+    runoutText: String?,
+    runoutWaiting: Boolean,
+    planLoading: PlanLoading,
+    missLine: MissLine?,
+    missAnnouncement: String?,
+    onOpenBreakdown: () -> Unit,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val text = buildAnnotatedString {
+        if (runoutText != null) {
+            withStyle(SpanStyle(color = muted, fontWeight = FontWeight.Medium)) { append(runoutText) }
+        }
+        if (runoutText != null && missLine != null) {
+            withStyle(SpanStyle(color = muted)) { append(" · ") }
+        }
+        if (missLine != null) {
+            withStyle(SpanStyle(color = if (missLine.isFoul) RunoutColors.WarningAmber else muted, fontWeight = FontWeight.SemiBold)) {
+                append(missLine.text)
+            }
+        }
+    }
+    val spoken = listOfNotNull(runoutText, missLine?.let { missAnnouncement ?: it.spoken }).joinToString(". ")
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (text.isNotEmpty()) {
+            Text(
+                text = text,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .dimmedWhileUpdating(planLoading.dimsFigures)
+                    .testTag(FULLSCREEN_INFO_LINE_TAG)
+                    .semantics {
+                        contentDescription = spoken
+                        if (missAnnouncement != null) liveRegion = LiveRegionMode.Polite
+                    },
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        if (runoutWaiting) {
+            InlineLoader(
+                state = planLoading.inline,
+                phrase = planLoading.phrase,
+                announceKey = LoadingPhrases.PLAN_ANNOUNCE_KEY,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (missLine != null) {
+            GlossaryInfoButton(
+                term = FOUL_ON_MISS_TERM,
+                explanation = FOUL_ON_MISS_EXPLANATION,
+                contentDescription = "More information: $FOUL_ON_MISS_TERM",
+                compact = true,
+            )
+        }
+        Spacer(modifier = Modifier.weight(1f))
+        Text(
+            text = BREAKDOWN_LINK_TEXT,
+            modifier = Modifier
+                .testTag(FULLSCREEN_BREAKDOWN_LINK_TAG)
+                .clickable(role = Role.Button, onClick = onOpenBreakdown)
+                .padding(vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = RunoutColors.PrimaryCyan,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
 }
 
 /**

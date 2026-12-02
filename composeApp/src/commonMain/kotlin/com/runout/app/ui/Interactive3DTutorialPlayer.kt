@@ -137,6 +137,7 @@ fun PhasedInteractiveTutorialViewer(
     displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     modifier: Modifier = Modifier,
     initialPhase: TutorialPresentationPhase = TutorialPresentationPhase.PHASE_1_TEXT_AND_DIAGRAMS,
+    onLastStageReached: () -> Unit = {},
 ) {
     var activePhase by remember(layout, targetBallNumber, pocketId) {
         mutableStateOf(initialPhase)
@@ -191,6 +192,7 @@ fun PhasedInteractiveTutorialViewer(
                         speedScale = recommendedSpeedScale,
                         ballSet = ballSet,
                         displayMode = displayMode,
+                        onLastStageReached = onLastStageReached,
                     )
                 }
 
@@ -213,6 +215,8 @@ fun PhasedInteractiveTutorialViewer(
 /**
  * Phase 1 tutorial & walkthrough viewer presenting selectable 4-stage explanations paired with
  * an illustrated 2D diagram sampled from [ShotTimelineAnimator.buildTimeline].
+ *
+ * [onLastStageReached] is called when the last stage is shown, which is how far a lesson is played.
  */
 @Composable
 fun WalkthroughTextAndDiagramViewer(
@@ -225,13 +229,19 @@ fun WalkthroughTextAndDiagramViewer(
     ballSet: BallSetProfile = BallSetProfile.standardPool(),
     displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     modifier: Modifier = Modifier,
+    onLastStageReached: () -> Unit = {},
 ) {
+    val unitSystem = LocalUnitSystem.current
     val effectiveStages = remember(stages) {
         stages.ifEmpty { defaultFallbackStages() }
     }
     var selectedStageIndex by remember(effectiveStages) { mutableIntStateOf(0) }
     val safeStageIndex = selectedStageIndex.coerceIn(0, (effectiveStages.size - 1).coerceAtLeast(0))
     val selectedStage = effectiveStages[safeStageIndex]
+    val latestOnLastStageReached by rememberUpdatedState(onLastStageReached)
+    LaunchedEffect(effectiveStages, safeStageIndex) {
+        if (safeStageIndex == effectiveStages.lastIndex) latestOnLastStageReached()
+    }
 
     val snappedSpeedUnits = remember(speedScale) {
         PlayerProfile.snapSpeedUnits(speedScale)
@@ -306,7 +316,7 @@ fun WalkthroughTextAndDiagramViewer(
             )
         }
         Text(
-            text = formatSpeedReadout(snappedSpeedUnits, layout.table, displayMode),
+            text = formatSpeedReadout(snappedSpeedUnits, layout.table, displayMode, unitSystem),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -376,6 +386,7 @@ fun Interactive3DTableWithFrameSlider(
     displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     modifier: Modifier = Modifier,
 ) {
+    val unitSystem = LocalUnitSystem.current
     var activeTip by remember(layout, targetBallNumber, pocketId, initialTipOffset) {
         mutableStateOf(initialTipOffset)
     }
@@ -654,7 +665,7 @@ fun Interactive3DTableWithFrameSlider(
                 )
                 Text(
                     text = if (displayMode == AppDisplayMode.PRO) {
-                        "Cue Ball: ${formatDecimal(cueSpeed, 2)} m/s"
+                        "Cue Ball: ${unitSystem.speed(cueSpeed)}"
                     } else if (cueSpeed <= 0.01) {
                         "Cue Ball: Stopped"
                     } else {
@@ -694,6 +705,7 @@ private fun SpinAndSpeedControlsRow(
     onUpdateTip: (TipOffset) -> Unit,
     onUpdateSpeedUnits: (Double) -> Unit,
 ) {
+    val unitSystem = LocalUnitSystem.current
     val snappedSpeed = PlayerProfile.snapSpeedUnits(activeSpeedUnits)
     val isStun = abs(activeTip.clampedVerticalRatio) <= 0.12
     val isFollow = activeTip.clampedVerticalRatio > 0.12
@@ -747,7 +759,7 @@ private fun SpinAndSpeedControlsRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = formatSpeedReadout(snappedSpeed, tableSpec, displayMode),
+                    text = formatSpeedReadout(snappedSpeed, tableSpec, displayMode, unitSystem),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -771,9 +783,9 @@ private fun SpinAndSpeedControlsRow(
                 onValueChange = { raw -> onUpdateSpeedUnits(raw.toDouble()) },
                 valueRange = PlayerProfile.MIN_SPEED_UNITS.toFloat()..PlayerProfile.MAX_SPEED_UNITS.toFloat(),
                 steps = PlayerProfile.SPEED_UNITS.size - 2,
-                valueText = { formatSpeedBubble(it.toDouble(), displayMode) },
+                valueText = { formatSpeedBubble(it.toDouble(), displayMode, unitSystem) },
                 label = SPEED_SLIDER_LABEL,
-                stateDescription = { formatSpeedStateDescription(it.toDouble(), displayMode) },
+                stateDescription = { formatSpeedStateDescription(it.toDouble(), displayMode, unitSystem) },
                 colors = SliderDefaults.colors(
                     thumbColor = DiagramPotGold,
                     activeTrackColor = DiagramPotGold,

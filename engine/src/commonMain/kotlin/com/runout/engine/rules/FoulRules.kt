@@ -99,7 +99,9 @@ object FoulRules {
         val gameBallGone = before.ballByNumber(gameBall) != null && after.ballByNumber(gameBall) == null
         val spot = if (gameBallGone && respotsGameBall(gameType, ruleSet)) gameBallRespot(after, ruleSet) else null
         val layout = if (spot != null) {
-            after.copy(balls = (after.balls + Ball(gameBall, spot, after.table.ballRadiusMeters)).sortedBy { it.number })
+            // The respotted ball keeps the id it had before the shot.
+            val id = before.ballByNumber(gameBall)?.id ?: gameBall
+            after.copy(balls = (after.balls + Ball(gameBall, spot, after.table.ballRadiusMeters, id = id)).sortedBy { it.number })
         } else {
             after
         }

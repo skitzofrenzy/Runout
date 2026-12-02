@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.runout.app.storage.LocalRunoutStorage
 import com.runout.app.storage.currentEpochMillis
+import com.runout.app.storage.localIsoDate
 import com.runout.app.tools.EightBallWalkthrough
 import com.runout.app.tools.InteractiveTutorial
 import com.runout.app.tools.PracticeDrillSpec
@@ -311,7 +312,10 @@ fun WalkthroughDetailPlayerScreen(
     ballSet: BallSetProfile,
     onTryOnTablePlanner: (TableLayout, GameRulesState) -> Unit,
     modifier: Modifier = Modifier,
+    onFinished: (lessonId: String) -> Unit = {},
 ) {
+    // Reaching the last stage is reported once for each time the screen is opened.
+    var finishedReported by remember(walkthrough.id) { mutableStateOf(false) }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -341,6 +345,12 @@ fun WalkthroughDetailPlayerScreen(
             recommendedTipOffset = walkthrough.recommendedTipOffset,
             recommendedSpeedScale = walkthrough.recommendedSpeedScale,
             ballSet = ballSet,
+            onLastStageReached = {
+                if (!finishedReported) {
+                    finishedReported = true
+                    onFinished(walkthrough.id)
+                }
+            },
         )
 
         Card(
@@ -415,7 +425,10 @@ fun TutorialDetailPlayerScreen(
     ballSet: BallSetProfile,
     onTryOnTablePlanner: (TableLayout, GameRulesState) -> Unit,
     modifier: Modifier = Modifier,
+    onFinished: (lessonId: String) -> Unit = {},
 ) {
+    // Reaching the last stage is reported once for each time the screen is opened.
+    var finishedReported by remember(tutorial.id) { mutableStateOf(false) }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -445,6 +458,12 @@ fun TutorialDetailPlayerScreen(
             recommendedTipOffset = tutorial.recommendedTipOffset,
             recommendedSpeedScale = tutorial.recommendedSpeedScale,
             ballSet = ballSet,
+            onLastStageReached = {
+                if (!finishedReported) {
+                    finishedReported = true
+                    onFinished(tutorial.id)
+                }
+            },
         )
 
         Card(
@@ -486,6 +505,28 @@ fun TutorialDetailPlayerScreen(
     }
 }
 
+/**
+ * The practice log entry for a set of [drill] saved at [nowEpochMs]: dated with the player's own calendar day
+ * (`yyyy-mm-dd`), not a word such as "Today" that means nothing the next day. [successes] is held to `0..attempts` and
+ * [notes] is trimmed.
+ */
+internal fun practiceLogEntryOf(
+    nowEpochMs: Long,
+    sequence: Int,
+    drill: PracticeDrillSpec,
+    successes: Int,
+    attempts: Int,
+    notes: String,
+): PracticeLogEntry = PracticeLogEntry(
+    id = "log-$nowEpochMs-$sequence",
+    drillId = drill.id,
+    drillTitle = drill.title,
+    dateIso = localIsoDate(nowEpochMs),
+    successes = successes.coerceIn(0, attempts.coerceAtLeast(0)),
+    attempts = attempts,
+    notes = notes.trim(),
+)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LearnDrillsSection(
@@ -505,9 +546,8 @@ private fun LearnDrillsSection(
     var logAttempts by remember(activeDrill?.id) {
         mutableIntStateOf(activeDrill?.attemptsPerSet ?: 10)
     }
-    var logSuccesses by remember(activeDrill?.id) {
-        mutableIntStateOf((activeDrill?.targetSuccessCount ?: 7).coerceAtMost(activeDrill?.attemptsPerSet ?: 10))
-    }
+    // The count starts at 0, so saving without touching it records no makes rather than the drill's pass mark.
+    var logSuccesses by remember(activeDrill?.id) { mutableIntStateOf(0) }
     var logNotes by remember { mutableStateOf("") }
 
     val totalSuccesses = practiceLogs.sumOf { it.successes }
@@ -673,18 +713,19 @@ private fun LearnDrillsSection(
                 )
                 Button(
                     onClick = {
+                        val savedAt = currentEpochMillis()
                         onAddLog(
-                            PracticeLogEntry(
-                                id = "log-${currentEpochMillis()}-${practiceLogs.size + 1}",
-                                drillId = activeDrill.id,
-                                drillTitle = activeDrill.title,
-                                dateIso = "Today",
+                            practiceLogEntryOf(
+                                nowEpochMs = savedAt,
+                                sequence = practiceLogs.size + 1,
+                                drill = activeDrill,
                                 successes = logSuccesses,
                                 attempts = logAttempts,
-                                notes = logNotes.trim(),
+                                notes = logNotes,
                             ),
                         )
                         logNotes = ""
+                        logSuccesses = 0
                     },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     colors = ButtonDefaults.buttonColors(

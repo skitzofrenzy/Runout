@@ -12,7 +12,10 @@ import kotlinx.coroutines.IO
 import platform.Foundation.NSDate
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSTimeZone
 import platform.Foundation.NSUserDomainMask
+import platform.Foundation.dateWithTimeIntervalSince1970
+import platform.Foundation.localTimeZone
 import platform.Foundation.timeIntervalSince1970
 
 private object IosRunoutDatabaseHolder {
@@ -52,3 +55,6 @@ actual fun rememberRunoutStorage(): RunoutStorage = remember {
 }
 
 internal actual fun currentEpochMillis(): Long = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
+
+internal actual fun localUtcOffsetMillis(epochMs: Long): Long =
+    NSTimeZone.localTimeZone.secondsFromGMTForDate(NSDate.dateWithTimeIntervalSince1970(epochMs / 1000.0)) * 1000L

@@ -63,6 +63,9 @@ class RoomTableProfileRepository(
     override suspend fun delete(id: String) {
         dao.deleteById(id)
     }
+
+    override fun observeCreatedAt(): Flow<Map<String, Long>> =
+        dao.observeCreatedAt().map { rows -> rows.associate { it.id to it.createdAt } }
 }
 
 class RoomTableFeedbackRepository(
@@ -77,6 +80,9 @@ class RoomTableFeedbackRepository(
 
     override fun observeFor(tableId: String): Flow<List<TableFeedback>> =
         dao.observeFor(tableId).map { rows -> rows.map { it.toDomain() } }
+
+    override fun observeAll(): Flow<List<TableFeedback>> =
+        dao.observeAll().map { rows -> rows.map { it.toDomain() } }
 
     override suspend fun deleteAll() {
         dao.deleteAll()

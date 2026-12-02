@@ -2,10 +2,14 @@ package com.runout.app.storage
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import com.runout.app.storage.db.RoomActivityLogRepository
 import com.runout.app.storage.db.RoomPracticeLogRepository
+import com.runout.app.storage.db.RoomRatingHistoryRepository
+import com.runout.app.storage.db.RoomRatingStateRepository
 import com.runout.app.storage.db.RoomShotHistoryRepository
 import com.runout.app.storage.db.RoomTableFeedbackRepository
 import com.runout.app.storage.db.RoomTableProfileRepository
+import com.runout.app.storage.db.RoomXpLedgerRepository
 import com.runout.app.storage.db.RunoutDatabase
 import com.runout.app.tools.PracticeLogEntry
 import com.runout.engine.calibration.SavedTableProfile
@@ -36,6 +40,9 @@ interface TableProfileRepository {
     fun observeAll(): Flow<List<SavedTableProfile>>
     suspend fun upsert(p: SavedTableProfile)
     suspend fun delete(id: String)
+
+    /** When each saved table was first saved, by table id, again after each change (the practice stages read it). */
+    fun observeCreatedAt(): Flow<Map<String, Long>>
 }
 
 data class TableFeedback(
@@ -62,6 +69,9 @@ interface TableFeedbackRepository {
     suspend fun add(f: TableFeedback)
     suspend fun latestFor(tableId: String): TableFeedback?
     fun observeFor(tableId: String): Flow<List<TableFeedback>>
+
+    /** Every note about every table, newest first, again after each change. */
+    fun observeAll(): Flow<List<TableFeedback>>
     suspend fun deleteAll()
 }
 
@@ -72,14 +82,35 @@ interface PracticeLogRepository {
 }
 
 /**
- * Bundles the on-device repositories for shot history, saved table profiles, table feedback, and drill practice logs.
+ * Bundles the on-device repositories for shot history, saved table profiles, table feedback, drill practice logs and what
+ * the practice stages and the Runout Rating keep (activity log, XP, rating history and its counters).
  */
 data class RunoutStorage(
     val shotHistory: ShotHistoryRepository,
     val tableProfiles: TableProfileRepository,
     val tableFeedback: TableFeedbackRepository,
     val practiceLog: PracticeLogRepository,
+    val activityLog: ActivityLogRepository,
+    val xpLedger: XpLedgerRepository,
+    val ratingHistory: RatingHistoryRepository,
+    val ratingState: RatingStateRepository,
 ) {
+    /**
+     * "Delete my shot history": removes the recorded shots, the table notes, the activity log, the rating history and
+     * the rating's counters (skipped shots, the physics version last shown). It leaves the XP total and its log, so the
+     * practice stage stays, and the saved tables and the practice log.
+     *
+     * The parts are removed one after another, not as one transaction: if the app stops part way, deleting again finishes
+     * the job, and the shots (the data the rest is worked out from) go first.
+     */
+    suspend fun deleteShotHistory() {
+        shotHistory.deleteAll()
+        tableFeedback.deleteAll()
+        activityLog.deleteAll()
+        ratingHistory.deleteAll()
+        ratingState.deleteAll()
+    }
+
     companion object {
         fun fromDatabase(
             database: RunoutDatabase,
@@ -89,6 +120,10 @@ data class RunoutStorage(
             tableProfiles = RoomTableProfileRepository(database.tableProfileDao(), clockEpochMs),
             tableFeedback = RoomTableFeedbackRepository(database.tableFeedbackDao()),
             practiceLog = RoomPracticeLogRepository(database.practiceLogDao()),
+            activityLog = RoomActivityLogRepository(database.activityLogDao()),
+            xpLedger = RoomXpLedgerRepository(database.xpLedgerDao()),
+            ratingHistory = RoomRatingHistoryRepository(database.ratingSnapshotDao()),
+            ratingState = RoomRatingStateRepository(database.ratingStateDao()),
         )
 
         fun inMemory(
@@ -98,6 +133,10 @@ data class RunoutStorage(
             tableProfiles = InMemoryTableProfileRepository(clockEpochMs),
             tableFeedback = InMemoryTableFeedbackRepository(),
             practiceLog = InMemoryPracticeLogRepository(),
+            activityLog = InMemoryActivityLogRepository(),
+            xpLedger = InMemoryXpLedgerRepository(),
+            ratingHistory = InMemoryRatingHistoryRepository(),
+            ratingState = InMemoryRatingStateRepository(),
         )
     }
 }
@@ -110,6 +149,12 @@ val LocalRunoutStorage = compositionLocalOf<RunoutStorage> {
 expect fun rememberRunoutStorage(): RunoutStorage
 
 internal expect fun currentEpochMillis(): Long
+
+/**
+ * The offset of the phone's time zone from UTC at [epochMs], in milliseconds (daylight saving time included), so that a
+ * moment can be placed on the player's own calendar day.
+ */
+internal expect fun localUtcOffsetMillis(epochMs: Long): Long
 
 class InMemoryShotHistoryRepository(
     initial: List<StoredShotAttempt> = emptyList(),
@@ -178,6 +223,9 @@ class InMemoryTableProfileRepository(
     override suspend fun delete(id: String) {
         items.update { current -> current - id }
     }
+
+    override fun observeCreatedAt(): Flow<Map<String, Long>> =
+        items.map { map -> map.mapValues { it.value.createdAt } }
 }
 
 class InMemoryTableFeedbackRepository(
@@ -194,6 +242,11 @@ class InMemoryTableFeedbackRepository(
 
     override fun observeFor(tableId: String): Flow<List<TableFeedback>> =
         items.map { map -> sortedFor(map.values, tableId) }
+
+    override fun observeAll(): Flow<List<TableFeedback>> =
+        items.map { map ->
+            map.values.sortedWith(compareByDescending<TableFeedback> { it.recordedAtEpochMs }.thenByDescending { it.id })
+        }
 
     override suspend fun deleteAll() {
         items.value = emptyMap()

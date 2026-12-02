@@ -444,12 +444,20 @@ class DrillGuideStateTest {
     }
 
     @Test
-    fun distancesAreShownInMetresToTheCentimetre() {
-        assertEquals("1.24 m", formatMetres(1.2398))
-        assertEquals("0.05 m", formatMetres(0.05))
-        assertEquals("0.00 m", formatMetres(-0.001))
-        assertEquals("-0.32 m", formatMetres(-0.32))
-        assertEquals("2.54 m", formatMetres(2.54))
+    fun tappedSpotsAreShownInMetresToTheCentimetreInMetric() {
+        assertEquals("1.24 m", UnitSystem.METRIC.coordinate(1.2398))
+        assertEquals("0.05 m", UnitSystem.METRIC.coordinate(0.05))
+        assertEquals("0.00 m", UnitSystem.METRIC.coordinate(-0.001))
+        assertEquals("-0.32 m", UnitSystem.METRIC.coordinate(-0.32))
+        assertEquals("2.54 m", UnitSystem.METRIC.coordinate(2.54))
+    }
+
+    @Test
+    fun tappedSpotsAreShownInFeetAndInchesInImperial() {
+        assertEquals("4 ft 1 in", UnitSystem.IMPERIAL.coordinate(1.2398))
+        assertEquals("0 ft 2 in", UnitSystem.IMPERIAL.coordinate(0.05))
+        assertEquals("0 ft 0 in", UnitSystem.IMPERIAL.coordinate(-0.001))
+        assertEquals("-1 ft 1 in", UnitSystem.IMPERIAL.coordinate(-0.32))
     }
 
     // -- Live camera ------------------------------------------------------------------------------------------------

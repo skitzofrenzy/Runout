@@ -172,7 +172,7 @@ internal fun fallbackAdviceFor(state: RollingPlanState?): FallbackAdvice? {
 }
 
 /**
- * True when the focused step is the user's edit and the controls that undo it ("Reset step", "Reset Defaults") should
+ * True when the focused step is the user's edit and the controls that undo it ("Reset step", the sandbox panel's reset) should
  * be on offer; the planner's own answer, so every screen agrees.
  */
 internal val RollingPlanState.showsFocusEdit: Boolean
@@ -430,7 +430,11 @@ internal class RollingPlanSession(
     fun edit(transform: (StepOverride) -> StepOverride) {
         val current = state ?: return
         val pick = current.defaultFocusStep ?: current.focusStep
-        val pinned = StepOverride(targetBallNumber = pick?.targetBall?.number, pocketId = pick?.pocketId)
+        val pinned = StepOverride(
+            targetBallNumber = pick?.targetBall?.number,
+            pocketId = pick?.pocketId,
+            targetBallId = pick?.targetBall?.id,
+        )
         val pending = pendingEdit
         val base = if (pending != null) pending.override ?: pinned else current.focusOverride ?: pinned
         submit(PlanCommand.Edit(asEdit(transform(base), current)))
@@ -511,7 +515,11 @@ internal class RollingPlanSession(
         if (override.tip != null || override.speedUnits != null) return override
         val pocket = override.pocketId ?: return null
         val pick = current.defaultFocusStep ?: return override
-        val sameTarget = override.targetBallNumber == null || override.targetBallNumber == pick.targetBall.number
+        val sameTarget = when {
+            override.targetBallId != null -> override.targetBallId == pick.targetBall.id
+            override.targetBallNumber != null -> override.targetBallNumber == pick.targetBall.number
+            else -> true
+        }
         return if (pocket == pick.pocketId && sameTarget) null else override
     }
 
@@ -742,6 +750,8 @@ internal class RollingPlanSession(
         rulesState = current.focusRules,
         playerProfile = current.profile,
         cueSpeedUnitsOverride = if (current.isFocusEdited) current.focusOverride?.speedUnits else null,
+        // The table draws a shot from this list when there is no plan: its paths are the simulated ones.
+        simulateRecommendedStroke = true,
     )
 
     companion object {

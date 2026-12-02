@@ -90,6 +90,8 @@ internal data class TableUpdateResult(
  *   [UpdateSource.PHOTO] once a photo of the table has been taken as the result.
  * @property foul The foul the player says the shot was, `null` for a legal shot.
  * @property offTableBalls The balls a photo update was told left the table (`0` is the cue ball); empty after dragging.
+ * @property cueBallStart Where the update started the cue ball, which is what a later move is measured against; `null`
+ * reads as the plan's rest ([plannedCueRest]).
  */
 internal data class TableUpdateSession(
     val step: PlannedShotStep,
@@ -101,6 +103,7 @@ internal data class TableUpdateSession(
     val source: UpdateSource = UpdateSource.DRAG,
     val foul: FoulKind? = null,
     val offTableBalls: Set<Int> = emptySet(),
+    val cueBallStart: Vec2? = null,
 ) {
     /** Where the plan leaves the cue ball: the marker the table draws as a faint ring. */
     val plannedCueRest: Vec2
@@ -111,11 +114,11 @@ internal data class TableUpdateSession(
         get() = if (made) MultiShotPlanner.rulesAfterPotting(rulesBefore, step.targetBall) else rulesBefore
 
     /**
-     * [layout] with ball [ballNumber] moved to [position], kept on the table's playing surface (a pocket's mouth
-     * and shelf included, not past its fall edge) and clear of the other balls: see [SampleLayouts.moveBallSafely].
+     * [layout] with the ball whose id is [ballId] moved to [position], kept on the table's playing surface (a pocket's
+     * mouth and shelf included, not past its fall edge) and clear of the other balls: see [SampleLayouts.moveBallSafely].
      */
-    fun moveBall(ballNumber: Int, position: Vec2): TableUpdateSession =
-        copy(layout = SampleLayouts.moveBallSafely(layout, ballNumber, position))
+    fun moveBall(ballId: Int, position: Vec2): TableUpdateSession =
+        copy(layout = SampleLayouts.moveBallSafely(layout, ballId, position))
 
     /** [layout] changed by [edit] (a ball added or taken off through the Edit Balls tray); the table is kept as it is. */
     fun editBalls(edit: (TableLayout) -> TableLayout): TableUpdateSession =
@@ -170,7 +173,7 @@ internal data class TableUpdateSession(
     private fun ballsStayedAwayFromCushions(): Boolean {
         val table = layoutBefore.table
         return layout.balls.all { after ->
-            val before = layoutBefore.ballByNumber(after.number) ?: return@all true
+            val before = layoutBefore.ballById(after.id) ?: return@all true
             val moved = before.position.distanceTo(after.position)
             val p = before.position
             val gap = minOf(p.x, table.lengthMeters - p.x, p.y, table.widthMeters - p.y) - before.radiusMeters
@@ -213,6 +216,18 @@ internal data class TableUpdateSession(
     }
 
     /**
+     * Whether the player placed the cue ball: `true` when the table after the shot came from a photo, or the cue ball
+     * stands more than [ShotAttemptRecord.CUE_BALL_PLACED_MIN_METERS] from where the update started it. Pressing Done with
+     * the cue ball where the plan left it is `false`, and so is a table with no cue ball (nothing was placed).
+     */
+    fun cueBallPlaced(): Boolean {
+        if (source == UpdateSource.PHOTO) return true
+        val cue = layout.cueBall() ?: return false
+        val start = cueBallStart ?: plannedCueRest
+        return cue.position.distanceTo(start) > ShotAttemptRecord.CUE_BALL_PLACED_MIN_METERS
+    }
+
+    /**
      * The player is done: the record of the shot (the planned shot, what happened, the balls before and after, entered by
      * dragging or taken from a photo, as [source] says) and the table and rules the plan continues from. Done means "this
      * is the table now", so the cue ball's final position is recorded whether or not it was moved from the planned rest.
@@ -222,6 +237,7 @@ internal data class TableUpdateSession(
      * @param id A new identifier for the record.
      * @param nowEpochMs The time of the record.
      * @param ruleSet The rule set a foul's aftermath is read under.
+     * @param rackId The rack the shot belongs to, `null` when the caller keeps none.
      */
     fun finish(
         profile: PlayerProfile,
@@ -229,6 +245,7 @@ internal data class TableUpdateSession(
         id: String,
         nowEpochMs: Long,
         ruleSet: RuleSet = RuleSet.WPA,
+        rackId: String? = null,
     ): TableUpdateResult {
         val cue = layout.cueBall()
         val record = ShotAttemptRecord.fromPlannedStep(
@@ -247,6 +264,8 @@ internal data class TableUpdateSession(
                 foul = foulFor(made, foul),
             ),
             source = source,
+            cueBallPlaced = cueBallPlaced(),
+            rackId = rackId,
         )
         return TableUpdateResult(
             record = record,
@@ -291,7 +310,7 @@ internal data class TableUpdateSession(
             val table = layoutBefore.table
             val predicted = if (made) {
                 step.resultingLayout
-                    ?: TableLayout(table, layoutBefore.balls.filter { it.number != step.targetBall.number })
+                    ?: TableLayout(table, layoutBefore.balls.filter { it.id != step.targetBall.id })
             } else {
                 layoutBefore
             }
@@ -304,6 +323,7 @@ internal data class TableUpdateSession(
                 missReason = if (made) null else missReason,
                 layout = working,
                 foul = foulFor(made, foul),
+                cueBallStart = working.cueBall()?.position,
             )
         }
 

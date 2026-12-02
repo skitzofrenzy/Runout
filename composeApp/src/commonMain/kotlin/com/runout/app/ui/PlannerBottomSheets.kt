@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -337,6 +338,12 @@ fun GameAndTableSetupSheet(
     }
 }
 
+/** The label of the Edit Balls tray's chip for [number], with how many balls carry it: `3`, or `3 ×2` for two. */
+internal fun editBallsChipLabel(number: Int, count: Int): String = if (count > 1) "$number ×$count" else "$number"
+
+/** What a screen reader says for a tray chip whose number is on the table [count] times (two or more). */
+internal fun editBallsChipDescription(number: Int, count: Int): String = "$number, $count balls on the table"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditBallsSheet(
@@ -395,13 +402,21 @@ fun EditBallsSheet(
                     horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
                 ) {
                     rowNumbers.forEach { ballNumber ->
-                        val isPresent = currentLayout.ballByNumber(ballNumber) != null
+                        val count = currentLayout.ballsNumbered(ballNumber).size
+                        val isPresent = count > 0
                         FilterChip(
                             selected = isPresent,
                             onClick = { onToggleBall(ballNumber) },
                             modifier = Modifier
                                 .weight(1f)
-                                .defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
+                                .defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget)
+                                .then(
+                                    if (count > 1) {
+                                        Modifier.semantics { contentDescription = editBallsChipDescription(ballNumber, count) }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                             leadingIcon = {
                                 BallNumberBadge(
                                     ballNumber = ballNumber,
@@ -411,7 +426,7 @@ fun EditBallsSheet(
                             },
                             label = {
                                 Text(
-                                    text = "$ballNumber",
+                                    text = editBallsChipLabel(ballNumber, count),
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         lineHeight = 14.sp,
                                         lineHeightStyle = centeredChipText,
@@ -571,10 +586,11 @@ fun ShotOptionsSheet(
                 val effectiveTable = remember(tableSpec, clothParams) {
                     tableSpec.copy(cloth = clothParams)
                 }
+                val unitSystem = LocalUnitSystem.current
                 val speedSummary = if (speedUnitsOverride == null) {
                     "Auto (up to ${PlayerProfile.formatSpeedUnits(playerProfile.maxSuggestedSpeedUnits)}/10)"
                 } else {
-                    formatSpeedReadout(speedUnitsOverride, effectiveTable, displayMode)
+                    formatSpeedReadout(speedUnitsOverride, effectiveTable, displayMode, unitSystem)
                 }
                 Text(
                     text = "Cue Speed (0–10): $speedSummary",
@@ -586,6 +602,7 @@ fun ShotOptionsSheet(
                     units = PlayerProfile.LAG_ANCHOR_UNITS,
                     table = effectiveTable,
                     displayMode = displayMode,
+                    unitSystem = unitSystem,
                 )
                 Text(
                     text = if (displayMode == AppDisplayMode.PRO) {
@@ -668,7 +685,7 @@ fun QuickSpinSheet(
                 )
                 GlossaryInfoButton(
                     term = "Spin Levels & Mixing",
-                    explanation = "Mild offsets (a touch low or high, 1/2-tip english) hold cleaner control and less squirt/throw than max spin. The cue ball slides first and settles into forward roll: backspin wears off over distance, and a centre-ball hit is already rolling after about half a metre at medium speed. To stop the cue ball dead on the object ball you need a tip below centre, lower the farther the ball and the softer the stroke.",
+                    explanation = "Mild offsets (a touch low or high, 1/2-tip english) hold cleaner control and less squirt/throw than max spin. The cue ball slides first and settles into forward roll: backspin wears off over distance, and a centre-ball hit is already rolling after about 20 inches (half a metre) at medium speed. To stop the cue ball dead on the object ball you need a tip below centre, lower the farther the ball and the softer the stroke.",
                 )
                 TextButton(
                     onClick = onDismiss,
@@ -1101,8 +1118,9 @@ internal fun SpeedStepControlBlock(
     isAuto: Boolean,
     onUpdateSpeedUnits: (Double?) -> Unit,
 ) {
-    val rollSummary = remember(snappedSpeed, tableSpec, displayMode) {
-        formatSpeedRollSummary(snappedSpeed, tableSpec, displayMode)
+    val unitSystem = LocalUnitSystem.current
+    val rollSummary = remember(snappedSpeed, tableSpec, displayMode, unitSystem) {
+        formatSpeedRollSummary(snappedSpeed, tableSpec, displayMode, unitSystem)
     }
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1156,9 +1174,9 @@ internal fun SpeedStepControlBlock(
             },
             valueRange = PlayerProfile.MIN_SPEED_UNITS.toFloat()..PlayerProfile.MAX_SPEED_UNITS.toFloat(),
             steps = PlayerProfile.SPEED_UNITS.size - 2,
-            valueText = { formatSpeedBubble(it.toDouble(), displayMode) },
+            valueText = { formatSpeedBubble(it.toDouble(), displayMode, unitSystem) },
             label = SPEED_SLIDER_LABEL,
-            stateDescription = { formatSpeedStateDescription(it.toDouble(), displayMode) },
+            stateDescription = { formatSpeedStateDescription(it.toDouble(), displayMode, unitSystem) },
         )
     }
 }
@@ -1207,12 +1225,14 @@ fun formatRollingDistanceTableLengths(
 
 /**
  * Formats how far a ball rolling at [units] travels on [table] using the engine's geometric scale:
- * plain words and table lengths in [AppDisplayMode.SIMPLE], metres and m/s in [AppDisplayMode.PRO].
+ * plain words and table lengths in [AppDisplayMode.SIMPLE], the roll and the cue speed in [unitSystem] in
+ * [AppDisplayMode.PRO].
  */
 fun formatSpeedRollSummary(
     units: Double,
     table: TableSpec,
     displayMode: AppDisplayMode,
+    unitSystem: UnitSystem,
 ): String {
     val snapped = PlayerProfile.snapSpeedUnits(units)
     val rollMeters = PlayerProfile.rollingDistanceMeters(snapped, table.cloth)
@@ -1220,12 +1240,7 @@ fun formatSpeedRollSummary(
         AppDisplayMode.SIMPLE -> formatRollingDistanceTableLengths(rollMeters, table.lengthMeters)
         AppDisplayMode.PRO -> {
             val speedMps = PlayerProfile.speedForUnits(snapped)
-            val rollText = if (rollMeters < 10.0) {
-                formatSpeedFixed(rollMeters, 2)
-            } else {
-                formatSpeedFixed(rollMeters, 1)
-            }
-            "$rollText m roll · ${formatSpeedFixed(speedMps, 2)} m/s"
+            "${unitSystem.travel(rollMeters)} roll · ${unitSystem.speed(speedMps)}"
         }
     }
 }
@@ -1233,16 +1248,18 @@ fun formatSpeedRollSummary(
 /**
  * Formats a complete speed readout on the shared 0–10 rolling-distance scale for [table] and [displayMode].
  * - [AppDisplayMode.SIMPLE]: `"Speed 4 · Soft · about one table length"` (plain words & table lengths only).
- * - [AppDisplayMode.PRO]: `"Speed 4/10 · 2.86 m roll · 0.75 m/s"` (unit, rolling metres, and m/s).
+ * - [AppDisplayMode.PRO]: `"Speed 4/10 · 2.86 m roll · 0.75 m/s"` in Metric, `"Speed 4/10 · 9.4 ft roll · 2.5 ft/s"` in
+ *   Imperial (unit, rolling distance, and speed).
  */
 fun formatSpeedReadout(
     units: Double,
     table: TableSpec,
     displayMode: AppDisplayMode,
+    unitSystem: UnitSystem,
 ): String {
     val snapped = PlayerProfile.snapSpeedUnits(units)
     val unitText = PlayerProfile.formatSpeedUnits(snapped)
-    val rollSummary = formatSpeedRollSummary(snapped, table, displayMode)
+    val rollSummary = formatSpeedRollSummary(snapped, table, displayMode, unitSystem)
     return when (displayMode) {
         AppDisplayMode.SIMPLE -> "Speed $unitText · ${speedWordForUnits(snapped)} · $rollSummary"
         AppDisplayMode.PRO -> "Speed $unitText/10 · $rollSummary"
@@ -1250,40 +1267,25 @@ fun formatSpeedReadout(
 }
 
 /**
- * The text of a speed slider's value bubble: the speed and its word (`"7.25 · Firm"`), with the cue speed in m/s added
- * in [AppDisplayMode.PRO] (`"7.25 · Firm · 1.91 m/s"`).
+ * The text of a speed slider's value bubble: the speed and its word (`"7.25 · Firm"`), with the cue speed added in
+ * [AppDisplayMode.PRO] (`"7.25 · Firm · 1.91 m/s"`, or `"7.25 · Firm · 6.3 ft/s"` in Imperial).
  */
-fun formatSpeedBubble(units: Double, displayMode: AppDisplayMode): String {
+fun formatSpeedBubble(units: Double, displayMode: AppDisplayMode, unitSystem: UnitSystem): String {
     val snapped = PlayerProfile.snapSpeedUnits(units)
     val base = "${PlayerProfile.formatSpeedUnits(snapped)} · ${speedWordForUnits(snapped)}"
     return when (displayMode) {
         AppDisplayMode.SIMPLE -> base
-        AppDisplayMode.PRO -> "$base · ${formatSpeedFixed(PlayerProfile.speedForUnits(snapped), 2)} m/s"
+        AppDisplayMode.PRO -> "$base · ${unitSystem.speed(PlayerProfile.speedForUnits(snapped))}"
     }
 }
 
-/** A speed slider's value in words for a screen reader (`"7.25, Firm"`; Pro adds the speed in metres per second). */
-fun formatSpeedStateDescription(units: Double, displayMode: AppDisplayMode): String {
+/** A speed slider's value in words for a screen reader (`"7.25, Firm"`; Pro adds the speed, say in metres per second). */
+fun formatSpeedStateDescription(units: Double, displayMode: AppDisplayMode, unitSystem: UnitSystem): String {
     val snapped = PlayerProfile.snapSpeedUnits(units)
     val base = "${PlayerProfile.formatSpeedUnits(snapped)}, ${speedWordForUnits(snapped)}"
     return when (displayMode) {
         AppDisplayMode.SIMPLE -> base
-        AppDisplayMode.PRO -> "$base, ${formatSpeedFixed(PlayerProfile.speedForUnits(snapped), 2)} metres per second"
-    }
-}
-
-private fun formatSpeedFixed(value: Double, decimals: Int): String {
-    var scale = 1L
-    repeat(decimals) { scale *= 10L }
-    val scaled = (value * scale).roundToInt().toLong()
-    val sign = if (scaled < 0L) "-" else ""
-    val absScaled = abs(scaled)
-    val whole = absScaled / scale
-    val frac = absScaled % scale
-    return if (decimals == 0) {
-        "$sign$whole"
-    } else {
-        "$sign$whole.${frac.toString().padStart(decimals, '0')}"
+        AppDisplayMode.PRO -> "$base, ${unitSystem.speed(PlayerProfile.speedForUnits(snapped), spoken = true)}"
     }
 }
 

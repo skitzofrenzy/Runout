@@ -9,10 +9,12 @@ import com.runout.app.storage.db.dto.ShotAttemptPayloads
 import com.runout.app.tools.TutorialsAndDrillsCatalog
 import com.runout.engine.model.PocketId
 import com.runout.engine.model.TableSpec
+import com.runout.engine.profile.AimErrorEstimator
 import com.runout.engine.profile.AimErrorFit
 import com.runout.engine.profile.FoulKind
 import com.runout.engine.profile.FoulSummary
 import com.runout.engine.profile.PlayerStatsAggregator
+import com.runout.engine.profile.RatingState
 import com.runout.engine.profile.ShotAttemptRecord
 import com.runout.engine.profile.SpeedEstimate
 import com.runout.engine.profile.SpeedTendency
@@ -343,5 +345,76 @@ class PlayerStatsStateTest {
         assertEquals("0.14° (0.10° to 0.21°)", PlayerStatsText.aimError(fit))
         val atEdge = fit.copy(highAtGridEdge = true)
         assertTrue(PlayerStatsText.aimError(atEdge).contains("over 0.21°"))
+    }
+
+    @Test
+    fun theUnlockCountsTheShotsTheAimFitCanUseOverEveryTableWhateverTableIsSelected() = runTest {
+        val records = thirtyRecords()
+        val state = stateOver(stored(records))
+        val expected = StatsUnlock.of(AimErrorEstimator.usableRecords(records, { it.nominalTable() }))
+        assertTrue(expected.shots > 0, "the synthetic shots can be rebuilt")
+
+        val unlock = state.settled().unlock
+        assertEquals(expected.shots, unlock.shots)
+        assertEquals(expected.halfBallOrThinnerShots, unlock.halfBallOrThinnerShots)
+        assertEquals(RatingState.EARLY, unlock.ratingState, "the state is the rating's own")
+        state.selectTable("table-a")
+        assertEquals(unlock, state.settled { it.tableFilter == "table-a" }.unlock)
+    }
+
+    @Test
+    fun theRatingIsWorkedOutOverAllTablesWhateverTableIsSelectedAndItsFitIsThePlanFit() = runTest {
+        val records = thirtyRecords()
+        val state = stateOver(stored(records))
+        state.requestAimFit()
+
+        val ui = state.settled { it.planFit != null }
+        val rating = assertNotNull(ui.rating)
+        assertEquals(30, rating.shotsUsed)
+        assertNotNull(rating.rating)
+        assertEquals(rating.fit, ui.planFit, "plans use the rating's own fit")
+        assertEquals(records.maxOf { it.recordedAtEpochMs }, rating.newestShotEpochMs)
+        assertEquals(records.minOf { it.recordedAtEpochMs }, ui.ratingSessionStartEpochMs, "all thirty shots are one session")
+
+        state.selectTable("table-a")
+        assertEquals(rating, state.settled { it.tableFilter == "table-a" }.rating)
+    }
+
+    @Test
+    fun underTwentyShotsTheRatingIsLockedWithTheCountOfShotsUsed() = runTest {
+        val ui = stateOver(stored(thirtyRecords().take(12))).settled()
+        val rating = assertNotNull(ui.rating)
+        assertEquals(RatingState.LOCKED, rating.state)
+        assertNull(rating.rating)
+        assertEquals(12, rating.shotsUsed)
+        assertEquals(RatingState.LOCKED, ui.unlock.ratingState)
+    }
+
+    @Test
+    fun aPhysicsVersionDifferentFromTheOneLastShownMarksTheRatingRecalculated() = runTest {
+        val ratingState = com.runout.app.storage.InMemoryRatingStateRepository()
+        ratingState.setLastShownPhysicsVersion(0)
+        val state = PlayerStatsState(
+            history = InMemoryShotHistoryRepository(stored(thirtyRecords())),
+            feedback = InMemoryTableFeedbackRepository(),
+            scope = backgroundScope,
+            drills = drills,
+            workDispatcher = StandardTestDispatcher(testScheduler),
+            ratingState = ratingState,
+            physicsVersion = 1,
+        ).also { it.start() }
+
+        assertTrue(assertNotNull(state.settled().rating).recalculated)
+    }
+
+    @Test
+    fun aShotTheQuestionWasSkippedForDoesNotCountTowardTheUnlock() = runTest {
+        val answered = thirtyRecords()
+        val skipped = answered.mapIndexed { index, record ->
+            if (index < 15) record.copy(outcome = record.outcome.copy(made = null)) else record
+        }
+        val ui = stateOver(stored(skipped)).settled()
+        assertEquals(15, ui.unlock.shots)
+        assertFalse(ui.unlock.unlocked)
     }
 }

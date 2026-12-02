@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -35,7 +36,9 @@ import com.runout.app.navigation.DrillGuideSource
 import com.runout.app.profile.AimFitState
 import com.runout.app.profile.PlayerStatsText
 import com.runout.app.profile.PlayerStatsUiState
+import com.runout.app.profile.PracticeProgressUi
 import com.runout.app.profile.practiseSourceFor
+import com.runout.app.storage.currentEpochMillis
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.profile.AimErrorEstimator
 import com.runout.engine.profile.PlayerStatsAggregator
@@ -76,8 +79,8 @@ internal const val PLANS_USE_ANSWERS_TEXT =
     "Your plans use your setup answers. Defaults has “Use my stats in plans”."
 
 /**
- * My Stats & Training: the numbers made from the shots the player recorded with Played, what the last miss was, and a
- * training plan of drills.
+ * My Stats & Training: the player's practice stage and Runout Rating cards, the numbers made from the shots the player
+ * recorded with Played, what the last miss was, and a training plan of drills.
  *
  * Simple shows three numbers (how often shots are made, how often the cue ball stops where planned, and how the player's
  * speed compares with the plan), the last miss and the plan; Pro adds the table of shot types, the speed bands, the
@@ -89,6 +92,9 @@ internal const val PLANS_USE_ANSWERS_TEXT =
  * @param onPractiseShot Called with the setup of the last missed shot for the drill guide.
  * @param onStartDrill Called with the id of a drill of the training plan.
  * @param plansUseStats Whether plans are made with the player's own aim from these shots; the screen says which.
+ * @param progress The practice stage and XP; the stage card shows it.
+ * @param onOpenStages Called to open the Practice stages sheet at the stage list or at how XP is earned.
+ * @param onOpenRating Called to open the Runout Rating page (from its card, locked or not).
  */
 @Composable
 internal fun PlayerStatsScreen(
@@ -99,11 +105,14 @@ internal fun PlayerStatsScreen(
     onStartDrill: (String) -> Unit,
     modifier: Modifier = Modifier,
     plansUseStats: Boolean = false,
+    progress: PracticeProgressUi = PracticeProgressUi(loaded = true),
+    onOpenStages: (StagesSheetTarget) -> Unit = {},
+    onOpenRating: () -> Unit = {},
 ) {
     val isPro = displayMode == AppDisplayMode.PRO
     // The first read: nothing to show until it ends, so the whole route is the loader (the top bar and Back stay).
-    val firstLoad = rememberLoaderState(waiting = !state.loaded)
-    if (!state.loaded || firstLoad.shown) {
+    val firstLoad = rememberLoaderState(waiting = !state.loaded || !progress.loaded)
+    if (!state.loaded || !progress.loaded || firstLoad.shown) {
         ScreenLoader(
             state = firstLoad,
             phrase = LoadingPhrases.WORKING_OUT_NUMBERS,
@@ -121,6 +130,22 @@ internal fun PlayerStatsScreen(
             .padding(horizontal = RunoutSpacing.Margin, vertical = RunoutSpacing.Card),
         verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Section),
     ) {
+        // The stage and the rating cover every table, so they come first and the table chips below them filter only what follows.
+        Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Card)) {
+            PracticeStageCard(
+                ui = progress,
+                pro = isPro,
+                onOpen = { onOpenStages(StagesSheetTarget.STAGES) },
+                onHowToEarn = { onOpenStages(StagesSheetTarget.HOW_TO_EARN) },
+            )
+            RunoutRatingCard(
+                rating = state.rating,
+                shots = state.unlock.shots,
+                pro = isPro,
+                nowEpochMs = remember { currentEpochMillis() },
+                onOpen = onOpenRating,
+            )
+        }
         if (state.tables.isNotEmpty()) {
             TableFilterRow(state = state, onSelectTable = onSelectTable)
         }

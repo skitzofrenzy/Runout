@@ -2,6 +2,107 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.15.2] - 2026-12-02
+
+### Fixed
+- **Ball Lines Follow the Collisions:** When the object ball runs into another ball on its way, its drawn line now bends where the two meet and the ball it hits is drawn moving, in the step view, in *All* and on the single suggested shot. Before, some of these lines carried on straight as if nothing were in the way.
+- **No More Pots Through a Kiss:** A pot whose object ball would graze another ball is now judged by how the balls really move: it is no longer offered when the kiss sends the ball off line, and when it still drops, its make chance comes from that motion.
+
+## [0.15.1] - 2026-12-02
+
+### Fixed
+- **The Path Physics Chip Gives Way to the Table:** A tap on a pocket or a drag on a ball just beside the *Path physics* chip now reaches the table; before, the chip's touch area took it and opened the path details or moved the chip.
+- **Other Shots Show the Shot You Will Get:** A row in *Other shots* or the pocket card now shows the make and position chances of the stroke the plan will play once you choose it, so the row and the step agree.
+- **Corner Labels Keep Off the Balls:** On the photo review, a corner label in a crowded end of the table now finds a free spot beside the corner instead of sitting on a ball.
+
+## [0.15.0] - 2026-12-02
+
+### Added
+- **Practice Stages:** My Stats now opens on your practice stage. You earn XP for recording shots, updating the table after a shot, finishing racks, saving drill sets, saving tables and notes, photo scans, the scorekeeper, lessons and calibrations, with daily limits so steady practice counts most. Twelve stages are open, each a little harder to reach, with a badge and a name; the *Practice stages* sheet shows them all and how XP is earned. A message tells you when you reach a new stage. Deleting your shot history never lowers your stage.
+- **Runout Rating:** Once 20 recorded shots can be used, the Runout Rating (0.0–999.9) shows how tightly you aim, worked out on your phone from the shots you record, with how sure it is (Early, Provisional, Settled), a chart over time, and how it is worked out. It is Runout's own measure and is not compared with any other rating.
+
+### Changed
+- **Shots Remember Whether You Moved the Cue Ball:** A shot recorded with Played now notes whether you placed the cue ball where it stopped (or took a photo), so cue-ball control is measured from real positions.
+- **One Count for Unlocking Your Stats:** My Stats and the plan card count the same shots.
+
+### Fixed
+- **Practice Drill Log:** A saved set now keeps its real date instead of "Today", and the made counter starts at 0, so saving without counting no longer records a pass.
+
+## [0.14.4] - 2026-12-02
+
+### Changed
+- **What's New From the Menu's Version Line:** The side menu no longer has a separate What's New item. The version line at its foot now reads *Runout v… • What's New*, with **What's New** underlined, and opens the release notes as before.
+
+## [0.14.3] - 2026-12-02
+
+### Changed
+- **One Name per Skill Level:** The three skill levels are called **New to Pool**, **Casual / League** and **Advanced / Competitive** everywhere: setup, Player Profile (now *Skill Level*), the side menu, Home's profile badge and the plan card. Player Profile no longer says Beginner or Intermediate, and the badge no longer says Pro, which is the display mode.
+
+## [0.14.2] - 2026-12-02
+
+### Added
+- **Feet or Metres:** A new **Units** choice in Defaults. **Imperial** (the default) shows lengths in feet and inches, speeds in ft/s and break speed in mph; **Metric** shows metres and centimetres, m/s and km/h. Every distance, position and speed in the app follows it: the shot figures, choosing where the cue ball stops, the path inspector, the plan breakdown, the photo review's ball list, table feel, calibration and the break-speed meter. TalkBack reads them in full words.
+
+## [0.14.1] - 2026-12-02
+
+### Added
+- **Tap, Then Drag in a Cluster:** Tap a ball and it is picked for a moment, with a ring around it; start a drag near it in that time and the picked ball moves, even when your finger lands on its neighbour. It works on the Plan table and on the photo review's table view. With TalkBack the ball stays picked for 10 seconds.
+
+### Fixed
+- **Balls Follow Your Finger in Fullscreen:** In the fullscreen table a dragged ball now stays under your finger; it used to trail behind it.
+- **Upright Again After Fullscreen:** Leaving the fullscreen table turns the app back upright when you came from portrait, also with auto-rotate off.
+- **Same-Numbered Balls on the Photo Review's Table:** The table view below the photo marks balls that share a number, rings the selected ball, and a tap on a ball there selects it in the list. While you drag one of two 3s, the magnifier says which (*Ball #3 · 2*).
+
+## [0.14.0] - 2026-12-02
+
+### Added
+- **Choose Another Shot:** The plan is a sandbox. Tap a pocket that two or more balls can go into and a card beside it lists them, each with its make and position chances; pick one and the plan carries on from that shot. The plan breakdown's row for the shot on the table now ends with **Other shots**, up to six makable shots into any pocket. In Pro each choice also shows its run-out chance once it is worked out. **Reset step** goes back to the plan's own shot.
+
+### Changed
+- **Pocket Chips Are Pro's:** The pocket chips under the step bar now show in Pro only; in Simple, tap a pocket on the table or use Other shots.
+
+## [0.13.1] - 2026-12-02
+
+### Fixed
+- **Labels Keep Off the Balls:** On the photo review, the corner labels (*HL*, *FR* …) and the *along the cushion's front edge* tag no longer cover a found ball; they move along their corner or step aside, and the number tags keep clear of them.
+- **Told Where Balls Move When Zoomed In:** Dragging a found ball while zoomed into the photo pans the photo as before, and now also says once that balls move on the table view below.
+
+### Changed
+- **Photo and Table Side by Side:** On a wide screen (a tablet, or a phone in landscape) the photo and the table view sit side by side on the photo review, with Undo and Redo centred under both.
+- **Two of a Number in Edit Balls:** When two balls share a number, its chip in Edit Balls reads *3 ×2*.
+
+## [0.13.0] - 2026-12-01
+
+### Added
+- **Two Balls With One Number:** Public tables sometimes have a spare ball from another set. The photo review now lets you keep two balls with the same number: they are listed as *Ball #3 · 1* and *Ball #3 · 2*, a card at the top says which numbers repeat with a **Fix** for each, and Next asks *Keep duplicate numbers?* once. In 8-Ball and Blackball each ball is planned as the number it shows: two 3s are two solids, and the 8 is on only when both are down. 9-Ball and 10-Ball need each number once, and a second cue ball or a second game ball always has to be changed or removed first.
+
+### Changed
+- **Changing a Number Changes One Ball:** Picking a number another ball already has no longer swaps the two balls' numbers; both keep it. **Swap instead**, under the number grid, does the swap when that is what you meant, and Undo takes back either.
+
+## [0.12.0] - 2026-12-01
+
+### Changed
+- **The Photo Is for Finding Balls:** On *Check Corners & Balls* the photo is now only for finding balls: tap the cloth to add a ball (only inside the cushions), tap a found ball to remove it or change its number. Balls no longer move on the photo; drag them on the table view below it.
+- **Zoom In to Tap Precisely:** Pinch or use the zoom buttons to zoom into the photo and pan around it, so a tap lands on the ball you mean.
+- **See the Photo Under the Marks:** The found balls are drawn smaller, with numbers as easy to read as before, and an **Outlines** switch leaves only a ring around each ball so you can see the photo beneath.
+
+### Added
+- **Undo, Redo and Reset to Detected:** Every add, removal, number change, move and corner drag on the photo review can be undone and redone, and **Reset to detected** brings back the balls exactly as they were found.
+
+### Fixed
+- **Reset IDs Is Gone:** The cramped Reset IDs button and the removal banner are replaced by Undo.
+- **No Ball Lost in the Scan:** A ball the photo finds but cannot give a number of its own is now kept, marked for review, instead of being left out. While two balls share a number, the review says which and waits for you to change or remove one.
+
+## [0.11.0] - 2026-12-01
+
+### Added
+- **Plan at a Glance:** A card at the top of Plan shows two rings for the plan's average make chance and average position chance per shot, the run-out chance, and the skill level likely to run it out. Tap it for the **Plan breakdown**: one row per shot with the same figures, opening into what makes the shot and the position hard.
+- **Your Own Figures:** After 20 recorded shots, the rings and the breakdown also show the plan with your own measured accuracy, next to your chosen level. Until then the card shows how many shots are left.
+
+### Changed
+- **Position Means Cue-Ball Control:** Position now measures how likely the cue ball is to stop where the next shot stays easy, without counting the next shot's own difficulty again.
+- **A Calmer Plan Screen:** The run-out chance moves into the card; the step bar fits on two rows on narrow phones and names the shot ("Shot 3 · #3 → Foot Right"); the Fullscreen and Reset Defaults chips are gone (fullscreen stays in the top bar, Reset step stays); the hint line shows until you first use the table; percentages read the same everywhere.
+
 ## [0.10.4] - 2026-12-01
 
 ### Improved

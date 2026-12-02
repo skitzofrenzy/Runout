@@ -38,7 +38,7 @@ internal object ChosenStopWording {
     /** Under this miss the Simple card says the stroke lands right on the spot. */
     private const val RIGHT_ON_SPOT_METERS: Double = 0.02
 
-    /** Under this miss the Pro title says "under 1 cm". */
+    /** Under this miss the Pro title says "under 1 cm" (or "under 0.4 in"). */
     private const val UNDER_A_CM_METERS: Double = 0.01
 
     private const val NEARER_OR_FURTHER_METERS: Double = 0.10
@@ -56,20 +56,17 @@ internal object ChosenStopWording {
 
     // ---- Distances ---------------------------------------------------------------------------------------------
 
-    /** [meters] as whole centimetres, or as metres with one decimal from one metre up: `"18 cm"`, `"1.2 m"`. */
-    fun distance(meters: Double): String {
-        val value = meters.coerceAtLeast(0.0)
-        if (value >= 1.0) {
-            val tenths = (value * 10.0).roundToInt()
-            return "${tenths / 10}.${tenths % 10} m"
-        }
-        return "${(value * 100.0).roundToInt()} cm"
-    }
-
-    /** How far the stop is from the spot, as the screen reader's state description puts it: `"Your spot, stops 4 cm away"`. */
-    fun handleStateDescription(result: ChosenStopResult?): String {
+    /**
+     * How far the stop is from the spot, as the screen reader's state description puts it: `"Your spot, stops 4
+     * centimetres away"` (Imperial: `"Your spot, stops 2 inches away"`).
+     */
+    fun handleStateDescription(result: ChosenStopResult?, units: UnitSystem): String {
         val miss = result?.takeIf { it.outcome == ChosenStopOutcome.APPLIED }?.missMeters
-        return if (miss == null) HANDLE_PLANNED_STATE else "Your spot, stops ${distance(miss)} away"
+        return if (miss == null) {
+            HANDLE_PLANNED_STATE
+        } else {
+            "Your spot, stops ${units.distance(miss.coerceAtLeast(0.0), spoken = true)} away"
+        }
     }
 
     // ---- The stroke --------------------------------------------------------------------------------------------
@@ -143,17 +140,21 @@ internal object ChosenStopWording {
     }
 
     /** The Simple card's sentence for a stroke that reaches the spot, with the route and how close it lands. */
-    fun strokeSentence(result: ChosenStopResult): String {
+    fun strokeSentence(result: ChosenStopResult, units: UnitSystem, spoken: Boolean = false): String {
         val applied = result.applied ?: return ""
         val change = strokeChange(result.plannerStroke, applied)
         val speed = "speed ${PlayerProfile.formatSpeedUnits(applied.speedUnits)}"
         val head = if (change == null) "To stop here: $speed" else "To stop here: $change ($speed)"
-        return "$head${cushionsInSentence(applied.cushions)}. ${landsLine(applied.missMeters)}"
+        return "$head${cushionsInSentence(applied.cushions)}. ${landsLine(applied.missMeters, units, spoken)}"
     }
 
     /** `"Lands about 4 cm away."`, or `"Lands right on the spot."` under 2 cm. */
-    fun landsLine(missMeters: Double): String =
-        if (missMeters < RIGHT_ON_SPOT_METERS) "Lands right on the spot." else "Lands about ${distance(missMeters)} away."
+    fun landsLine(missMeters: Double, units: UnitSystem, spoken: Boolean = false): String =
+        if (missMeters < RIGHT_ON_SPOT_METERS) {
+            "Lands right on the spot."
+        } else {
+            "Lands about ${units.distance(missMeters, spoken)} away."
+        }
 
     // ---- Cushions ----------------------------------------------------------------------------------------------
 
@@ -188,12 +189,16 @@ internal object ChosenStopWording {
     // ---- Pro figures -------------------------------------------------------------------------------------------
 
     /** The Pro title: `"Stops 4 cm from your spot"`, `"Stops under 1 cm from your spot"`. */
-    fun proTitle(missMeters: Double): String =
-        if (missMeters < UNDER_A_CM_METERS) "Stops under 1 cm from your spot" else "Stops ${distance(missMeters)} from your spot"
+    fun proTitle(missMeters: Double, units: UnitSystem, spoken: Boolean = false): String =
+        if (missMeters < UNDER_A_CM_METERS) {
+            "Stops ${units.underTinyDistance(spoken)} from your spot"
+        } else {
+            "Stops ${units.distance(missMeters, spoken)} from your spot"
+        }
 
     /** `"Speed 6.25 · 1.43 m/s · tip side 0.00 R, height −0.30 R"`. [speedMps] is the cue speed of the stroke. */
-    fun proStrokeLine(candidate: RestTargetCandidate, speedMps: Double): String =
-        "Speed ${PlayerProfile.formatSpeedUnits(candidate.speedUnits)} · ${fixed(speedMps, 2)} m/s · " +
+    fun proStrokeLine(candidate: RestTargetCandidate, speedMps: Double, units: UnitSystem, spoken: Boolean = false): String =
+        "Speed ${PlayerProfile.formatSpeedUnits(candidate.speedUnits)} · ${units.speed(speedMps, spoken)} · " +
             "tip side ${fixed(candidate.tip.sideRatio, 2)} R, height ${fixed(candidate.tip.verticalRatio, 2)} R"
 
     /** `"Change from plan: speed −0.75 (7 → 6.25), height −0.20 R"`, or `"Change from plan: none"`. */
@@ -218,10 +223,10 @@ internal object ChosenStopWording {
      * The next ball from the new leave against the planner's: Simple `"Next ball #4: closer, a straighter angle, an easier pot."`,
      * Pro `"Next ball #4: 40 cm away, 15° cut, 94 % (plan: 85 cm, 32°, 86 %)"`. `null` when the plan has no next shot.
      */
-    fun nextBallLine(result: ChosenStopResult, simple: Boolean): String? {
+    fun nextBallLine(result: ChosenStopResult, simple: Boolean, units: UnitSystem, spoken: Boolean = false): String? {
         val now = result.appliedLeave ?: return null
         val plan = result.plannerLeave
-        return if (simple) nextBallSimple(now, plan) else nextBallPro(now, plan)
+        return if (simple) nextBallSimple(now, plan) else nextBallPro(now, plan, units, spoken)
     }
 
     private fun nextBallSimple(now: NextBallLeave, plan: NextBallLeave?): String {
@@ -246,13 +251,13 @@ internal object ChosenStopWording {
         return "$lead $distance, $angle, $pot."
     }
 
-    private fun nextBallPro(now: NextBallLeave, plan: NextBallLeave?): String {
-        val figures = "${centimetres(now.distanceMeters)} away, ${degrees(now.cutAngleRadians).roundToInt()}° cut, " +
+    private fun nextBallPro(now: NextBallLeave, plan: NextBallLeave?, units: UnitSystem, spoken: Boolean): String {
+        val figures = "${units.distance(now.distanceMeters, spoken)} away, ${degrees(now.cutAngleRadians).roundToInt()}° cut, " +
             "${wholePercent(now.makeProbability)} %"
         val head = "Next ball #${now.ballNumber}: $figures"
         if (plan == null) return head
         val ball = if (plan.ballNumber == now.ballNumber) "" else "#${plan.ballNumber}, "
-        return "$head (plan: $ball${centimetres(plan.distanceMeters)}, ${degrees(plan.cutAngleRadians).roundToInt()}°, " +
+        return "$head (plan: $ball${units.distance(plan.distanceMeters, spoken)}, ${degrees(plan.cutAngleRadians).roundToInt()}°, " +
             "${wholePercent(plan.makeProbability)} %)"
     }
 
@@ -278,16 +283,16 @@ internal object ChosenStopWording {
     }
 
     /** `"No stroke stops there. Closest: 18 cm short."`, or just the first sentence when no stroke gets anywhere near. */
-    fun notReachedMessage(result: ChosenStopResult): String {
+    fun notReachedMessage(result: ChosenStopResult, units: UnitSystem, spoken: Boolean = false): String {
         val closest = result.closest ?: return NOT_REACHED
         val direction = closestDirection(result)?.let { " ${it.word}" } ?: " away"
-        return "$NOT_REACHED Closest: ${distance(closest.missMeters)}$direction."
+        return "$NOT_REACHED Closest: ${units.distance(closest.missMeters.coerceAtLeast(0.0), spoken)}$direction."
     }
 
     /** The lines of a spot that cannot be reached: the message, how to use the hint, and in Pro the closest stroke. */
-    fun notReachedLines(result: ChosenStopResult, simple: Boolean): List<String> {
-        val closest = result.closest ?: return listOf(notReachedMessage(result))
-        val lines = mutableListOf(notReachedMessage(result), USE_THE_RING)
+    fun notReachedLines(result: ChosenStopResult, simple: Boolean, units: UnitSystem): List<String> {
+        val closest = result.closest ?: return listOf(notReachedMessage(result, units))
+        val lines = mutableListOf(notReachedMessage(result, units), USE_THE_RING)
         if (!simple) {
             lines += "Closest stroke: ${familyLabel(closest.family)} · speed ${PlayerProfile.formatSpeedUnits(closest.speedUnits)} · " +
                 cushionsShort(closest.cushions)
@@ -298,35 +303,43 @@ internal object ChosenStopWording {
     // ---- The step bar ------------------------------------------------------------------------------------------
 
     /** The one line under the step bar for a finished request: reached, not reached or failed. */
-    fun stepBarLine(result: ChosenStopResult, simple: Boolean): String = when (result.outcome) {
+    fun stepBarLine(result: ChosenStopResult, simple: Boolean, units: UnitSystem): String = when (result.outcome) {
         ChosenStopOutcome.FAILED -> FAILED
-        ChosenStopOutcome.NOT_REACHED -> notReachedMessage(result)
+        ChosenStopOutcome.NOT_REACHED -> notReachedMessage(result, units)
         ChosenStopOutcome.APPLIED -> {
             val miss = result.applied?.missMeters ?: 0.0
             if (simple) {
-                if (miss < RIGHT_ON_SPOT_METERS) "Stops right on your spot" else "Stops about ${distance(miss)} from your spot"
+                if (miss < RIGHT_ON_SPOT_METERS) "Stops right on your spot" else "Stops about ${units.distance(miss)} from your spot"
             } else {
-                "${proTitle(miss)} · ${cushionCount(result.applied?.cushions.orEmpty())}"
+                "${proTitle(miss, units)} · ${cushionCount(result.applied?.cushions.orEmpty())}"
             }
         }
     }
 
     /** What a screen reader says once when a request ends: the whole result, in the order the guide gives. */
-    fun announcement(result: ChosenStopResult, simple: Boolean): String = when (result.outcome) {
+    fun announcement(result: ChosenStopResult, simple: Boolean, units: UnitSystem): String = when (result.outcome) {
         ChosenStopOutcome.FAILED -> FAILED
-        ChosenStopOutcome.NOT_REACHED -> "${notReachedMessage(result)} $PLAN_UNCHANGED"
+        ChosenStopOutcome.NOT_REACHED -> "${notReachedMessage(result, units, spoken = true)} $PLAN_UNCHANGED"
         ChosenStopOutcome.APPLIED -> {
             val applied = result.applied
             val parts = if (applied == null) {
                 emptyList()
             } else if (simple) {
-                listOfNotNull(strokeSentence(result), nextBallLine(result, simple = true))
+                listOfNotNull(
+                    strokeSentence(result, units, spoken = true),
+                    nextBallLine(result, simple = true, units = units, spoken = true),
+                )
             } else {
                 listOfNotNull(
-                    proTitle(applied.missMeters),
-                    proStrokeLine(applied, result.appliedSpeedMps ?: PlayerProfile.speedForUnits(applied.speedUnits)),
+                    proTitle(applied.missMeters, units, spoken = true),
+                    proStrokeLine(
+                        applied,
+                        result.appliedSpeedMps ?: PlayerProfile.speedForUnits(applied.speedUnits),
+                        units,
+                        spoken = true,
+                    ),
                     routeLine(applied.cushions),
-                    nextBallLine(result, simple = false),
+                    nextBallLine(result, simple = false, units = units, spoken = true),
                 )
             }
             parts.joinToString(". ") { it.trimEnd('.') } + "."
@@ -344,8 +357,8 @@ internal object ChosenStopWording {
             cushionsShort(candidate.cushions)
 
     /** Line 2 of a way: `"4 cm off · make 88 %"`. */
-    fun wayOutcome(candidate: RestTargetCandidate): String {
-        val off = if (candidate.missMeters < UNDER_A_CM_METERS) "under 1 cm" else distance(candidate.missMeters)
+    fun wayOutcome(candidate: RestTargetCandidate, units: UnitSystem): String {
+        val off = if (candidate.missMeters < UNDER_A_CM_METERS) units.underTinyDistance() else units.distance(candidate.missMeters)
         return "$off off · make ${wholePercent(candidate.makeProbability)} %"
     }
 
@@ -361,11 +374,11 @@ internal object ChosenStopWording {
     // ---- The magnifier badge -----------------------------------------------------------------------------------
 
     /** The magnifier's badge: `"Cue ball stop"` in Simple, the distance to the next ball in Pro (`"38 cm to #4"`). */
-    fun loupeBadge(simple: Boolean, distanceToNextMeters: Double?, nextBallNumber: Int?): String =
+    fun loupeBadge(simple: Boolean, distanceToNextMeters: Double?, nextBallNumber: Int?, units: UnitSystem): String =
         if (simple || distanceToNextMeters == null || nextBallNumber == null) {
             LOUPE_BADGE_SIMPLE
         } else {
-            "${centimetres(distanceToNextMeters)} to #$nextBallNumber"
+            "${units.distance(distanceToNextMeters)} to #$nextBallNumber"
         }
 
     // ---- Number formats ----------------------------------------------------------------------------------------
@@ -376,8 +389,6 @@ internal object ChosenStopWording {
     private const val POINT_EPSILON: Double = 1e-9
 
     private fun degrees(radians: Double): Double = abs(radians) * 180.0 / PI
-
-    private fun centimetres(meters: Double): String = "${(meters * 100.0).roundToInt()} cm"
 
     /** [value] with [decimals] decimals and a real minus sign; a value that rounds to zero carries no sign. */
     private fun fixed(value: Double, decimals: Int): String {

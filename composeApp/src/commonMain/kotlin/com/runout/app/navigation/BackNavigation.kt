@@ -48,7 +48,7 @@ internal data class BackContext(
  * 3. the fullscreen table is left;
  * 4. a legal document goes back to About & Legal;
  * 5. the drill guide goes back a step (guide, corners, photo) and from the photo step to the tab it was opened from;
- * 6. any other pushed route goes back to the tab it was opened from;
+ * 6. the Runout Rating page goes back to My Stats, and any other pushed route to the tab it was opened from;
  * 7. a tab other than Home goes to Home;
  * 8. Home leaves the app.
  *
@@ -79,6 +79,7 @@ internal fun backActionFor(context: BackContext): BackAction {
             } else {
                 BackAction.DrillGuideStepBack
             }
+        ActiveRoute.RunoutRating -> BackAction.Navigate(ActiveRoute.PlayerStats)
         ActiveRoute.PhotoScan,
         is ActiveRoute.LearnWalkthroughPlayer,
         is ActiveRoute.LearnTutorialPlayer,

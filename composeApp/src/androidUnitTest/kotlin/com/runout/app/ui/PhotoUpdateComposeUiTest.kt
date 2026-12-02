@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -76,6 +77,10 @@ class PhotoUpdateComposeUiTest {
         composeRule.onNodeWithText("No table nearby? Try a built-in sample photo").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText(sample.title).performScrollTo().performClick()
+        // The balls are laid out away from the main thread.
+        composeRule.waitUntil(timeoutMillis = 60_000L) {
+            composeRule.onAllNodes(hasText("Your table (", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.waitForIdle()
     }
 

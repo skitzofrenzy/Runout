@@ -91,7 +91,7 @@ Some standard colours are easy to confuse under warm or dim light:
 | 2 (blue) and 4 (purple) | Close hues under cool or dim light |
 | Snooker pink and red | Pink can wash out towards red under some lights |
 
-Balls with low confidence are highlighted on the confirm screen. Each numbered ball appears at most once, so assign identities jointly (the Hungarian algorithm on a detections × identities cost matrix) rather than one ball at a time.
+Balls with low confidence are highlighted on the confirm screen. Detection assumes each numbered ball appears at most once, so it assigns identities jointly (the Hungarian algorithm on a detections × identities cost matrix) rather than one ball at a time. A table can still hold two balls with one number (a spare from another set): detection never proposes such a twin, the player creates it in the review by giving a ball a number another ball has, and from then on each ball keeps its own id beside its printed number ([ADR-0015](../adr/0015-ball-identity-separate-from-printed-number.md)). A ball added by a tap when every number is in use also keeps the number its colour suggests and shows as a duplicate.
 
 **Balls the first pass misses, and colours under broadcast light.**
 - **Why the first pass misses them:** on saturated cloth, a ball of the cloth's own colour passes the cloth test on its lit side and the drop-shadow test on its shaded side. A glossy black ball mirrors the cloth, so most of its surface reads as dark cloth colour. Neither forms a blob.

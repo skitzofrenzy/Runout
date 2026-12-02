@@ -175,7 +175,7 @@ object RestTargetSolver {
         shouldStop: () -> Boolean = { false },
     ): RestTargetResult {
         val cue = layout.cueBall() ?: return RestTargetResult(emptyList(), reachable = false)
-        val targetBall = layout.ballByNumber(step.targetBall.number)
+        val targetBall = layout.ballById(step.targetBall.id)
             ?: return RestTargetResult(emptyList(), reachable = false)
         if (rules.legalTargetBalls(layout).none { it.number == targetBall.number }) {
             return RestTargetResult(emptyList(), reachable = false)
@@ -297,17 +297,16 @@ object RestTargetSolver {
                 missMeters = rest.distanceTo(target),
                 route = route,
                 make = lazy(LazyThreadSafetyMode.NONE) {
-                    ExecutionErrorModel.makeProbability(
-                        windows = windows,
-                        table = layout.table,
+                    ExecutionErrorModel.strokeMakeProbability(
+                        layout = layout,
                         targetBall = targetBall,
-                        cueBallRadiusMeters = cue.radiusMeters,
                         pocket = pocket,
                         aim = stroke.setup.compensatedAim.geometricAim,
                         cueSpeedMps = stroke.setup.cueSpeedMps,
                         tip = tip,
                         playerProfile = profile,
-                        otherBalls = layout.balls,
+                        nominal = simulation,
+                        windows = windows,
                     )
                 },
             )

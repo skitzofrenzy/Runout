@@ -684,6 +684,7 @@ private fun OverheadTrajectoryPreviewCanvas(
 
 @Composable
 private fun KinematicEventRow(event: TrackedTrajectoryEvent) {
+    val unitSystem = LocalUnitSystem.current
     val accent = eventColor(event.type)
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -704,8 +705,8 @@ private fun KinematicEventRow(event: TrackedTrajectoryEvent) {
                 color = accent,
             )
             Text(
-                text = "t = ${formatFixed(event.timestampSeconds, 2)} s • pos ${formatPositionMeters(event.positionMeters)} • " +
-                    "speed ${formatFixed(event.speedBeforeMps, 2)} → ${formatFixed(event.speedAfterMps, 2)} m/s",
+                text = "t = ${formatFixed(event.timestampSeconds, 2)} s • pos ${unitSystem.position(event.positionMeters.x, event.positionMeters.y)} • " +
+                    "speed ${unitSystem.speed(event.speedBeforeMps)} → ${unitSystem.speed(event.speedAfterMps)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -826,8 +827,7 @@ private fun FittedParameterRow(
 
 @Composable
 private fun HeldOutValidationSection(report: CalibrationValidationReport) {
-    val calStopMm = report.calibratedStoppingRmsErrorMeters * METERS_TO_MM
-    val defStopMm = report.defaultStoppingRmsErrorMeters * METERS_TO_MM
+    val unitSystem = LocalUnitSystem.current
     val stopReductionPct = report.relativeStoppingErrorReductionFraction * 100.0
     val reboundReductionPct = relativeReductionPercent(
         calibrated = report.calibratedReboundSpeedRmsErrorMps,
@@ -872,8 +872,8 @@ private fun HeldOutValidationSection(report: CalibrationValidationReport) {
             }
 
             Text(
-                text = "Calibrated Stopping RMS: ${formatFixed(calStopMm, 1)} mm vs " +
-                    "Default Stopping RMS: ${formatFixed(defStopMm, 1)} mm (${formatFixed(stopReductionPct, 1)}% error reduction)",
+                text = "Calibrated Stopping RMS: ${unitSystem.fineLength(report.calibratedStoppingRmsErrorMeters)} vs " +
+                    "Default Stopping RMS: ${unitSystem.fineLength(report.defaultStoppingRmsErrorMeters)} (${formatFixed(stopReductionPct, 1)}% error reduction)",
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -885,8 +885,8 @@ private fun HeldOutValidationSection(report: CalibrationValidationReport) {
             ) {
                 ValidationMetricTile(
                     title = "Rebound Speed RMS",
-                    calibratedText = "${formatFixed(report.calibratedReboundSpeedRmsErrorMps, 3)} m/s",
-                    defaultText = "Default ${formatFixed(report.defaultReboundSpeedRmsErrorMps, 3)} m/s",
+                    calibratedText = unitSystem.speed(report.calibratedReboundSpeedRmsErrorMps, metricDecimals = 3, imperialDecimals = 2),
+                    defaultText = "Default ${unitSystem.speed(report.defaultReboundSpeedRmsErrorMps, metricDecimals = 3, imperialDecimals = 2)}",
                     reductionText = "${formatFixed(reboundReductionPct, 1)}% better",
                     modifier = Modifier.weight(1f),
                 )
@@ -948,6 +948,7 @@ private fun TableLevelCard(
     slowRollLateralDriftMeters: Double,
     fittedMuR: Double,
 ) {
+    val unitSystem = LocalUnitSystem.current
     val fineSlopeRad = remember(slowRollDistanceMeters, slowRollLateralDriftMeters, fittedMuR) {
         TableLevelCalibration.estimateSlopeFromSlowRoll(
             rollDistanceMeters = slowRollDistanceMeters,
@@ -1026,7 +1027,6 @@ private fun TableLevelCard(
             SlopeGrid3x3(slopeMap = slopeMap)
 
             // Slow-Roll Fine Drift Check
-            val driftMm = slowRollLateralDriftMeters * METERS_TO_MM
             val fineDeg = radiansToDegrees(fineSlopeRad)
             val fineMmPerM = radToMmPerM(fineSlopeRad)
             Surface(
@@ -1048,8 +1048,8 @@ private fun TableLevelCard(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Lateral drift: ${formatFixed(driftMm, 1)} mm over " +
-                            "${formatFixed(slowRollDistanceMeters, 1)} m -> Fine slope: " +
+                        text = "Lateral drift: ${unitSystem.fineLength(slowRollLateralDriftMeters)} over " +
+                            "${unitSystem.travel(slowRollDistanceMeters)} -> Fine slope: " +
                             "${formatFixed(fineDeg, 2)} deg (${formatFixed(fineMmPerM, 1)} mm/m)",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
@@ -1099,6 +1099,7 @@ private fun SlopeCellTile(
     cell: SlopeCell?,
     modifier: Modifier = Modifier,
 ) {
+    val unitSystem = LocalUnitSystem.current
     val magRad = if (cell != null) hypot(cell.slopeXRad, cell.slopeYRad) else 0.0
     val isCellUnlevel = magRad >= TableLevelCalibration.UNLEVEL_WARNING_THRESHOLD_RAD
     val cellAccent = if (isCellUnlevel) CalWarningAmber else CalSuccessGreen
@@ -1133,7 +1134,7 @@ private fun SlopeCellTile(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = formatPositionMeters(cell.centerMeters),
+                    text = unitSystem.position(cell.centerMeters.x, cell.centerMeters.y),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1200,9 +1201,6 @@ private fun relativeReductionPercent(calibrated: Double, baseline: Double): Doub
 private fun radiansToDegrees(rad: Double): Double = rad * 180.0 / PI
 
 private fun radToMmPerM(rad: Double): Double = tan(rad) * METERS_TO_MM
-
-private fun formatPositionMeters(pos: Vec2): String =
-    "(${formatFixed(pos.x, 2)}, ${formatFixed(pos.y, 2)}) m"
 
 private fun formatFixed(value: Double, decimals: Int): String {
     if (!value.isFinite()) return "0"

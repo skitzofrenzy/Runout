@@ -151,11 +151,11 @@ class SpeedStepButtonsComposeUiTest {
     }
 
     @Test
-    fun theProSpeedBubbleAddsMetresPerSecond() {
+    fun theProSpeedBubbleAddsFeetPerSecondInImperial() {
         show(7.25, AppDisplayMode.PRO)
         speedSlider().performTouchInput { down(center) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(RUNOUT_SLIDER_BUBBLE_TAG).assertTextEquals(formatSpeedBubble(7.25, AppDisplayMode.PRO))
+        composeRule.onNodeWithTag(RUNOUT_SLIDER_BUBBLE_TAG).assertTextEquals(formatSpeedBubble(7.25, AppDisplayMode.PRO, unitSystem = UnitSystem.IMPERIAL))
         speedSlider().performTouchInput { up() }
     }
 }

@@ -64,6 +64,8 @@ import com.runout.engine.profile.AimErrorEstimator
  * disabled until [myStatsShots] arrives.
  * @param speedAdvice Whether the shot card says to play harder or softer to match the plan on the table in use.
  * @param onSpeedAdviceChange Called with the new setting.
+ * @param unitSystem Whether lengths and speeds are shown in feet, inches and mph, or in metres, centimetres and km/h.
+ * @param onUnitSystemChange Called with the system the person picks.
  * @param onDeleteShotHistory Called when the person confirms deleting every recorded shot and table note; `null` leaves
  * the row out.
  */
@@ -84,6 +86,8 @@ internal fun DefaultsScreen(
     myStatsWorking: Boolean = false,
     speedAdvice: Boolean = true,
     onSpeedAdviceChange: (Boolean) -> Unit = {},
+    unitSystem: UnitSystem = UnitSystem.DEFAULT,
+    onUnitSystemChange: (UnitSystem) -> Unit = {},
     onDeleteShotHistory: (() -> Unit)? = null,
 ) {
     Column(
@@ -99,6 +103,7 @@ internal fun DefaultsScreen(
         ShowSafetyChanceRow(checked = showSafetyChance, onCheckedChange = onShowSafetyChanceChange)
         UseMyStatsRow(checked = useMyStats, onCheckedChange = onUseMyStatsChange, fitShots = myStatsShots, working = myStatsWorking)
         SpeedAdviceRow(checked = speedAdvice, onCheckedChange = onSpeedAdviceChange)
+        UnitsRow(selected = unitSystem, onSelect = onUnitSystemChange)
         if (onDeleteShotHistory != null) {
             DeleteShotHistoryRow(onConfirmDelete = onDeleteShotHistory)
         }
@@ -351,9 +356,43 @@ internal fun SpeedAdviceRow(
     )
 }
 
+private val unitSystemChoices: List<Pair<UnitSystem, String>> = listOf(
+    UnitSystem.IMPERIAL to UnitSystem.IMPERIAL.label,
+    UnitSystem.METRIC to UnitSystem.METRIC.label,
+)
+
 /**
- * Delete my shot history: removes every recorded shot and table note from this device after a confirmation. Nothing
- * else is touched, and nothing was ever sent anywhere.
+ * Units: whether lengths and speeds are shown in feet, inches, ft/s and mph (a break), or in metres, centimetres, m/s
+ * and km/h. Table sizes keep their names either way.
+ */
+@Composable
+internal fun UnitsRow(
+    selected: UnitSystem,
+    onSelect: (UnitSystem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DefaultsRow(
+        title = "Units",
+        description = "Imperial shows feet and inches, ft/s, and mph for a break. Metric shows metres and " +
+            "centimetres, m/s, and km/h for a break. Table sizes keep their names.",
+        modifier = modifier,
+    ) {
+        SegmentedChoice(
+            choices = unitSystemChoices,
+            selected = selected,
+            onSelect = onSelect,
+        )
+    }
+}
+
+/** What the confirmation says: what goes, that the practice stage stays, and that it cannot be undone. */
+internal const val DELETE_SHOT_HISTORY_MESSAGE: String =
+    "This removes the shots you recorded with Played and your notes about how tables play. " +
+        "Your practice stage stays; your stats and rating start again. It cannot be undone."
+
+/**
+ * Delete my shot history: removes every recorded shot and table note from this device after a confirmation, with the
+ * activity log and the rating history. The practice stage and its XP stay. Nothing was ever sent anywhere.
  */
 @Composable
 internal fun DeleteShotHistoryRow(
@@ -379,7 +418,7 @@ internal fun DeleteShotHistoryRow(
         AlertDialog(
             onDismissRequest = { confirming = false },
             title = { Text("Delete all recorded shots and table notes?") },
-            text = { Text("This removes the shots you recorded with Played and your notes about how tables play. It cannot be undone.") },
+            text = { Text(DELETE_SHOT_HISTORY_MESSAGE) },
             confirmButton = {
                 TextButton(
                     onClick = {

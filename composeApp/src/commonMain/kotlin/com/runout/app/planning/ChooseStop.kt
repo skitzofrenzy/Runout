@@ -154,6 +154,7 @@ private fun apply(run: StopRun, results: Map<Int, ChosenStopResult>, base: Chose
         speedUnits = candidate.speedUnits,
         pocketId = step.pocketId,
         targetBallNumber = step.targetBall.number,
+        targetBallId = step.targetBall.id,
     )
     val planned: RollingPlanState? = PlannerTiming.measure(
         op = PlannerTiming.OP_STOP_REPLAN,

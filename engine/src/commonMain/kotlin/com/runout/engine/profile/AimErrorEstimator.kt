@@ -1,8 +1,12 @@
 package com.runout.engine.profile
 
+import com.runout.engine.model.Ball
 import com.runout.engine.model.PlayerProfile
+import com.runout.engine.model.PocketSpec
 import com.runout.engine.model.ShaftType
+import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
+import com.runout.engine.physics.GhostBallAim
 import com.runout.engine.physics.GhostBallAiming
 import com.runout.engine.physics.PocketEntry
 import com.runout.engine.physics.SpinPhysics
@@ -11,6 +15,7 @@ import com.runout.engine.planner.ExecutionErrorModel
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /**
  * The fitted personal aim error: [aimErrorStdRad] is `sigma_aim` (the cue-line spread at
@@ -61,6 +66,9 @@ data class AimErrorFit(
  * counted into the fitted spread; the shots recorded are not selected by their outcome (a player who skips the question
  * after a miss would bias the fit toward steadiness); the table's pockets and cloth are those passed in; shots are
  * independent. With fewer than [MIN_RECORDS] made or missed records it returns `null`.
+ *
+ * **Weights.** The fit of prepared shots can weight each shot's log-likelihood term (see [fitShots]); [RunoutRating] uses
+ * that to let newer shots count more. [fit] itself counts every shot once.
  */
 object AimErrorEstimator {
     const val MIN_RECORDS: Int = 20
@@ -85,6 +93,12 @@ object AimErrorEstimator {
     fun sigmaAt(index: Int): Double =
         SIGMA_MIN_RAD * (SIGMA_MAX_RAD / SIGMA_MIN_RAD).pow(index.toDouble() / (SIGMA_STEPS - 1))
 
+    /** The grid index whose [sigmaAt] is nearest to [sigma] on the log scale, clamped to the grid. */
+    internal fun sigmaIndexOf(sigma: Double): Int {
+        val position = ln(sigma / SIGMA_MIN_RAD) / ln(SIGMA_MAX_RAD / SIGMA_MIN_RAD) * (SIGMA_STEPS - 1)
+        return if (position.isNaN()) 0 else position.roundToInt().coerceIn(0, SIGMA_STEPS - 1)
+    }
+
     /**
      * The fit to [records] (those with a recorded outcome), with `sigma_aim`'s prior centred on
      * [questionnaireAimErrorStdRad] (the profile's value from the quick-start questions). [tableFor] gives each record's
@@ -101,7 +115,18 @@ object AimErrorEstimator {
         return fitShots(shots, questionnaireAimErrorStdRad)
     }
 
-    internal fun fitShots(shots: List<PreparedShot>, questionnaireAimErrorStdRad: Double): AimErrorFit {
+    /**
+     * The fit to [shots] that are already prepared. [weights], when given, holds one non-negative weight per shot (in the
+     * order of [shots]) that multiplies that shot's term of the log-likelihood; the prior is not weighted. Without
+     * weights every shot counts once, which is the fit of [fit]. [AimErrorFit.recordCount] and
+     * [AimErrorFit.madeCount] are always plain counts of the shots.
+     */
+    internal fun fitShots(
+        shots: List<PreparedShot>,
+        questionnaireAimErrorStdRad: Double,
+        weights: DoubleArray? = null,
+    ): AimErrorFit {
+        require(weights == null || weights.size == shots.size) { "one weight per shot" }
         val centre = ln(questionnaireAimErrorStdRad.takeIf { it > 0.0 } ?: PlayerProfile.DEFAULT_AIM_ERROR_STD_RAD)
         val profiles = Array(SIGMA_STEPS) { j ->
             Array(SLOPES.size) { k -> PlayerProfile(aimErrorStdRad = sigmaAt(j), speedAccuracySlope = SLOPES[k]) }
@@ -111,9 +136,10 @@ object AimErrorEstimator {
             val priorSigma = -0.5 * ((ln(sigmaAt(j)) - centre) / PRIOR_LN_SIGMA_SD).let { it * it }
             for (k in SLOPES.indices) {
                 var logLikelihood = 0.0
-                for (shot in shots) {
+                for ((i, shot) in shots.withIndex()) {
                     val p = shot.probability(j, profiles[j][k]).coerceIn(PROBABILITY_FLOOR, 1.0 - PROBABILITY_FLOOR)
-                    logLikelihood += if (shot.made) ln(p) else ln(1.0 - p)
+                    val term = if (shot.made) ln(p) else ln(1.0 - p)
+                    logLikelihood += if (weights == null) term else weights[i] * term
                 }
                 val priorSlope = -0.5 * ((SLOPES[k] - PRIOR_SLOPE_MEAN) / PRIOR_SLOPE_SD).let { it * it }
                 logPosterior[j][k] = logLikelihood + priorSigma + priorSlope
@@ -159,15 +185,38 @@ object AimErrorEstimator {
     }
 
     /**
-     * The planned stroke of [record] on [table] prepared for the fit, or `null` when it cannot be rebuilt (the balls are
-     * missing from the layout, or the planned pot is no longer a playable aim) or has no outcome.
+     * The records among [records] that [fit] counts: those with a recorded outcome whose planned shot can be rebuilt on
+     * their table ([tableFor]) as a playable pot. Cheap (no probabilities are worked out), so a screen can show how close
+     * the player is to the [MIN_RECORDS] a fit needs.
      */
-    internal fun prepare(record: ShotAttemptRecord, table: TableSpec, shaftType: ShaftType): PreparedShot? {
+    fun usableRecords(
+        records: List<ShotAttemptRecord>,
+        tableFor: (ShotAttemptRecord) -> TableSpec = { it.nominalTable() },
+        shaftType: ShaftType = ShaftType.STANDARD,
+    ): List<ShotAttemptRecord> = records.filter { rebuild(it, tableFor(it), shaftType) != null }
+
+    /** A recorded stroke rebuilt as a playable pot: everything the fit needs before it works out any probability. */
+    private class Rebuilt(
+        val made: Boolean,
+        val layout: TableLayout,
+        val target: Ball,
+        val cueRadiusMeters: Double,
+        val pocket: PocketSpec,
+        val geometric: GhostBallAim,
+        val speed: Double,
+        val tip: TipOffset,
+    )
+
+    /**
+     * The planned stroke of [record] on [table] rebuilt, or `null` when it cannot be (no outcome, the balls are missing
+     * from the layout, or the planned pot is no longer a playable aim).
+     */
+    private fun rebuild(record: ShotAttemptRecord, table: TableSpec, shaftType: ShaftType): Rebuilt? {
         val made = record.made ?: return null
         val planned = record.planned
         val layout = record.layoutBefore.toLayout(table)
         val cue = layout.cueBall() ?: return null
-        val target = layout.ballByNumber(planned.targetBall) ?: return null
+        val target = layout.ballById(planned.targetBallId) ?: return null
         val pocket = record.plannedPocket(table) ?: return null
         val aim = GhostBallAiming.computeAimGeometry(cue, target, pocket, layout.balls)
         if (!aim.isShotPlayable) return null
@@ -177,12 +226,27 @@ object AimErrorEstimator {
             aim, cue.radiusMeters, target.radiusMeters, speed, tip, shaftType, table,
         )?.geometricAim ?: return null
         if (!geometric.isShotPlayable) return null
+        return Rebuilt(made, layout, target, cue.radiusMeters, pocket, geometric, speed, tip)
+    }
 
+    /**
+     * The planned stroke of [record] on [table] prepared for the fit, or `null` when it cannot be rebuilt (the balls are
+     * missing from the layout, or the planned pot is no longer a playable aim) or has no outcome.
+     */
+    internal fun prepare(record: ShotAttemptRecord, table: TableSpec, shaftType: ShaftType): PreparedShot? {
+        val rebuilt = rebuild(record, table, shaftType) ?: return null
+        val made = rebuilt.made
+        val layout = rebuilt.layout
+        val target = rebuilt.target
+        val pocket = rebuilt.pocket
+        val geometric = rebuilt.geometric
+        val speed = rebuilt.speed
+        val tip = rebuilt.tip
         val windows = PocketEntry.Cache.shared(table)
         val nodes = Array(SIGMA_STEPS) { j ->
             val speedFraction = ExecutionErrorModel.speedErrorFraction(PlayerProfile(aimErrorStdRad = sigmaAt(j)))
             ExecutionErrorModel.makeSpeedNodes(
-                table, target, cue.radiusMeters, pocket, geometric, speed, tip, speedFraction, layout.balls, windows,
+                table, target, rebuilt.cueRadiusMeters, pocket, geometric, speed, tip, speedFraction, layout.balls, windows,
             )
         }
         val judgement = ExecutionErrorModel.sideSpinJudgementRad(shaftType, geometric, speed, tip, table)

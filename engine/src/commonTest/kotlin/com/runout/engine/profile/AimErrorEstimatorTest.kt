@@ -86,6 +86,23 @@ class AimErrorEstimatorTest {
     }
 
     @Test
+    fun theUsableRecordsAreTheOnesTheFitCountsAndTheFitUsesExactlyThem() {
+        val records = drawRecords(25, seed = 6, sigma = 0.003, slope = 0.5)
+        assertEquals(25, AimErrorEstimator.usableRecords(records).size)
+        // A skipped question counts for nothing; so does a record whose target ball is no longer in its layout.
+        val skipped = records[0].copy(outcome = records[0].outcome.copy(made = null))
+        val missingTarget = records[1].copy(
+            layoutBefore = LayoutSnapshot(records[1].layoutBefore.balls.filter { it.number != records[1].planned.targetBall }),
+        )
+        val mixed = listOf(skipped, missingTarget) + records.drop(2)
+        val usable = AimErrorEstimator.usableRecords(mixed)
+        assertEquals(23, usable.size)
+        assertEquals(records.drop(2), usable)
+        assertEquals(23, AimErrorEstimator.fit(mixed, 0.0025)?.recordCount)
+        assertEquals(0, AimErrorEstimator.usableRecords(emptyList()).size)
+    }
+
+    @Test
     fun theProbabilityOfTheFitEqualsThePlannersOnEveryGridValue() {
         val shots = SyntheticShots.random(200, seed = 77)
         var compared = 0

@@ -32,6 +32,9 @@ interface TableProfileDao {
     @Query("SELECT created_at FROM table_profile WHERE id = :id LIMIT 1")
     suspend fun findCreatedAt(id: String): Long?
 
+    @Query("SELECT id AS id, created_at AS createdAt FROM table_profile")
+    fun observeCreatedAt(): Flow<List<TableCreatedRow>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: TableProfileEntity)
 
@@ -46,6 +49,9 @@ interface TableFeedbackDao {
 
     @Query("SELECT * FROM table_feedback WHERE table_profile_id = :tableId ORDER BY recorded_at DESC, id DESC LIMIT 1")
     suspend fun latestFor(tableId: String): TableFeedbackEntity?
+
+    @Query("SELECT * FROM table_feedback ORDER BY recorded_at DESC, id DESC")
+    fun observeAll(): Flow<List<TableFeedbackEntity>>
 
     @Query("SELECT * FROM table_feedback WHERE table_profile_id = :tableId ORDER BY recorded_at DESC, id DESC")
     fun observeFor(tableId: String): Flow<List<TableFeedbackEntity>>

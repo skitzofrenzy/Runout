@@ -176,7 +176,8 @@ object SampleLayouts {
     }
 
     /**
-     * Moves [ballNumber] to [desiredPosition] kept on the table's playing surface
+     * Moves the ball whose [com.runout.engine.model.Ball.id] is [ballId] (its number, unless the number is on the table
+     * twice) to [desiredPosition] kept on the table's playing surface
      * ([com.runout.engine.physics.PlayingSurface]): the cloth between the cushions and each pocket's mouth up to its
      * fall edge. A position on the surface stays as it is, the shelf of a pocket included; one the ball cannot rest
      * on (against a cushion or a facing, or past a fall edge, where it would be in the pocket) goes to the nearest
@@ -185,31 +186,33 @@ object SampleLayouts {
      */
     fun moveBallSafely(
         layout: TableLayout,
-        ballNumber: Int,
+        ballId: Int,
         desiredPosition: Vec2,
     ): TableLayout {
-        val targetBall = layout.ballByNumber(ballNumber) ?: return layout
+        val targetBall = layout.ballById(ballId) ?: return layout
         val r = targetBall.radiusMeters
         val clamped = layout.table.playingSurface.nearestOnSurface(desiredPosition, r)
         val overlapsOther = layout.balls.any { other ->
-            other.number != ballNumber &&
+            other.id != ballId &&
                 clamped.distanceTo(other.position) < (r + other.radiusMeters - MIN_CLEARANCE_TOLERANCE_METERS)
         }
         if (overlapsOther) return layout
-        return layout.withBallPosition(ballNumber, clamped)
+        return layout.withBallPosition(ballId, clamped)
     }
 
     /**
      * Removes object ball [ballNumber] (`1..15`) if present on [layout], or adds it at a free
-     * non-overlapping spot near the foot spot / table centre if absent.
+     * non-overlapping spot near the foot spot / table centre if absent. Where the number is on the table twice, one
+     * ball goes: the second one (the higher id).
      */
     fun toggleObjectBall(
         layout: TableLayout,
         ballNumber: Int,
     ): TableLayout {
         if (ballNumber !in 1..15) return layout
-        if (layout.ballByNumber(ballNumber) != null) {
-            return layout.copy(balls = layout.balls.filterNot { it.number == ballNumber })
+        val present = layout.ballsNumbered(ballNumber)
+        if (present.isNotEmpty()) {
+            return layout.withoutBall(present.maxOf { it.id })
         }
         return addMissingBall(layout, ballNumber)
     }

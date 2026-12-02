@@ -478,7 +478,7 @@ private fun DrawScope.drawSideAlignmentLabel(
  * Draws an L-shaped mark at a table [corner]: two short ticks running along the cushion noses
  * towards the neighbouring corners, so the player can see which two edges the corner joins.
  */
-private fun DrawScope.drawCushionCornerMark(
+internal fun DrawScope.drawCushionCornerMark(
     corner: Offset,
     towardPrevious: Offset,
     towardNext: Offset,
@@ -503,7 +503,7 @@ private fun DrawScope.drawCushionCornerMark(
     }
 }
 
-private fun DrawScope.drawProjectedTableGuides(
+internal fun DrawScope.drawProjectedTableGuides(
     homography: PerspectiveHomography,
     table: TableSpec,
     toCanvas: (Vec2) -> Offset,

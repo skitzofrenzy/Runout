@@ -305,11 +305,12 @@ object PlayerStatsAggregator {
         val actualRest = record.outcome.actualCueRest ?: after.spotOf(0) ?: return null
         val target = record.planned.targetBall
         val rulesBefore = GameRulesState(record.gameType)
-        val targetBall = record.layoutBefore.toLayout(table).ballByNumber(target) ?: return null
+        val targetId = record.planned.targetBallId
+        val targetBall = record.layoutBefore.toLayout(table).ballById(targetId) ?: return null
         if (target == record.gameType.requiredEndBallNumber) return null
         val rulesAfter = MultiShotPlanner.rulesAfterPotting(rulesBefore, targetBall)
 
-        val others = after.balls.filter { it.number != 0 && it.number != target }
+        val others = after.balls.filter { it.number != 0 && it.id != targetId }
         if (others.isEmpty()) return null
         fun layoutWithCueAt(rest: BallSpot): TableLayout =
             LayoutSnapshot(others + BallSpot(0, rest.x, rest.y)).toLayout(table)

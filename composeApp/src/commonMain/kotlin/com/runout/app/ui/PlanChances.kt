@@ -7,10 +7,6 @@ import com.runout.engine.planner.SafetySuccess
 import com.runout.engine.planner.SimulatedRunout
 import kotlin.math.roundToInt
 
-/** The tap-for-more text beside the Pro plan card's run-out figure (under 25 words). */
-internal const val RUNOUT_CHANCE_INFO: String =
-    "Chance to pot every ball in this plan, allowing for where the cue ball really stops. Assumes you play every ball."
-
 /**
  * What the Plan screens say about the chances of the plan on screen, and whether they say it.
  *

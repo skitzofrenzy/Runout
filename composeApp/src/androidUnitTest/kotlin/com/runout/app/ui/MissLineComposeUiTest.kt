@@ -404,6 +404,8 @@ class MissLineComposeUiTest {
                         ),
                         stopLine = stopLine,
                         showMissLine = showMissLine,
+                        // The fullscreen bar carries the miss line in its information line, with the link to the breakdown.
+                        onOpenBreakdown = if (showMissLine) ({}) else null,
                     )
                 }
             }
@@ -417,11 +419,12 @@ class MissLineComposeUiTest {
         val stop = StopBarLine(text = "Stops 4 cm from your spot", announcement = "Stops 4 cm from your spot", onDetails = null)
         setBar({ plan }, showMissLine = true, simple = false, stopLine = stop)
 
-        composeRule.onNodeWithTag(MISS_LINE_TAG).assertTextEquals("If it misses: foul 80 % · no cushion")
-        val runoutTop = composeRule.onNodeWithText("Run-out chance 60 %").fetchSemanticsNode().boundsInRoot.top
-        val missTop = composeRule.onNodeWithTag(MISS_LINE_TAG).fetchSemanticsNode().boundsInRoot.top
+        // One information line carries the run-out chance and the miss line, above the stop line (the line moved into one).
+        composeRule.onNodeWithTag(FULLSCREEN_INFO_LINE_TAG).assertTextEquals("Run-out chance 60 % · If it misses: foul 80 % · no cushion")
+        composeRule.onNodeWithText(BREAKDOWN_LINK_TEXT).assertIsDisplayed()
+        val infoTop = composeRule.onNodeWithTag(FULLSCREEN_INFO_LINE_TAG).fetchSemanticsNode().boundsInRoot.top
         val stopTop = composeRule.onNodeWithTag(STOP_BAR_LINE_TAG).fetchSemanticsNode().boundsInRoot.top
-        assertTrue(runoutTop < missTop && missTop < stopTop, "run-out $runoutTop, miss line $missTop, your stop $stopTop")
+        assertTrue(infoTop < stopTop, "information line $infoTop, your stop $stopTop")
     }
 
     @Test
@@ -435,15 +438,15 @@ class MissLineComposeUiTest {
     fun theFullscreenBarFollowsTheSimpleRulesAndNeverShowsTheLineForAShotThatDoesNotPlayAsSet() {
         var plan by mutableStateOf(shaped(start(firstScenario), make = 0.60, share = 0.10))
         setBar({ plan }, showMissLine = true, simple = true)
-        assertEquals(0, missLineCount(), "a legal miss of an unedited shot is not shown in Simple")
+        composeRule.onNodeWithTag(FULLSCREEN_INFO_LINE_TAG).assertTextEquals("Run-out chance: about 60 %")
 
         plan = shaped(start(firstScenario), make = 0.60, share = 0.10, edited = true)
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(MISS_LINE_TAG).assertTextEquals("If it misses: legal")
+        composeRule.onNodeWithTag(FULLSCREEN_INFO_LINE_TAG).assertTextEquals("Run-out chance: about 60 % · If it misses: legal")
 
         plan = edit(firstScenario, 0.25)
         composeRule.waitForIdle()
-        assertEquals(0, missLineCount(), "the refusal says what matters")
+        composeRule.onNodeWithTag(FULLSCREEN_INFO_LINE_TAG).assertTextEquals("Run-out chance: about 60 %")
     }
 
     @Test

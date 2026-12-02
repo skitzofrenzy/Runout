@@ -2,6 +2,7 @@ package com.runout.app.storage
 
 import com.runout.app.ui.AppDisplayMode
 import com.runout.app.ui.PlanningHorizonOption
+import com.runout.app.ui.UnitSystem
 import com.runout.engine.model.EightBallGroup
 import com.runout.engine.model.ExperienceLevel
 import com.runout.engine.model.GameType
@@ -452,5 +453,36 @@ class SetupPreferencesStoreTest {
         assertFalse(assertNotNull(SavedSetupPreferences.fromKeyValueMap(without)).playedTipSeen)
         val unreadable = encoded + (SavedSetupPreferences.KEY_PLAYED_TIP_SEEN to "yes")
         assertFalse(assertNotNull(SavedSetupPreferences.fromKeyValueMap(unreadable)).playedTipSeen)
+    }
+
+    @Test
+    fun theUnitSystemDefaultsToImperialAndRoundTripsThroughTheStoredKey() {
+        assertEquals(UnitSystem.IMPERIAL, SavedSetupPreferences().unitSystem)
+        assertEquals("unit_system", SavedSetupPreferences.KEY_UNIT_SYSTEM)
+        // The platform stores read and clear exactly ALL_KEYS, so the key a save writes must be listed.
+        assertTrue(SavedSetupPreferences.KEY_UNIT_SYSTEM in SavedSetupPreferences.ALL_KEYS)
+        for (system in UnitSystem.entries) {
+            val changed = SavedSetupPreferences(hasCompletedSetup = true, unitSystem = system)
+            val encoded = changed.toKeyValueMap()
+            assertEquals(system.storageKey, encoded[SavedSetupPreferences.KEY_UNIT_SYSTEM])
+            assertEquals(changed, SavedSetupPreferences.fromKeyValueMap(encoded), system.name)
+        }
+    }
+
+    @Test
+    fun storedDataFromBeforeTheUnitsSettingAndUnreadableValuesLoadAsImperial() {
+        val old = mapOf(
+            SavedSetupPreferences.KEY_SETUP_COMPLETED to "true",
+            SavedSetupPreferences.KEY_SPEED_SCALE_VERSION to SavedSetupPreferences.SPEED_SCALE_VERSION_GEOMETRIC.toString(),
+        )
+        val (loaded, didMigrate) = assertNotNull(SavedSetupPreferences.migrateIfNeeded(old))
+        assertFalse(didMigrate, "a missing optional key needs no rewrite")
+        assertEquals(UnitSystem.IMPERIAL, loaded.unitSystem)
+
+        val unreadable = old + (SavedSetupPreferences.KEY_UNIT_SYSTEM to "furlongs")
+        assertEquals(UnitSystem.IMPERIAL, assertNotNull(SavedSetupPreferences.fromKeyValueMap(unreadable)).unitSystem)
+
+        val metric = old + (SavedSetupPreferences.KEY_UNIT_SYSTEM to "metric")
+        assertEquals(UnitSystem.METRIC, assertNotNull(SavedSetupPreferences.fromKeyValueMap(metric)).unitSystem)
     }
 }

@@ -158,20 +158,23 @@ internal fun tableUpdateTitle(step: PlannedShotStep): String =
 
 private fun pocketPhrase(pocket: PocketId): String = "${pocket.displayName} pocket"
 
+/** A cue ball that is off the plan is said to be at least this far (1 cm) off it. */
+private const val MIN_CUE_REST_MISS_METERS: Double = 0.01
+
 /**
  * The fact Pro adds to the "Shot recorded" snackbar, e.g. "cue ball 24 cm past the plan", or `null` when there is nothing to
  * say (no cue ball on the table).
  */
-internal fun cueRestFact(comparison: CueRestComparison?): String? {
+internal fun cueRestFact(comparison: CueRestComparison?, units: UnitSystem): String? {
     comparison ?: return null
     if (comparison.side == CueRestSide.ON_PLAN) return "cue ball on the plan"
-    val cm = (comparison.distanceMeters * 100.0).roundToInt().coerceAtLeast(1)
+    val distance = units.distance(comparison.distanceMeters.coerceAtLeast(MIN_CUE_REST_MISS_METERS))
     val where = when (comparison.side) {
         CueRestSide.PAST -> "past the plan"
         CueRestSide.SHORT -> "short of the plan"
         CueRestSide.SIDEWAYS, CueRestSide.ON_PLAN -> "off the plan"
     }
-    return "cue ball $cm cm $where"
+    return "cue ball $distance $where"
 }
 
 /**
@@ -182,13 +185,14 @@ internal fun cueRestFact(comparison: CueRestComparison?): String? {
 internal fun shotRecordedMessage(
     displayMode: AppDisplayMode,
     comparison: CueRestComparison?,
+    units: UnitSystem,
     foul: FoulKind? = null,
 ): String {
     if (foul != null) {
         val named = if (displayMode == AppDisplayMode.PRO) "foul (${foulPlainName(foul)})" else "foul"
         return "Shot recorded · $named, ball in hand to your opponent"
     }
-    val fact = if (displayMode == AppDisplayMode.PRO) cueRestFact(comparison) else null
+    val fact = if (displayMode == AppDisplayMode.PRO) cueRestFact(comparison, units) else null
     return if (fact != null) "Shot recorded · $fact" else "Shot recorded"
 }
 

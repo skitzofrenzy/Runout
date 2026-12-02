@@ -114,16 +114,16 @@ class RunoutControlsPlacementTest {
 
     @Test
     fun theSpeedBubbleShowsTheSpeedAndItsWord() {
-        assertEquals("7.25 · Firm", formatSpeedBubble(7.25, AppDisplayMode.SIMPLE))
-        assertEquals("7 · Medium", formatSpeedBubble(7.0, AppDisplayMode.SIMPLE))
-        assertEquals("0 · Touch", formatSpeedBubble(0.0, AppDisplayMode.SIMPLE))
-        assertEquals("10 · Power", formatSpeedBubble(10.0, AppDisplayMode.SIMPLE))
+        assertEquals("7.25 · Firm", formatSpeedBubble(7.25, AppDisplayMode.SIMPLE, unitSystem = UnitSystem.METRIC))
+        assertEquals("7 · Medium", formatSpeedBubble(7.0, AppDisplayMode.SIMPLE, unitSystem = UnitSystem.METRIC))
+        assertEquals("0 · Touch", formatSpeedBubble(0.0, AppDisplayMode.SIMPLE, unitSystem = UnitSystem.METRIC))
+        assertEquals("10 · Power", formatSpeedBubble(10.0, AppDisplayMode.SIMPLE, unitSystem = UnitSystem.METRIC))
     }
 
     @Test
     fun theProSpeedBubbleAddsMetresPerSecond() {
         val mps = PlayerProfile.speedForUnits(7.25)
-        val text = formatSpeedBubble(7.25, AppDisplayMode.PRO)
+        val text = formatSpeedBubble(7.25, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC)
         assertTrue(text.startsWith("7.25 · Firm · "), text)
         assertTrue(text.endsWith(" m/s"), text)
         val shown = text.removePrefix("7.25 · Firm · ").removeSuffix(" m/s").toDouble()
@@ -132,8 +132,8 @@ class RunoutControlsPlacementTest {
 
     @Test
     fun theSpeedStateDescriptionIsWordsNotJustANumber() {
-        assertEquals("7.25, Firm", formatSpeedStateDescription(7.25, AppDisplayMode.SIMPLE))
-        assertTrue(formatSpeedStateDescription(7.25, AppDisplayMode.PRO).endsWith("metres per second"))
+        assertEquals("7.25, Firm", formatSpeedStateDescription(7.25, AppDisplayMode.SIMPLE, unitSystem = UnitSystem.METRIC))
+        assertTrue(formatSpeedStateDescription(7.25, AppDisplayMode.PRO, unitSystem = UnitSystem.METRIC).endsWith("metres per second"))
     }
 
     @Test

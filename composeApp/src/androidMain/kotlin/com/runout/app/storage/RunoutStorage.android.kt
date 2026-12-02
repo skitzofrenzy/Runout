@@ -9,6 +9,7 @@ import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.runout.app.storage.db.RUNOUT_DB_NAME
 import com.runout.app.storage.db.RunoutDatabase
+import java.util.TimeZone
 import kotlinx.coroutines.Dispatchers
 
 private object AndroidRunoutDatabaseHolder {
@@ -60,3 +61,5 @@ actual fun rememberRunoutStorage(): RunoutStorage {
 }
 
 internal actual fun currentEpochMillis(): Long = System.currentTimeMillis()
+
+internal actual fun localUtcOffsetMillis(epochMs: Long): Long = TimeZone.getDefault().getOffset(epochMs).toLong()

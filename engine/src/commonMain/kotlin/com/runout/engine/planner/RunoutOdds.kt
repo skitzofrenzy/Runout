@@ -3,9 +3,11 @@ package com.runout.engine.planner
 import com.runout.engine.math.Vec2
 import com.runout.engine.model.Ball
 import com.runout.engine.model.EightBallGroup
+import com.runout.engine.model.ExperienceLevel
 import com.runout.engine.model.GameRulesState
 import com.runout.engine.model.GameType
 import com.runout.engine.model.PlayerProfile
+import com.runout.engine.model.ShaftType
 import com.runout.engine.model.TableLayout
 import com.runout.engine.physics.GhostBallAiming
 import com.runout.engine.physics.SpinPhysics
@@ -209,6 +211,102 @@ object RunoutOdds {
         )
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // Run-out chance by skill level
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * The level chance at or above which a level is taken to run a plan out: more often than not. The lowest level that
+     * reaches it is the plan's likely level ([likelyLevel]).
+     */
+    const val LIKELY_LEVEL_THRESHOLD: Double = 0.50
+
+    /**
+     * The starting profile of [level]: the setup questionnaire's answers for that level with a standard shaft and the
+     * middle ratings for speed control and spin.
+     */
+    fun levelProfile(level: ExperienceLevel): PlayerProfile =
+        PlayerProfile.fromQuestionnaire(level, ShaftType.STANDARD, speedControlRating = 3, spinRating = 3)
+
+    /**
+     * The run-out chance of [steps] (a plan or window from [startLayout] under [rules]) for each [ExperienceLevel]: the
+     * position-aware estimate of the same shots, with the same strokes, played by the level's starting profile
+     * ([levelProfile], through [PlanEvaluator.evaluate]). `null` when [steps] is empty or [shouldStop] fired before
+     * every level was done; nothing partial is returned.
+     *
+     * [ownSeries], the player's own level series (the plan played with the player's setup profile), stands in for its
+     * level ([PlayerProfile.experienceLevel]): that level's chance is its run-out chance, so the level chances and the
+     * level series always agree, and that level is not played again. [plannedWith] and [planEstimate] are passed on to
+     * [PlanEvaluator.evaluate], so a level whose starting profile planned the steps is not played again either.
+     *
+     * **Ordering.** A better level never gets a lower chance on the same shots. Each level's own estimate nearly always
+     * keeps that order by itself (a smaller error gives a larger make probability and a tighter landing cloud), but the
+     * estimate is first order (nine landing points a shot), and the player's own profile may differ from its level's
+     * starting one in shaft and ratings, so near-equal chances can come out a hair the wrong way round. The chances are
+     * therefore made monotone outward from the level that is kept as it is ([ownSeries]' level, else the middle level):
+     * a level below it gets at most the chance of the level above it, a level above it at least the chance of the level
+     * below it. [rawEstimateByLevel] gives the estimates before that.
+     */
+    fun estimateByLevel(
+        steps: List<PlannedShotStep>,
+        startLayout: TableLayout,
+        rules: GameRulesState,
+        shouldStop: () -> Boolean = { false },
+        ownSeries: PlanSeries? = null,
+        plannedWith: PlayerProfile? = null,
+        planEstimate: RunoutEstimate? = null,
+    ): Map<ExperienceLevel, Double>? {
+        val raw = rawEstimateByLevel(steps, startLayout, rules, shouldStop, ownSeries, plannedWith, planEstimate) ?: return null
+        return monotoneByLevel(raw, ownSeries?.profile?.experienceLevel ?: ExperienceLevel.INTERMEDIATE)
+    }
+
+    /**
+     * Each level's run-out chance of [steps] as [estimateByLevel] works it out, before it is made monotone; `null` when
+     * stopped or [steps] is empty.
+     */
+    fun rawEstimateByLevel(
+        steps: List<PlannedShotStep>,
+        startLayout: TableLayout,
+        rules: GameRulesState,
+        shouldStop: () -> Boolean = { false },
+        ownSeries: PlanSeries? = null,
+        plannedWith: PlayerProfile? = null,
+        planEstimate: RunoutEstimate? = null,
+    ): Map<ExperienceLevel, Double>? {
+        if (steps.isEmpty()) return null
+        val chances = LinkedHashMap<ExperienceLevel, Double>()
+        for (level in ExperienceLevel.entries) {
+            if (shouldStop()) return null
+            val own = ownSeries?.takeIf { it.profile.experienceLevel == level }
+            chances[level] = own?.runoutChance
+                ?: PlanEvaluator.evaluate(
+                    steps, startLayout, rules, levelProfile(level), shouldStop, plannedWith, planEstimate,
+                )?.runoutChance
+                ?: return null
+        }
+        return chances
+    }
+
+    /**
+     * [chances] (one per level) made monotone in the level, outward from [anchor], which keeps its own chance: going
+     * down from it each level is capped at the chance of the level above, going up each is raised to the chance of the
+     * level below. Chances already in order are returned as they are.
+     */
+    fun monotoneByLevel(chances: Map<ExperienceLevel, Double>, anchor: ExperienceLevel): Map<ExperienceLevel, Double> {
+        val levels = ExperienceLevel.entries
+        val values = DoubleArray(levels.size) { chances[levels[it]] ?: 0.0 }
+        for (i in anchor.ordinal - 1 downTo 0) values[i] = minOf(values[i], values[i + 1])
+        for (i in anchor.ordinal + 1 until levels.size) values[i] = maxOf(values[i], values[i - 1])
+        return levels.withIndex().associate { (i, level) -> level to values[i] }
+    }
+
+    /**
+     * The lowest level whose chance in [chances] is at least [LIKELY_LEVEL_THRESHOLD]: the level that runs the shots out
+     * more often than not. `null` when no level does.
+     */
+    fun likelyLevel(chances: Map<ExperienceLevel, Double>): ExperienceLevel? =
+        ExperienceLevel.entries.firstOrNull { (chances[it] ?: 0.0) >= LIKELY_LEVEL_THRESHOLD }
+
     /** [RunoutEstimate.foulShareOfMisses] of [steps], whose make factors are [perStep]. */
     private fun foulShareOfMisses(steps: List<PlannedShotStep>, perStep: List<Double>): Double? {
         var reached = 1.0
@@ -231,7 +329,7 @@ object RunoutOdds {
     private fun layoutAfter(step: PlannedShotStep, before: TableLayout): TableLayout =
         step.resultingLayout
             ?: step.uncertainty.postShotSimulation?.resultingLayout
-            ?: TableLayout(before.table, before.balls.filter { it.number != step.targetBall.number })
+            ?: TableLayout(before.table, before.balls.filter { it.id != step.targetBall.id })
 
     /**
      * `E_i` for [step]: the best make probability of the next shot, averaged over the landing cloud of [step]. `null`
@@ -454,7 +552,7 @@ object RunoutOdds {
         if (8 in dropped) {
             return if (legalNumbers == setOf(8)) ShotVerdict(true, true, rules) else stop
         }
-        val balls = dropped.mapNotNull { number -> before.ballByNumber(number) }
+        val balls = outcome.potted.mapNotNull { potted -> before.ballById(potted.ballId) }
         val chosen: Ball = when (rules.eightBallGroup) {
             EightBallGroup.SOLIDS -> balls.firstOrNull { it.isSolid }
             EightBallGroup.STRIPES -> balls.firstOrNull { it.isStripe }
@@ -530,7 +628,7 @@ object RunoutOdds {
      */
     private fun safetyStroke(advice: FallbackAdvice, layout: TableLayout, profile: PlayerProfile): Stroke? {
         val cue = layout.cueBall() ?: return null
-        val target = advice.targetBallNumbers.firstOrNull()?.let { layout.ballByNumber(it) } ?: return null
+        val target = advice.targetBallIds.firstOrNull()?.let { layout.ballById(it) } ?: return null
         val ghost = advice.lines.firstOrNull { it.role == FallbackLineRole.CUE_BALL }?.to ?: return null
         val direction = (target.position - ghost).normalized()
         val aim = GhostBallAiming.computeAimGeometryToPoint(

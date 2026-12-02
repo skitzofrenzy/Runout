@@ -148,20 +148,40 @@ object PhotoCaptureEvaluator {
         overriddenQuadCornersPx: List<Vec2> = photo.detectedQuadCornersPx,
         ballSet: BallSetProfile = BallSetProfile.standardPool(),
     ): VisionRectificationResult {
-        val bedCorners = shiftedBedQuad(photo.bedQuadCornersPx, photo.detectedQuadCornersPx, overriddenQuadCornersPx)
-        val homography = PerspectiveHomography.fromTableQuad(bedCorners, photo.tableSpec)
-        val cameraPose = if (overriddenQuadCornersPx == photo.detectedQuadCornersPx) {
-            photo.trueCameraPoseMeters
-        } else {
-            homography.estimateCameraPositionMeters(photo.tableSpec, photo.intrinsics)
-        }
+        val homography = homographyFor(photo, overriddenQuadCornersPx)
         return BallIdentificationAndAssignment.rectifyAndIdentifyBalls(
             candidates = photo.rawDetections,
             homography = homography,
             table = photo.tableSpec,
             ballSet = ballSet,
-            cameraPositionMeters = cameraPose,
+            cameraPositionMeters = cameraPoseFor(photo, overriddenQuadCornersPx, homography),
         )
+    }
+
+    /**
+     * The mapping between the photo and the table cloth that [processCapturedPhoto] uses for the box
+     * [overriddenQuadCornersPx]: the bed corners, moved as far as the box was moved from the detected one.
+     */
+    fun homographyFor(
+        photo: CapturedTablePhoto,
+        overriddenQuadCornersPx: List<Vec2> = photo.detectedQuadCornersPx,
+    ): PerspectiveHomography = PerspectiveHomography.fromTableQuad(
+        shiftedBedQuad(photo.bedQuadCornersPx, photo.detectedQuadCornersPx, overriddenQuadCornersPx),
+        photo.tableSpec,
+    )
+
+    /**
+     * The camera position [processCapturedPhoto] uses for the box [overriddenQuadCornersPx]: the photo's own while the box
+     * is the detected one, else decomposed from [homography] (the result of [homographyFor] for the same box).
+     */
+    fun cameraPoseFor(
+        photo: CapturedTablePhoto,
+        overriddenQuadCornersPx: List<Vec2>,
+        homography: PerspectiveHomography,
+    ): Vec3 = if (overriddenQuadCornersPx == photo.detectedQuadCornersPx) {
+        photo.trueCameraPoseMeters
+    } else {
+        homography.estimateCameraPositionMeters(photo.tableSpec, photo.intrinsics)
     }
 
     /**

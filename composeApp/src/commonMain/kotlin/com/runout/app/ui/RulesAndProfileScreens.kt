@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,9 +64,6 @@ import com.runout.engine.model.TableSpec
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.round
-
-private const val METERS_TO_FEET: Double = 3.28084
-private const val METERS_TO_MM: Double = 1000.0
 
 /**
  * Offline searchable Rules & FAQ browser across 8-Ball, UK 8-Ball (Blackball), 9-Ball, 10-Ball,
@@ -534,6 +533,7 @@ internal fun EightBallWalkthroughCard(
  * Player stroke questionnaire, calibrated parameter readout, ball-set colour-to-number swapper,
  * and active table/cloth parameter readout.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlayerProfileScreen(
     profile: PlayerProfile,
@@ -612,14 +612,13 @@ fun PlayerProfileScreen(
                 // Experience level selector
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Experience Level",
+                        text = "Skill Level",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                    // The names are long enough to wrap rather than scroll sideways on a narrow screen.
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         ExperienceLevel.entries.forEach { level ->
@@ -630,7 +629,7 @@ fun PlayerProfileScreen(
                                     experience = level
                                     applyQuestionnaire(newExperience = level)
                                 },
-                                label = { Text(level.displayLabel()) },
+                                label = { Text(level.skillLevelName) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
                                     selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -703,9 +702,10 @@ fun PlayerProfileScreen(
                     color = MaterialTheme.colorScheme.primary,
                 )
 
+                val unitSystem = LocalUnitSystem.current
                 ParameterReadoutRow(
                     label = "Highest Suggested Speed",
-                    value = formatSpeedReadout(profile.maxSuggestedSpeedUnits, table, displayMode),
+                    value = formatSpeedReadout(profile.maxSuggestedSpeedUnits, table, displayMode, unitSystem),
                 )
                 ParameterReadoutRow(
                     label = "Max Effective Draw Ratio",
@@ -738,25 +738,25 @@ fun PlayerProfileScreen(
                 if (displayMode == AppDisplayMode.PRO) {
                     ParameterReadoutRow(
                         label = "Speed 0 (Min)",
-                        value = formatSpeedRollSummary(PlayerProfile.MIN_SPEED_UNITS, table, AppDisplayMode.PRO),
+                        value = formatSpeedRollSummary(PlayerProfile.MIN_SPEED_UNITS, table, AppDisplayMode.PRO, unitSystem),
                     )
                 }
                 ParameterReadoutRow(
                     label = "Speed 3 (Soft)",
-                    value = formatSpeedRollSummary(3.0, table, displayMode),
+                    value = formatSpeedRollSummary(3.0, table, displayMode, unitSystem),
                 )
                 ParameterReadoutRow(
                     label = "Speed 5 (Lag)",
-                    value = formatSpeedRollSummary(PlayerProfile.LAG_ANCHOR_UNITS, table, displayMode),
+                    value = formatSpeedRollSummary(PlayerProfile.LAG_ANCHOR_UNITS, table, displayMode, unitSystem),
                 )
                 ParameterReadoutRow(
                     label = "Speed 8 (Firm)",
-                    value = formatSpeedRollSummary(8.0, table, displayMode),
+                    value = formatSpeedRollSummary(8.0, table, displayMode, unitSystem),
                 )
                 if (displayMode == AppDisplayMode.PRO) {
                     ParameterReadoutRow(
                         label = "Speed 10 (Max)",
-                        value = formatSpeedRollSummary(PlayerProfile.MAX_SPEED_UNITS, table, AppDisplayMode.PRO),
+                        value = formatSpeedRollSummary(PlayerProfile.MAX_SPEED_UNITS, table, AppDisplayMode.PRO, unitSystem),
                     )
                 }
             }
@@ -902,20 +902,19 @@ fun PlayerProfileScreen(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
+                val unitSystem = LocalUnitSystem.current
                 ParameterReadoutRow(
                     label = "Table",
                     value = table.name,
                 )
                 ParameterReadoutRow(
                     label = "Playing Surface",
-                    value = "${formatFixed(table.lengthMeters, 2)} m × ${formatFixed(table.widthMeters, 2)} m " +
-                        "(${formatFixed(table.lengthMeters * METERS_TO_FEET, 1)} ft × " +
-                        "${formatFixed(table.widthMeters * METERS_TO_FEET, 1)} ft)",
+                    value = "${unitSystem.tableDimension(table.lengthMeters)} × ${unitSystem.tableDimension(table.widthMeters)}",
                 )
                 ParameterReadoutRow(
                     label = "Ball Diameter",
-                    value = "${formatFixed(table.ballRadiusMeters * 2.0 * METERS_TO_MM, 1)} mm " +
-                        "(R = ${formatFixed(table.ballRadiusMeters, 4)} m)",
+                    value = "${unitSystem.fineLength(table.ballRadiusMeters * 2.0)} " +
+                        "(R = ${unitSystem.fineLength(table.ballRadiusMeters)})",
                 )
                 ParameterReadoutRow(
                     label = "Sliding Friction (μs)",
@@ -1095,12 +1094,6 @@ private fun inferSpinRating(profile: PlayerProfile): Int =
         )
         abs(candidate.maxEffectiveDrawRatio - profile.maxEffectiveDrawRatio)
     } ?: 3
-
-private fun ExperienceLevel.displayLabel(): String = when (this) {
-    ExperienceLevel.BEGINNER -> "Beginner"
-    ExperienceLevel.INTERMEDIATE -> "Intermediate"
-    ExperienceLevel.ADVANCED -> "Advanced"
-}
 
 private fun ShaftType.displayLabel(): String = when (this) {
     ShaftType.STANDARD -> "Standard"

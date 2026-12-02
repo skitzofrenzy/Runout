@@ -58,11 +58,13 @@ internal const val STOP_WAY_TAG_PREFIX: String = "stopWay"
  * @property result The result for the focused step, or `null` when there is none to show.
  * @property isWorking True from a release until the planner has caught up with it.
  * @property displayMode Simple words the result in plain English; Pro adds the figures and the other ways.
+ * @property units The measurement system the distances and speeds are worded in.
  */
 internal data class ChosenStopUi(
     val result: ChosenStopResult?,
     val isWorking: Boolean,
     val displayMode: AppDisplayMode,
+    val units: UnitSystem = UnitSystem.DEFAULT,
     val onPickWay: (Int) -> Unit = {},
     val onShowDetails: () -> Unit = {},
 ) {
@@ -78,8 +80,8 @@ internal data class ChosenStopUi(
         if (isWorking) return StopBarLine(ChosenStopWording.WORKING, ChosenStopWording.WORKING, onDetails = null, isWorking = true)
         val shown = result ?: return null
         return StopBarLine(
-            text = ChosenStopWording.stepBarLine(shown, isSimple),
-            announcement = ChosenStopWording.announcement(shown, isSimple),
+            text = ChosenStopWording.stepBarLine(shown, isSimple, units),
+            announcement = ChosenStopWording.announcement(shown, isSimple, units),
             onDetails = if (shown.outcome == ChosenStopOutcome.APPLIED) onShowDetails else null,
             // A spot no stroke reaches may take two lines; every other line is one, with an ellipsis.
             maxLines = if (shown.outcome == ChosenStopOutcome.APPLIED) 1 else 2,
@@ -186,8 +188,8 @@ internal fun YourStopBlock(ui: ChosenStopUi, modifier: Modifier = Modifier, with
                 when (result.outcome) {
                     ChosenStopOutcome.FAILED -> BlockLine(ChosenStopWording.FAILED)
                     ChosenStopOutcome.NOT_REACHED ->
-                        ChosenStopWording.notReachedLines(result, ui.isSimple).forEach { BlockLine(it) }
-                    ChosenStopOutcome.APPLIED -> if (ui.isSimple) SimpleReached(result) else ProReached(result, ui.onPickWay)
+                        ChosenStopWording.notReachedLines(result, ui.isSimple, ui.units).forEach { BlockLine(it) }
+                    ChosenStopOutcome.APPLIED -> if (ui.isSimple) SimpleReached(result, ui.units) else ProReached(result, ui.units, ui.onPickWay)
                 }
             }
         }
@@ -205,27 +207,31 @@ private fun BlockLine(text: String, emphasised: Boolean = false) {
 }
 
 @Composable
-private fun SimpleReached(result: ChosenStopResult) {
-    BlockLine(ChosenStopWording.strokeSentence(result))
-    ChosenStopWording.nextBallLine(result, simple = true)?.let { BlockLine(it) }
+private fun SimpleReached(result: ChosenStopResult, units: UnitSystem) {
+    BlockLine(ChosenStopWording.strokeSentence(result, units))
+    ChosenStopWording.nextBallLine(result, simple = true, units = units)?.let { BlockLine(it) }
 }
 
 @Composable
-private fun ProReached(result: ChosenStopResult, onPickWay: (Int) -> Unit) {
+private fun ProReached(result: ChosenStopResult, units: UnitSystem, onPickWay: (Int) -> Unit) {
     val applied = result.applied ?: return
-    BlockLine(ChosenStopWording.proTitle(applied.missMeters), emphasised = true)
+    BlockLine(ChosenStopWording.proTitle(applied.missMeters, units), emphasised = true)
     BlockLine(
-        ChosenStopWording.proStrokeLine(applied, result.appliedSpeedMps ?: PlayerProfile.speedForUnits(applied.speedUnits)),
+        ChosenStopWording.proStrokeLine(
+            applied,
+            result.appliedSpeedMps ?: PlayerProfile.speedForUnits(applied.speedUnits),
+            units,
+        ),
     )
     BlockLine(ChosenStopWording.routeLine(applied.cushions))
     result.plannerStroke?.let { BlockLine(ChosenStopWording.proChangeLine(it, applied)) }
-    ChosenStopWording.nextBallLine(result, simple = false)?.let { BlockLine(it) }
-    WaysToGetThere(result, onPickWay)
+    ChosenStopWording.nextBallLine(result, simple = false, units = units)?.let { BlockLine(it) }
+    WaysToGetThere(result, units, onPickWay)
 }
 
 /** Pro: one `56 dp` row per stroke that reaches the spot, the applied one selected; a tap on another applies it. */
 @Composable
-private fun WaysToGetThere(result: ChosenStopResult, onPickWay: (Int) -> Unit) {
+private fun WaysToGetThere(result: ChosenStopResult, units: UnitSystem, onPickWay: (Int) -> Unit) {
     val ways = result.reachableIndices
     val header = ChosenStopWording.waysHeader(ways.size) ?: return
     Text(
@@ -256,7 +262,7 @@ private fun WaysToGetThere(result: ChosenStopResult, onPickWay: (Int) -> Unit) {
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = ChosenStopWording.wayOutcome(way),
+                    text = ChosenStopWording.wayOutcome(way, units),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -330,7 +336,7 @@ internal fun cueStopHandleSpot(
 }
 
 /** What the table draws around the handle for [result] on [plan]: the cross, the planner's ring, the hint ring and the next ball. */
-internal fun chooseStopOverlayFor(plan: RollingPlanState?, result: ChosenStopResult?): ChooseStopOverlay {
+internal fun chooseStopOverlayFor(plan: RollingPlanState?, result: ChosenStopResult?, units: UnitSystem): ChooseStopOverlay {
     val next = plan?.window?.steps?.getOrNull(1)
     return ChooseStopOverlay(
         spot = result?.target,
@@ -338,6 +344,6 @@ internal fun chooseStopOverlayFor(plan: RollingPlanState?, result: ChosenStopRes
         closestStop = result?.closest?.achievedRest,
         nextBallNumber = next?.targetBall?.number,
         nextBallPosition = next?.targetBall?.position,
-        stateDescription = ChosenStopWording.handleStateDescription(result),
+        stateDescription = ChosenStopWording.handleStateDescription(result, units),
     )
 }

@@ -4,14 +4,17 @@ import com.runout.app.navigation.DrillGuideAim
 import com.runout.app.navigation.DrillGuideSource
 import com.runout.app.planning.TableFeedbackEffects
 import com.runout.app.planning.toEngineSpeedFeel
+import com.runout.app.storage.RatingStateRepository
 import com.runout.app.storage.ShotHistoryRepository
 import com.runout.app.storage.TableFeedbackRepository
+import com.runout.app.storage.currentEpochMillis
 import com.runout.app.storage.db.dto.ShotAttemptPayloads
 import com.runout.engine.calibration.SavedTableProfile
 import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.PocketId
 import com.runout.engine.model.ShaftType
 import com.runout.engine.model.TableSpec
+import com.runout.engine.physics.PHYSICS_VERSION
 import com.runout.engine.profile.AimErrorEstimator
 import com.runout.engine.profile.AimErrorFit
 import com.runout.engine.profile.FoulKind
@@ -19,6 +22,9 @@ import com.runout.engine.profile.FoulSummary
 import com.runout.engine.profile.MissReason
 import com.runout.engine.profile.PlayerStats
 import com.runout.engine.profile.PlayerStatsAggregator
+import com.runout.engine.profile.RatingResult
+import com.runout.engine.profile.RatingShotCache
+import com.runout.engine.profile.RunoutRating
 import com.runout.engine.profile.ShotAttemptRecord
 import com.runout.engine.profile.ShotClassifier
 import com.runout.engine.profile.SpeedEstimate
@@ -72,7 +78,7 @@ internal sealed interface AimFitState {
     /** Nobody has asked for it yet. */
     data object NotRequested : AimFitState
 
-    /** Fewer than [AimErrorEstimator.MIN_RECORDS] shots with a known outcome ([have]). */
+    /** Fewer than [AimErrorEstimator.MIN_RECORDS] shots the fit can use ([have]). */
     data class NeedsMore(val have: Int) : AimFitState
 
     /** Being worked out. */
@@ -99,9 +105,19 @@ internal sealed interface AimFitState {
  * @property plan The drills the advisor recommends, with their titles.
  * @property lastMiss The last missed shot of the selection.
  * @property aim The personal aim error.
- * @property planFit The aim error fitted to the shots of all tables, which plans may use. It is kept while a table is
- * selected and while a new fit is being worked out, so that it only changes when a new fit is ready (or when too few
- * shots remain); `null` until then.
+ * @property planFit The aim error fitted to the shots of all tables, which plans may use: the Runout Rating's own fit
+ * (the 300 newest shots, newer ones counting more). It is kept while a table is selected and while a new fit is being
+ * worked out, so that it only changes when a new fit is ready (or when too few shots remain); `null` until then.
+ * @property unlock How many of the recorded shots the aim fit can use, over all tables whatever table is selected, and
+ * how settled the rating is: the count behind "Unlock your stats" ([StatsUnlock]).
+ * @property rating The Runout Rating of the shots of all tables, whatever table is selected; `null` until the first
+ * numbers are in.
+ * @property ratingSessionStartEpochMs When the latest session of shots with an outcome began (a session ends after 2
+ * hours without a shot), `null` without shots: where the rating history decides whether a snapshot is the same session's.
+ *
+ * One counting rule runs through the statistics: a shot counts toward the aim fit, the unlock and every "needs 20 shots"
+ * message only when the aim fit can use it ([AimErrorEstimator.usableRecords], which [RunoutRating] applies too).
+ * [counted] (shots with a known outcome) is what the numbers on the page are shares of, and is not a gate.
  */
 internal data class PlayerStatsUiState(
     val loaded: Boolean = false,
@@ -119,16 +135,20 @@ internal data class PlayerStatsUiState(
     val lastMiss: ShotAttemptRecord? = null,
     val aim: AimFitState = AimFitState.NotRequested,
     val planFit: AimErrorFit? = null,
+    val unlock: StatsUnlock = StatsUnlock.Locked,
+    val rating: RatingResult? = null,
+    val ratingSessionStartEpochMs: Long? = null,
 ) {
     /** True when nothing is recorded to show (no shot with a known outcome in the selection). */
     val isEmpty: Boolean get() = loaded && counted == 0
 
     /**
-     * True while the fit that plans may use is on its way: enough shots are recorded for one, there is none yet, and the
-     * numbers have not said that the shots cannot give one. It is false once the fit lands or is known to be out of reach.
+     * True while the fit that plans may use is on its way: enough shots the fit can use are recorded for one, there is
+     * none yet, and the numbers have not said that the shots cannot give one. It is false once the fit lands or is known
+     * to be out of reach.
      */
     val planFitPending: Boolean
-        get() = planFit == null && recordCount >= AimErrorEstimator.MIN_RECORDS && aim !is AimFitState.NeedsMore
+        get() = planFit == null && unlock.shots >= AimErrorEstimator.MIN_RECORDS && aim !is AimFitState.NeedsMore
 
     /** The first drill of the plan for the Home screen, once enough shots are recorded; `null` otherwise. */
     fun homeTrainingPlan(): HomeTrainingPlan? {
@@ -151,6 +171,13 @@ internal data class PlayerStatsUiState(
  * The first numbers (statistics, speed tendency, advice, last miss) are worked out together; the personal aim error is
  * worked out after them, and only once [requestAimFit] has been called. Records that cannot be decoded are skipped and
  * counted in [PlayerStatsUiState.unreadable]. Only the [maxRecords] most recent records are used.
+ *
+ * **The Runout Rating.** The unlock count and the rating are one calculation, [RunoutRating.compute] over the shots of
+ * all tables, so the plan card, My Stats, Defaults and the rating page agree. It runs with every change of the records
+ * (not only when the aim fit is asked for) on one [RatingShotCache] that this class alone uses, so a new shot costs the
+ * preparation of that one shot. The fit that plans may use for all tables is that rating's own fit (newer shots count
+ * more); the fit of a single table is the plain one. [ratingState] says which physics version the rating was last shown
+ * under, and [physicsVersion] the one in force.
  */
 internal class PlayerStatsState(
     private val history: ShotHistoryRepository,
@@ -159,6 +186,9 @@ internal class PlayerStatsState(
     private val drills: List<TrainingDrill>,
     private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val maxRecords: Int = MAX_RECORDS,
+    private val ratingState: RatingStateRepository? = null,
+    private val physicsVersion: Int = PHYSICS_VERSION,
+    private val clock: () -> Long = ::currentEpochMillis,
 ) {
     private val mutableState = MutableStateFlow(PlayerStatsUiState())
 
@@ -181,6 +211,18 @@ internal class PlayerStatsState(
         val inputs: StatsInputs,
         val aimWanted: Boolean,
     )
+
+    private class RatingCache(
+        val records: List<ShotAttemptRecord>,
+        val inputs: StatsInputs,
+        val shownPhysicsVersion: Int?,
+        val rating: RatingResult,
+    )
+
+    private var ratingCache: RatingCache? = null
+
+    // One cache of prepared shots for the whole session, used only from the work in `compute` (one pass at a time).
+    private val ratingShotCache = RatingShotCache()
 
     private class TendencyCache(
         val records: List<ShotAttemptRecord>,
@@ -246,10 +288,25 @@ internal class PlayerStatsState(
         }.toMap()
 
         val core = withContext(workDispatcher) { computeCore(records, selected, request.inputs, feel) }
+        // The shots the aim fit can use decide every gate below: the unlock, the fit's "needs more" and its progress.
+        // For all tables that is the rating's own count; for one table, the shots of that table the fit can use.
+        val shownVersion = ratingState?.lastShownPhysicsVersion()
+        val rating = withContext(workDispatcher) { ratingFor(records, request.inputs, shownVersion) }
+        val unlock = StatsUnlock.of(rating)
+        val fitShots = if (selected == null) {
+            rating.shotsUsed
+        } else {
+            withContext(workDispatcher) { usableOnTable(records, selected, request.inputs) }
+        }
+        // All tables: the rating's fit is ready already, so asking for it needs no further work.
+        val readyFit = if (selected == null && request.aimWanted) rating.fit else null
         mutableState.update {
             it.copy(
                 loaded = true,
                 working = false,
+                unlock = unlock,
+                rating = rating,
+                ratingSessionStartEpochMs = latestSessionStart(records),
                 stats = core.stats,
                 counted = core.counted,
                 speed = core.speed,
@@ -257,25 +314,60 @@ internal class PlayerStatsState(
                 advice = core.advice,
                 plan = core.plan,
                 lastMiss = core.lastMiss,
-                planFit = if (selected == null && core.counted < AimErrorEstimator.MIN_RECORDS) null else it.planFit,
+                planFit = when {
+                    selected == null && fitShots < AimErrorEstimator.MIN_RECORDS -> null
+                    readyFit != null -> readyFit
+                    else -> it.planFit
+                },
                 aim = when {
-                    core.counted < AimErrorEstimator.MIN_RECORDS -> AimFitState.NeedsMore(core.counted)
+                    fitShots < AimErrorEstimator.MIN_RECORDS -> AimFitState.NeedsMore(fitShots)
+                    readyFit != null -> AimFitState.Ready(readyFit)
                     request.aimWanted -> AimFitState.Computing
                     else -> AimFitState.NotRequested
                 },
             )
         }
 
-        if (request.aimWanted && core.counted >= AimErrorEstimator.MIN_RECORDS) {
+        if (request.aimWanted && selected != null && fitShots >= AimErrorEstimator.MIN_RECORDS) {
             val fit = withContext(workDispatcher) { fitAimError(records, selected, request.inputs) }
             mutableState.update {
-                it.copy(
-                    aim = if (fit != null) AimFitState.Ready(fit) else AimFitState.NeedsMore(core.counted),
-                    planFit = if (selected == null) fit else it.planFit,
-                )
+                it.copy(aim = if (fit != null) AimFitState.Ready(fit) else AimFitState.NeedsMore(fitShots))
             }
         }
     }
+
+    /** The Runout Rating of [records] (all tables), kept while the records, the inputs and the shown version stay the same. */
+    private fun ratingFor(records: List<ShotAttemptRecord>, readInputs: StatsInputs, shownVersion: Int?): RatingResult {
+        val cached = ratingCache
+        if (cached != null && cached.records == records && cached.inputs == readInputs && cached.shownPhysicsVersion == shownVersion) {
+            return cached.rating
+        }
+        val profiles = readInputs.tables.associateBy { it.id }
+        return RunoutRating.compute(
+            records = records,
+            questionnaireAimErrorStdRad = readInputs.questionnaireAimErrorStdRad,
+            nowEpochMs = clock(),
+            physicsVersion = physicsVersion,
+            shownPhysicsVersion = shownVersion,
+            tableFor = { tableForRecord(it, profiles) },
+            shaftType = readInputs.shaftType,
+            cache = ratingShotCache,
+        ).also { ratingCache = RatingCache(records, readInputs, shownVersion, it) }
+    }
+
+    /** How many shots on the saved table [tableId] the aim fit can use. */
+    private fun usableOnTable(records: List<ShotAttemptRecord>, tableId: String, readInputs: StatsInputs): Int {
+        val profiles = readInputs.tables.associateBy { it.id }
+        return AimErrorEstimator.usableRecords(
+            records = records.filter { it.tableProfileId == tableId },
+            tableFor = { tableForRecord(it, profiles) },
+            shaftType = readInputs.shaftType,
+        ).size
+    }
+
+    /** When the latest session of the shots in [records] with an outcome began, or `null` without any. */
+    private fun latestSessionStart(records: List<ShotAttemptRecord>): Long? =
+        RatingSnapshots.latestSessionStart(records.filter { it.made != null }.map { it.recordedAtEpochMs })
 
     private class Core(
         val stats: PlayerStats?,

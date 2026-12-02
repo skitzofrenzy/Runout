@@ -35,7 +35,7 @@ The problems found in the first prototype, kept as the reason for the design bel
 > **"If I'm new to pool, should the app know?"**
 > **Yes.** Asking skill level once at onboarding lets Runout automatically match wording, shot lookahead, visual overlays, and recommended starting guides to the player — and players can switch tiers anytime in **Side Menu -> Player Profile**.
 
-Mapped directly to `ExperienceLevel` (`BEGINNER`, `INTERMEDIATE`, `ADVANCED`) in `:engine`:
+Mapped directly to `ExperienceLevel` (`BEGINNER`, `INTERMEDIATE`, `ADVANCED`) in `:engine`. **These three names are the only names the levels have**, on every screen that names one: setup, *Skill Level* in Player Profile, the side menu (*"Casual / League • 9 ft Pool"*), Home's profile badge, the plan card and the breakdown. *Pro* names only the display mode, never a level:
 
 | Dimension | **New to Pool** (`BEGINNER`) | **Casual / League** (`INTERMEDIATE`) | **Advanced / Competitive** (`ADVANCED`) |
 |---|---|---|---|
@@ -155,10 +155,13 @@ Replace the 6-tab top `ScrollableTabRow` with a **2-tier Material 3 navigation a
 |   [Tune]    Defaults                         |
 |   [Tour]    Replay Welcome Tour              |
 |   [Shield]  Offline & Photo Privacy          |
-|   [Info]    What's New                       |
 |   [Info]    About & Legal                    |
 +----------------------------------------------+
+|  Runout v0.14.4 (Build 59) • What's New      |  <- labelMedium, muted; "What's New" underlined
++----------------------------------------------+
 ```
+
+The version line at the foot of the menu is the menu's only way into **What's New** (the release notes): the words *What's New* are underlined as its link, and the whole line is the touch target (at least `48 dp`). There is no separate *What's New* item. *About & Legal* also links to it.
 
 `Drill guide` opens a dialog (*"What do you want to set up on your table?"*) listing `Current table` and the drills of the catalogue. `Defaults`, `My Stats & Training` and the `Drill guide` are pushed routes: Back returns to the tab they were opened from.
 
@@ -184,22 +187,279 @@ Step 1: Choose Photo Source        Step 2: Frame & Fix Balls         Step 3: Con
 |  [ Camera Icon ]            |    |  [Photo w/ 4 Corner Handles|    | (•) 8-Ball   ( ) 9-Ball    |
 |  ( Take Table Photo )       |    |   + Ball #Badges Overlay]  |    |                            |
 |  Uses camera in memory;     |    +----------------------------+    | Choose Your Group (Req.):  |
-|  no location saved.         |    | Tap any ball to fix number |    | [Solids] [Stripes] [Open]  |
-|                             |    | v Table Speed & Rails      |    |                            |
-|  ( Import From Gallery )    |    |   (Collapsed: Standard)    |    | [! Planning Paused Card    |
-|  Pick PNG/JPG from phone.   |    | v Detection Diagnostics    |    |  if #8/#9/#10/#0 missing]  |
-|                             |    |   (Collapsed - Pro)        |    |                            |
-|  -- Quick Framing Tips --   |    |                            |    | CTA:                       |
-|  • Show all 4 rail corners  |    |                            |    | [ Plan My Run-Out ]        |
+|  no location saved.         |    | Tap cloth: add; ball: fix  |    | [Solids] [Stripes] [Open]  |
+|                             |    | [Undo] [Redo] [Reset]      |    |                            |
+|  ( Import From Gallery )    |    | Your table: drag to move   |    | [! Planning Paused Card    |
+|  Pick PNG/JPG from phone.   |    | v Table Speed & Rails      |    |  if #8/#9/#10/#0 missing]  |
+|                             |    |   (Collapsed: Standard)    |    |                            |
+|  -- Quick Framing Tips --   |    | v Detection Diagnostics    |    | CTA:                       |
+|  • Show all 4 rail corners  |    |   (Collapsed - Pro)        |    | [ Plan My Run-Out ]        |
 |  • Avoid harsh overhead glare    | [ Back ]   [ Next: Confirm ] |    | or [ Edit Table (Paused) ] |
 |                             |    +----------------------------+    +----------------------------+
 |  Try a built-in sample v    |
 +-----------------------------+
 ```
 
+### Step 2 — Check Corners & Balls
+
+The app bar reads `Step 2 of 3 • Check Corners & Balls` (`Step 2 of 2 • Check the table` in update mode). The step shows one table twice, and each view has one job. The **photo** is for detection: the box, and which balls are there. The **table view** under it is for positions: balls are moved there and only there. Both views always show the same balls; a ball moved on the table view is drawn on the photo where it now is.
+
+```
++--------------------------------------+
+| <-  Scan Table Photo                 |  TopAppBar
+| Step 2 of 3 • Check Corners & Balls  |
+| 9-ft 9-Ball (Foot-End Angled) [Good] |  quality pill
++--------------------------------------+
+| Match the box to the playing surface |  card A, titleSmall
+| Each side of the box follows ...     |  box hint, labelSmall
+| Drag a corner to fit the box. Tap    |  ball hint, labelSmall
+| the cloth to add a ball the scan     |
+| missed; tap a ball to fix or remove. |
+| ( Clear balls )   ( Reset corners )  |  48 dp outlined
+| > What is the table box?       Hide  |  guide
+| +----------------------------------+ |
+| |   HL o------------------o HR     | |  photo, 12 dp dark inset at 1x
+| |       (3)    (1)                 | |  markers 0.8 r, numbers 8 sp
+| |          (7)     (5)             | |  pinch 1x to 6x
+| |  FL o----------------------o FR  | |
+| +----------------------------------+ |
+| [-][+]  [Fit]           [o Outlines] |  photo strip, 48 dp
+| Found ball #4 here.            Hide  |  status line, live region
+| +- Ball #3 ---------- Remove  Done + |  only while a ball is selected
+| | [Cue] [1] [2] [3*] ... [15]      | |  * = number already on the table
+| +----------------------------------+ |
++--------------------------------------+
+| [Undo] [Redo]      Reset to detected |  history bar, 48 dp
++--------------------------------------+
+| Your table (8 balls)                 |  card B, titleSmall
+| +- ! Duplicate numbers ------------+ |  only while numbers repeat
+| | 2 balls are numbered 3      Fix  | |
+| +----------------------------------+ |
+| +----------------------------------+ |
+| |  top-down table: drag to move    | |  ball-drag magnifier
+| +----------------------------------+ |
+| Drag a ball to move it. Tap a ball   |
+| to change its number. Swipe left to  |
+| remove it.                           |
+| ( (3) Ball #3 · 1      [Duplicate] ) |
+| ( (3) Ball #3 · 2      [Duplicate] ) |
+| ( ... )                              |
+| Pro: camera height, ball-centre error|
++--------------------------------------+
+| v Table Speed & Rail Bounce          |
+| v Capture Quality & Telemetry (Pro)  |
+| ! Two cue balls. Change or remove... |  only while blocked
+| ( Back )      ( Next: Confirm Game ) |
++--------------------------------------+
+```
+
+**Order on the screen.** Card A (box and photo), the history bar, card B (table view, conflicts and the ball list), then the cloth and telemetry accordions and **Back** / **Next: Confirm Game**. The table view comes straight after the photo, so both can be compared without scrolling past metrics; the Pro tiles (*Est. 3D Camera Height*, *Median Ball-Centre Error*) move to the end of card B. Card B's title is `Your table (n balls)` in both modes (`n` counts every ball, duplicates included); the long Pro title *3D Rectification, Frozen Balls & Identity Review* is gone. Spacing follows §8: `24 dp` between the cards and the history bar, `8 dp` from a card title to its content, `16 dp` screen margins, `12 dp` card padding.
+
+#### The Photo View: Detection Only
+
+Nothing on the photo can be dragged except the four corner handles. A ball is added by tapping where it is, removed or renumbered by tapping it, and moved on the table view (below).
+
+| Gesture | Where it starts | Result |
+|---|---|---|
+| Tap | Empty cloth on the playing surface (see below) | Looks for a ball around the tap. Found: it is added at the centre it was found at. Not found: a ball is added at the tap with the number its colour suggests. One history entry. |
+| Tap | Outside the playing surface | Refused. A `DangerCoral` ✕ ring (`12 dp`, `2 dp` stroke) flashes at the point for `400 ms` (no flash with animations off) and the status line says why. Nothing is added; no history entry. |
+| Tap | A found ball (its target) | Selects it: a `PrimaryCyan` ring on the photo, the table view and the list row, and the ball panel opens under the photo strip. Tapping the selected ball again, or **Done**, deselects. |
+| Press and hold (`400 ms`), then slide | Anywhere on the photo | Precision aim: the corner magnifier appears with its crosshair on the point under the finger and follows the slide; lifting acts like a tap at the crosshair (add, refuse or select). A second finger, or sliding out of the view, cancels. |
+| One-finger drag | A corner handle's target | Moves the corner, with the magnifier (as today). One history entry on release. |
+| One-finger drag | Anywhere else, zoomed in | Pans the photo. |
+| One-finger drag | Anywhere else, at `1×` | Not consumed: the screen scrolls. |
+| Two fingers | Anywhere | Pinch zooms and pans (Zoom and Pan, below). Cancels a tap, a hold or a corner drag in progress; a cancelled corner goes back to where the drag began. |
+| Double tap | — | No meaning of its own: two taps. A tap must answer at once, and a double-tap gesture would hold every tap for about `300 ms` and turn two quick adds into a zoom. |
+
+**The playing surface.** The same surface the physics and ball placement use: inside the cushion noses, plus each pocket's mouth up to its fall edge (§8, Table Rendering), mapped onto the photo through the box. Automatic detection keeps only balls whose centre is on it; a tap is held to the same rule:
+
+- A tap up to one ball radius outside the surface is still searched, because a fingertip on a ball frozen to a cushion often lands on the cushion. The ball that is found must have its centre on the surface, as for automatic detection; if not, nothing is added and the status line says *"No ball found on the cloth there."*
+- A tap further out is refused with *"That's outside the playing surface. Tap the cloth inside the cushions."*
+- A ball added without detection (from its colour) is placed at the tap, moved onto the surface if the tap was just outside it.
+- A ball can be added even when every number is in use: it takes the number its colour suggests and shows as a duplicate (Ball Numbers and Duplicates, below).
+- While the box is twisted (the existing *"The box is twisted…"* warning), taps on the photo are refused with that warning instead, since there is no surface to test.
+
+**A drag on a ball.** Balls do not move on the photo. A one-finger drag that starts on a ball pans (zoomed in) or scrolls (at `1×`) like any drag, and the first time in a session the status line adds *"Balls move on the table view below. Drag them there."*
+
+**Corner handles and balls together.** Handles keep their own target, a `24 dp` radius around the handle in screen space at every zoom. When a handle's target and a ball's target overlap (a ball in a corner pocket's jaws): a touch that moves past the touch slop drags the handle; a tap selects the ball; a tap on a handle with no ball under it does nothing. Changing the box looks for the balls again inside the new box (as today), which replaces the balls on the photo; when that discards any ball edits, the status line says *"The box changed, so the balls were found again. Undo brings back your edits."* Fitting the box before fixing balls is the expected order, and the hint text puts it first.
+
+**Ball panel (a ball is selected).** A `Surface` (`10 dp` corners, `1 dp` `PrimaryCyan` border at 55 %) under the photo strip:
+
+- Title row: the ball swatch, `Ball #3` (`Ball #3 · 2` for a duplicate, `Cue ball` for the cue), and on the right **Remove** (text, `DangerCoral`) and **Done** (text), each a `48 dp` target.
+- One line under the title, `labelSmall`: *"Colour seen: red. To move it, drag it on the table view."*
+- The number grid (Ball Numbers and Duplicates, below).
+
+**Status line.** One `labelMedium` line under the photo strip with **Hide** (text, `48 dp`); it is a polite live region and is replaced by the next message. Exact copy:
+
+| Event | Text |
+|---|---|
+| Looking around a tap (with a `16 dp` spinner) | *"Looking for a ball here…"* |
+| One ball found | *"Found ball #4 here."* |
+| Several found | *"Found 2 balls here (#4 and #12)."* |
+| Added from its colour | *"Added a ball here as #4 from its colour. Tap it if the number is wrong."* |
+| The number given is already used | *"Added a ball here as #3. Another ball is also #3."* |
+| Tap outside the surface | *"That's outside the playing surface. Tap the cloth inside the cushions."* |
+| Tap just outside, no ball on the cloth | *"No ball found on the cloth there."* |
+| Removed | *"Removed ball #3."* |
+| Number changed | *"Ball #3 is now #1."* |
+| Number changed to one in use | *"Ball #3 is now #1. Another ball is also #1."* |
+| Clear balls | *"Cleared 7 balls. Tap the cloth to add balls."* |
+| Box changed and edits discarded | *"The box changed, so the balls were found again. Undo brings back your edits."* |
+| Reset to detected | *"Balls are back to what was detected."* |
+| Undo / Redo | *"Undone: removed ball #3."* / *"Redone: removed ball #3."* |
+
+A tap while a search is still running is ignored (the search takes well under a second); the status line keeps *"Looking for a ball here…"*.
+
+#### Zoom and Pan
+
+| Property | Rule |
+|---|---|
+| Range | `1×` (the whole photo fits the view) to `6×`, the same as the drill guide's photo (§9.D). |
+| Gestures | Pinch zooms around the fingers' midpoint; two fingers pan; one finger pans only when zoomed in (Photo View table). No double-tap zoom. |
+| Visible control | The **photo strip** under the photo: the shared stepper (`RunoutStepper`, §8) with content descriptions *"Zoom out"* / *"Zoom in"*, stepping through `1×`, `1.5×`, `2×`, `3×`, `4×`, `6×` (a pinch can stop anywhere between; the buttons go to the next step). `−` is disabled at `1×`, `+` at `6×`. Then **Fit** (icon button `⤢`, `48 dp`, content description *"Fit whole photo"*), disabled at `1×`. The buttons zoom around the selected ball when it is in view, otherwise around the centre of the view; each change animates over `150 ms` (instant with animations off). |
+| Zoom read-out | While zooming and for `1 s` after, a bubble centred at the top of the view shows the level (`2.5×`), in the slider bubble's look (§8: fill `#0F172A` at 90 %, white `labelLarge`, tabular figures), not in the accessibility tree. The strip carries no permanent read-out, so it fits a narrow screen. |
+| Why under the photo | Nothing is drawn over the photo but its own marks: a control in a corner of the view would sit on a corner handle (the near corners are usually at the bottom of the photo). |
+| Inset | At `1×` the photo is drawn with `12 dp` of the dark viewfinder backdrop on every side, so a handle on the photo's edge is fully visible and its whole target is reachable. Panning stops when that inset reaches the view's edge. |
+| View size | The view keeps the photo's aspect ratio and is at most 60 % of the screen height; a taller (portrait) photo is letterboxed on the dark backdrop. |
+| Targets at zoom | Ball and handle targets are in screen space and do not shrink: a ball's target is a circle of radius `max(24 dp, r + 8 dp)` around its centre (`r` below), the nearest centre wins where targets overlap; a handle's is `24 dp`. Handles, labels and number text stay the same screen size at every zoom; only the photo and the ball rings scale. |
+| Corner drag at zoom | Zoom stays as it is. While the finger is within `24 dp` of the view's edge the view pans toward that edge (up to `300 dp/s`), until the photo's inset reaches it. |
+| Magnifier | The existing corner magnifier (radius `56 dp`, at most a quarter of the view's short side, `42 dp` above the finger, `2.5×` of what the view shows) serves corner drags and press-and-hold aiming at every zoom, since the finger hides the point whatever the zoom. Its badge reads `HL · where cushion edges cross` for a corner and *"Add a ball here"* when aiming (*"Ball #3"* when the crosshair is on a found ball). |
+| Kept | Zoom and pan are not edits: no history entry. They are kept when going to Step 3 and back, and reset to `1×` with a new photo. |
+
+#### Found-Ball Markers and Outlines
+
+Sizes are given against `r`, the ball's projected radius: the table's ball radius mapped through the box at the ball's centre (the mean of the local scale across and along the table), times the zoom, in screen dp. On a phone photo `r` is usually `3`–`6 dp` at `1×`; markers therefore follow the real ball and get larger as the player zooms in. Number text does not scale.
+
+| Element | Filled markers (default) | Outlines only |
+|---|---|---|
+| Ball mark | Disc of radius `0.8 r` (at least `3 dp`) in the ball's colour, stripes with their white band, a `1 dp` rim of `#0F172A` at 67 %. The real ball's edge shows around the disc, which checks that the mark is centred. | Ring of radius `r + 1 dp`, `1.5 dp` stroke in the ball's colour, just outside the real ball; a stripe's ring is dashed colour and white (`3 dp` dashes); a `0.75 dp` halo on each side of the ring in `#0F172A` at 70 % (in `#F1F5F9` at 70 % for the 8 and other balls too dark to see on cloth). Nothing covers the ball. |
+| Number | `8 sp` Bold white with a `1 dp` `#0F172A` outline, centred on the disc. The cue ball has no number. | The same text on a tag (`#0F172A` at 86 %, `6 dp` corners, `3 dp` side padding) set up and to the right of the ring at 45°, `2 dp` clear of it; it moves to up-left, down-right, then down-left when it would leave the view or cover another tag, a corner or side label, or the marks of any ball (the cue ball's too). |
+| Selected | `PrimaryCyan` ring at `r + 4 dp`, `2 dp` stroke | same |
+| Needs review (amber `Review`) | `WarningAmber` ring at `r + 7 dp`, `1.5 dp` stroke | same |
+| Duplicate number | `WarningAmber` dashed ring at `r + 7 dp` (`3 dp` dash, `2 dp` gap), in place of the review ring; the tag (outline mode) gets a `1 dp` amber border | same |
+| Blocking duplicate (a second cue ball) | as Duplicate in `DangerCoral` | same |
+| Moved on the table view | The disc's rim is dashed (`2 dp` dash and gap): the ball is drawn where the player put it, not where the photo shows it | the ring is dashed |
+
+The number stays about the size it had in 0.10.0 (where it shrank with the view) while the ball mark shrinks to the ball; at `8 sp` it is readable over the photo with its outline.
+
+**Outlines only.** A `FilterChip` at the right of the photo strip: label `Outlines`, a leading ring icon, selected = outlines only. Default off (filled). The choice is kept for the app session (in memory, like the table-box guide's *Hide*) and applies to every photo in that session, in Simple and Pro alike. Content description *"Show found balls as outlines"*, state *"On"* / *"Off"*. While a corner is dragged, markers draw as outlines whatever the setting, so the cloth near the corner stays visible.
+
+**Labels on the photo.** No instruction text is drawn on the photo; the card's text above it carries the instructions. The only words on the photo are the corner labels, the side label and the number tags:
+
+- *"FRAME ALL 4 TABLE CORNERS"* is no longer drawn at the top of the view (with the built-in samples it sat under the `HL` and `HR` labels).
+- Corner labels (`HL`, `FL`, `FR`, `HR`, `10 sp` Bold) sit outside the box on the corner's diagonal, away from the box's centre, `14 dp` from the handle's centre, on a `#0F172A` pill at 72 %; when that would leave the view they move inside the box on the same diagonal. When the pill would come within `4 dp` of a ball's marks (the disc or ring and any review, duplicate or selection ring) or cover another label, it moves further out along the diagonal (at about `1.6×` and `2.2×` the gap), then inside the box on the same diagonal, then beyond the corner along each of its two cushion lines (the sides of the box carried on past the corner, outside the box, at the usual gap and at `0.7×` of it), to the first spot that is inside the view and free; with none free it stays where the first rule puts it. They never sit on a side of the box itself.
+- The side label (*"along the cushion's front edge"*, shown until the first corner drag) sits inside the box, centred on the middle of the longest side and `24 dp` in from it, and wraps onto two lines when it is wider than 60 % of that side. It is not drawn when its pill would come within `8 dp` of a corner label, a handle's target or a ball's marks (with the built-in samples it covered `FL`, and zoomed in it can cover a ring).
+- Visible handles: a `6 dp` dot (`8 dp` while dragged) inside a `14 dp` halo (`18 dp` while dragged), in `PrimaryCyan` (`WarningAmber` while dragged or when the corner was only estimated).
+
+#### Edit History: Undo, Redo, Reset to Detected
+
+One history for the whole review of this photo, shared by the photo, the table view and the list.
+
+| In the history (one entry each) | Not in the history |
+|---|---|
+| A ball added by a tap or a press-and-hold | Zoom, pan and the outline setting |
+| A ball removed (ball panel, list row **Remove**, swipe left) | Selecting a ball, opening a panel or a list row |
+| A number changed, including **Swap instead** | **Keep and continue** (the duplicate confirm) |
+| A ball moved on the table view (one entry per drag, on release) | The cloth and table-speed choices |
+| **Clear balls** | Update mode: the *Not found — still on the table?* answers |
+| A corner dragged (on release, with the balls found again in the new box) and **Reset corners** | |
+| **Reset to detected** | |
+
+- **Undo** puts back exactly the state before the entry: the corners, the balls, their numbers and moves. **Redo** reapplies the last undone entry; any new edit clears what can be redone. Up to 50 entries; the oldest drops off.
+- The history belongs to the photo: going to Step 3 and back keeps it; a new photo, or leaving the scan, ends it. The 8-second *"Removed … · Undo"* banner is gone; Undo is always there.
+- While a tap's search or the box's search is running, Undo and Redo are disabled; the entry is written when the search returns.
+- **Reset to detected** puts the balls back to what the scan found in the current box: added balls go, removed balls return, numbers and moves are cleared. It keeps the corners (**Reset corners** does those). It is enabled only when the balls differ from that. It is one history entry, so it needs no dialog: Undo brings everything back (§10, check 11).
+- It replaces **Reset IDs**. Undo, a single number change and Reset to detected cover what Reset IDs did, and the button's place beside the card title (where the long Pro title squeezed it into a one-letter column) is gone.
+
+**History bar.** A row between card A and card B, `48 dp` high, at the screen margins, so it sits next to both views: **Undo** and **Redo** (`IconButton`s with `↶` / `↷`, `48 × 48 dp`, `8 dp` apart) on the left; **Reset to detected** (`TextButton`, one line) on the right. Content descriptions name what will happen: *"Undo removed ball #3"*, *"Redo removed ball #3"*; disabled they read *"Undo, nothing to undo"*. The row wraps (`FlowRow`): on a screen too narrow for one line, **Reset to detected** moves to its own line, right-aligned; its label is never shortened.
+
+**Header actions in general.** A text action never shares a row with a title that cannot shrink: the title takes the remaining width (`weight(1f)`, up to two lines, ellipsis after) and the action keeps its natural one-line width; if both do not fit, the action goes on the line under the title.
+
+#### The Table View: Where Balls Move
+
+Card B's top-down table (the shared `PoolTableCanvas`) is the only place a ball moves.
+
+- **Drag** a ball with one finger past the touch slop: the ball-drag magnifier shows (§9.B; badge `Ball #3`, `Ball #3 · 2` for a duplicate), the ball stays on the playing surface and cannot overlap another ball (the same rule as placing balls on the Plan table). One history entry on release. Nothing is planned here.
+- **Tap** a ball: selects it on all three (photo, table view, list) and opens its list row's number grid, which is just below the table view. **Tap** empty cloth: deselects. Balls are not added on the table view: detection is the photo's job.
+- The canvas keeps its own zoom pill (`−  1.0x  +`) for precise drags.
+- A moved ball keeps its new place when a number changes. Its position is kept as a point on the photo (mapped back through the box), so the photo marker follows it (with the dashed rim) and both views agree. Changing the box looks for the balls again, which drops moves; Undo brings them back.
+- The selected ball has the `PrimaryCyan` ring and balls that share a number the `WarningAmber` dashed ring, as on the photo (`r + 4 dp` and `r + 7 dp`, so a ball that is both shows both); a second cue ball has a `DangerCoral` dashed ring. The magnifier's badge names which of two balls with one number is held (`Ball #3 · 2`). A tap on a ball also picks it for a drag that follows (Moving a ball in a cluster, §9.B).
+
+**Ball list.** Under the table view, with the line *"Drag a ball to move it. Tap a ball to change its number. Swipe left to remove it."* (`labelLarge`, `TextSecondary`). Rows are sorted by number, duplicates together in id order. A row shows the swatch, `Ball #3` (`Ball #3 · 1`, `Ball #3 · 2` for duplicates; `Cue ball` for the cue), *"detected as #5"* after the title when the number was changed (replacing *"(was #5)"*), and at most two badges in this order: `Duplicate` (amber; `DangerCoral` for a second cue ball), `Review` (amber), `Updated` (cyan). Pro adds the confidence (`93%`) and the position in metres; Simple shows neither (§7, no raw units in Simple). Tapping a row expands its number grid with **Remove**, as today.
+
+#### Ball Numbers and Duplicates
+
+Choosing a number never changes another ball. A number already held by another ball is simply used twice, and the two balls are flagged as duplicates until the player changes one or keeps both. Some public tables really do have two balls with one number (a spare from another set in place of a lost ball), and the scan cannot tell a real duplicate from a misread, so the player decides.
+
+**Number grid** (ball panel and list rows). The 4 × 4 grid of `Cue`, `1`–`15` as today (each cell at least `48 dp` high). Above it, `labelSmall`: *"Choose its number. Numbers marked • are already on the table; choosing one keeps both."* A number held by another ball shows a `6 dp` `TextSecondary` dot at the cell's top right (content description *"3, already on the table"*); the ball's own number has the `PrimaryCyan` border. A tap applies the number at once (one history entry) and keeps the panel open.
+
+**Swap instead (secondary).** After choosing a number another ball has, a line appears under the grid: *"Another ball is also #1."* (`bodySmall`, `WarningAmber` with a ⚠ icon) and the text button **Swap instead (that ball becomes #3)**, where `#3` is the number this ball had. It gives the other ball this ball's old number. It stays until another number is chosen or the panel closes, and Undo reverses it like any change. There is no other way to swap, and nothing swaps by default.
+
+**Conflict card.** At the top of card B, only while some number is held twice or more: a `Surface` with `WarningAmber` at 12 % and a `1 dp` amber border (`DangerCoral` when anything blocks), `12 dp` padding.
+
+- Title: ⚠ *"Duplicate numbers"* (`titleSmall`).
+- One line per repeated number, `bodyMedium`, each with **Fix** (text, `48 dp`) on the right:
+  - *"2 balls are numbered 3"*
+  - For the 8, 9 and 10, the game it blocks is added: *"2 balls are numbered 9: 9-Ball can't be planned with two 9s"*, *"…8: 8-Ball and Blackball can't be planned with two 8s"*, *"…10: 10-Ball can't be planned with two 10s"*.
+  - In `DangerCoral`: *"2 cue balls: planning needs exactly one"*.
+- Footer, `bodySmall`, `TextSecondary`: *"Keep them if your table really has two. Runout plans each ball as the number it shows. 9-Ball and 10-Ball need each number once."* (Only 8-Ball and Blackball plan a repeated number, so the footer says so for every line rather than adding the rotation games to each one.)
+- In update mode, where the game is known, a line in 9-Ball or 10-Ball names it for any number: *"2 balls are numbered 3: 9-Ball can't be planned with two 3s"*.
+- **Fix** selects the later ball of that number (the higher ordinal) on all three views, scrolls its list row into view and expands its number grid.
+
+**Moving on with duplicates.** **Next: Confirm Game** (or **Use this table** in update mode):
+
+| State | What Next does |
+|---|---|
+| No repeated numbers | Goes on, as today. |
+| Repeated object-ball numbers not yet kept | Opens the dialog below. |
+| The same duplicates were already kept (e.g. Back from Step 3 with nothing changed) | Goes on. A change to the set of duplicates asks again. |
+| Two or more cue balls | Disabled. Directly above the buttons, a `DangerCoral` line with ⚠: *"Two cue balls. Change one or remove it to go on."* |
+| Update mode, a second game ball for the game being played | Disabled, with *"Two 9s. 9-Ball needs one; change one or remove it to go on."* (the game is known in update mode, so this blocks here rather than on Step 3). |
+| Update mode in 9-Ball or 10-Ball, any other repeated number | Disabled, with *"Two 3s. 9-Ball needs each number once; change one or remove it to go on."* |
+
+The dialog is a center `AlertDialog` (§7):
+
+- Title: **Keep duplicate numbers?**
+- Body: *"2 balls are numbered 3. If your table really has two, keep them and Runout plans each one as a 3. Otherwise fix the number first."* With several: *"2 balls are numbered 3 and 2 are numbered 11. If your table really has them, keep them and Runout plans each ball as the number it shows. Otherwise fix the numbers first."*
+- Buttons: **Keep and continue** (confirm, goes on) and **Fix numbers** (dismiss; closes the dialog and scrolls to the conflict card). Tapping outside or Back is **Fix numbers**.
+- Kept duplicates carry into planning in 8-Ball and Blackball: each ball plays as the number it shows and counts in its own group, so two 3s are two solids and the 8 is on only when both are down. 9-Ball and 10-Ball play the balls in number order and need each number once, so any repeated number blocks them (Step 3, below).
+
+**Step 3 with duplicates.** A second game ball blocks only for the game that uses it, so it is judged on Step 3 for the chosen game: choosing 9-Ball with two 9s shows a `DangerCoral` card in place of the Planning Paused card, title *"Two 9s on the table"*, body *"9-Ball needs one 9. Go back to change or remove one, or choose another game."*, and **Confirm & Start Planning** is disabled while **Back to Corners & Balls** stays. Choosing 8-Ball with the same table plans it (the two 9s are two stripes). Any other repeated number blocks 9-Ball and 10-Ball the same way, with the body *"9-Ball needs each number once. Go back to change or remove one, or choose another game."* (title *"Two 3s on the table"*); two 8s block 8-Ball and Blackball (*"8-Ball needs one 8. …"*). The game ball is named first when several numbers repeat.
+
+**Edit Balls tray.** The chip of a number that is on the table twice reads `3 ×2` (content description *"3, 2 balls on the table"*); a number on the table once or not at all shows the number alone. A tap on a chip still adds the ball when the number is absent and takes one off when it is present, the second ball (the higher id) first, so the tray never adds a twin: a second ball of a number comes only from the photo review.
+
+#### Simple and Pro
+
+| | Simple | Pro |
+|---|---|---|
+| Photo view, taps, zoom, outlines, history, table view, duplicates | Same | Same |
+| Ball list rows | Number, ordinal and badges | Also confidence `%` and position in the chosen units |
+| *Est. 3D Camera Height*, *Median Ball-Centre Error* | Hidden | Tiles at the end of card B |
+| *Detection Diagnostics* | Hidden | Collapsed accordion, as today |
+
+#### Accessibility (TalkBack)
+
+- **Photo view.** One node: *"Table photo, 8 balls found"*, state *"Zoom 2.5 times"*, with custom actions *Zoom in*, *Zoom out*, *Fit whole photo* and *Show found balls as outlines* / *Show found balls filled*.
+- **Found balls** are focusable nodes over the photo (invisible `48 dp` boxes at each marker, in list order): *"Ball 3, duplicate, needs review"*; double-tap selects; custom action *Remove*.
+- **Adding by tap** has no TalkBack equivalent, because TalkBack clicks a node at its centre, not at a chosen point. Detection, the list and the table view cover the rest of the review; this limit is known.
+- **Corner handles** work by touch as today.
+- **Status line** is a polite live region (every message in the status table is read, also *"Removed ball #3."* and the Undo/Redo results).
+- **List rows** carry custom actions *Change number* and *Remove* (the swipe has no TalkBack equivalent). The number grid's cells read *"3"*, *"3, already on the table"*, *"3, selected"*.
+- **Conflict card** title is a heading; each line and its **Fix** merge into one node, *"2 balls are numbered 3. Fix, button"*.
+- **Disabled Next** is read with its reason: the reason line is announced when it appears and is the button's state description.
+- **Dialog** is announced with its title by the system.
+- Every control here is at least `48 × 48 dp` with `8 dp` between neighbours (§8).
+
+#### Narrow and Wide Screens
+
+- **360 dp wide** (the reference phone): card A's content is `304 dp` wide; the photo strip (stepper `104 dp`, **Fit** `48 dp`, `Outlines` chip about `100 dp`, gaps) fits on one line.
+- **Below 340 dp:** the `Outlines` chip drops its leading icon; if the strip still does not fit, the chip moves to its own line, right-aligned. The history bar wraps as above. The grid stays 4 × 4 with cells shrinking to no less than `48 dp`; conflict lines wrap, with **Fix** on the right of the first line.
+- **Font scale up to 200 %:** the status line, hints and conflict lines wrap; nothing is cut; buttons keep one line by letting their row wrap.
+- **Wide screens (`≥ 840 dp`):** card A and card B sit side by side (each half the width, `24 dp` apart), with the history bar centred under both (at most `480 dp` wide), so photo and table view are compared at a glance. Below `840 dp` the cards stack as above.
+
 ### Photo Update Mode (after a played shot)
 
-Opened from **Take a photo** on the `Played` sheet (§9.B); the app bar reads `Update the Table`. The same screen runs in two steps, `Step 1 of 2` **Choose a Table Photo** and `Step 2 of 2` **Check the table**, with no game or group step and no cloth card. The detected balls are matched to the balls the table is expected to hold, so each keeps the number it has on the table, also two balls of one colour family; a ball that moved further than expected, or whose colour disagrees, carries the amber **Review** badge. Each expected ball the photo did not show gets *"Ball #n: Not found — still on the table?"* (or *"Cue ball: …"*) with the chips **Keep at last position**, **It was potted** and **Off the table** (each at least 48 dp, wrapping on a narrow screen). **Off the table** removes the ball like **It was potted**; the two answers differ only in what the foul check fills in (§9.B, Recording a Foul and Ball in Hand). **Use this table** stays disabled until every one is answered, then continues exactly like **Done** after dragging the balls. Back, a tab or the drawer cancels the update and records nothing. A photo of the same size as the last accepted scan starts with that scan's corners (kept in memory only).
+Opened from **Take a photo** on the `Played` sheet (§9.B); the app bar reads `Update the Table`. The same screen runs in two steps, `Step 1 of 2` **Choose a Table Photo** and `Step 2 of 2` **Check the table**, with no game or group step and no cloth card. The detected balls are matched to the balls the table is expected to hold, so each keeps the number it has on the table, also two balls of one colour family; a ball that moved further than expected, or whose colour disagrees, carries the amber **Review** badge. Each expected ball the photo did not show gets *"Ball #n: Not found — still on the table?"* (or *"Cue ball: …"*) with the chips **Keep at last position**, **It was potted** and **Off the table** (each at least 48 dp, wrapping on a narrow screen). **Off the table** removes the ball like **It was potted**; the two answers differ only in what the foul check fills in (§9.B, Recording a Foul and Ball in Hand). **Use this table** stays disabled until every one is answered, then continues exactly like **Done** after dragging the balls. Back, a tab or the drawer cancels the update and records nothing. A photo of the same size as the last accepted scan starts with that scan's corners (kept in memory only). The photo view, zoom, outlines, edit history, table view and duplicate rules of Step 2 (above) apply unchanged; **Reset to detected** returns to the balls as matched to the expected table. With the game known, a second cue ball, a second game ball, or in 9-Ball and 10-Ball any repeated number disables **Use this table** on this step, and other duplicates ask **Keep duplicate numbers?** before it continues. Each ball keeps the identity it had on the table, so a second ball of a number is still that ball after the shot ([ADR-0015](adr/0015-ball-identity-separate-from-printed-number.md)).
 
 ### Photo Shared to Runout (Android)
 
@@ -226,6 +486,7 @@ The drill guide (§9.D) can show its guide over the camera instead of a photo. T
 4. **Hard Readiness Guardrail on Step 3 (`PlanningReadinessValidator`):**
    - Never silently assume **Solids** or **Stripes** (or **Yellows**/**Reds** in UK Blackball) when 8-Ball is detected; require an explicit tap.
    - If the required winning ball (`#8` for 8-Ball, `#9` for 9-Ball, `#10` for 10-Ball) or cue ball (`#0`) wasn't detected in the photo, display the amber **"Planning Paused"** warning card and change the primary button to **`Open in Table Editor (Paused)`** so the user can drop the missing ball onto the felt rather than getting bogus shots.
+   - If the table holds two of the chosen game's winning ball (two `#9` in 9-Ball), show the `DangerCoral` card *"Two 9s on the table"* in place of the Planning Paused card and disable **Confirm & Start Planning**; the player goes back to Step 2 or picks another game (Step 2, Ball Numbers and Duplicates). Two cue balls never reach Step 3: they block **Next** on Step 2. Other duplicates the player kept are planned as the numbers they show.
 
 ---
 
@@ -238,13 +499,14 @@ The drill guide (§9.D) can show its guide over the camera instead of a photo. T
 | **Pool Table Canvas & Aim Lines** | **Always Hero #1** (above the fold) | **Always Hero #1** + Landing Cloud + Heat Zone overlays | Main Canvas |
 | **Game, Group & Table Size** | Single summary pill row (`8-Ball • Solids • 9-ft` — tap to change) | Same compact pill row (saves vertical space!) | **`ModalBottomSheet`** (`Game & Table Setup`) |
 | **Add / Remove / Reset Balls (`0..15`)** | **`Edit Balls`** button below table (shows count badge) | **`Edit Balls`** button below table | **`ModalBottomSheet`** (`Edit Balls Tray`) |
-| **#1 Shot Advice Card** | Plain English: Target ball -> Pocket, `Speed` word + `1..10`, paired **`Make` % (`Easy/Med/Hard`)** + **`Position` % (`Easy/Med/Hard` or `Last ball`)** | Above + Cut `°`, `±cm` spread, position-aware Run-Out % (`ⓘ`: *"Chance to pot every ball in this plan, allowing for where the cue ball really stops. Assumes you play every ball."*), paired **`Make` + `Position`** badges, problem-ball badge | Hero Result Card (paired difficulty row + tooltip) |
+| **#1 Shot Advice Card** | Plain English: Target ball -> Pocket, `Speed` word + `1..10`, paired **`Make` % (`Easy/Med/Hard`)** + **`Position` % (`Easy/Med/Hard` or `Last ball`)** | Above + Cut `°`, `±cm` spread, paired **`Make` + `Position`** badges, problem-ball badge (the run-out chance is in the `Plan at a glance` card) | Hero Result Card (paired difficulty row + tooltip) |
+| **Plan at a Glance & Plan Breakdown** | Card above the table: two rings (average `Make` and average `Position` per shot at the player's level, whole % and tier word; once the player's stats are unlocked, a dashed second arc for their own figures, with no number), *"about 60 %"* run-out chance, the likely level in words, and until unlocked *"Unlock your stats: 12 of 20 shots"*; tapping it opens the breakdown, one row per shot, each expanding into **Shot** and **Position** lines in words | Same card with *"61 %"* and, once unlocked, the player's own figures (*"you 78 %"*); the breakdown adds the three level chances and numbers in the expanded rows | Card + **`ModalBottomSheet`** (`Plan breakdown`) with expandable rows, §9.B (Plan at a Glance) |
 | **If It Misses (Miss Line)** | Shown only when a miss would most likely be a foul, or when the player edited the shot: *"If it misses: foul, ball in hand"* / *"If it misses: legal"* (no number) | Always, with the foul share: *"If it misses: foul 62 % · no cushion"* / *"If it misses: legal (foul 12 %)"* | One line under the `Make` / `Position` pair, §9.B (Fouls on the Plan) |
 | **Why This Shot? / Next Shape Explanation** | **Collapsed accordion** (`Show why this shot ->`) | Expanded by default inside Plan card | Inline Accordion |
 | **Alternative Run-Out Plans (#2, #3...)** | **Collapsed accordion** (`See 2 other routes`) | Visible cards (`Plan 1`, `Plan 2`, `Plan 3`) | Inline Accordion |
 | **Spin / Cue-Tip Control** | Hidden behind **`Add Spin (Optional)`** pill -> 4 basic presets (`Auto`, `Stun`, `Follow`, `Draw`) | Full **2D `CueTipSelectorCanvas`** + Squirt/Swerve/Throw metrics | **`ModalBottomSheet`** (Simple) / Expandable Card (Pro) |
 | **Planning Horizon & Speed Override** | Defaults to `2-Ball` (Beginner) or `3-Ball` (Casual); full `1-Shot`–`5-Ball` + `Full rack` + `Deep Run-Out` & `Speed` override available in `Shot Options` sheet | Defaults to `3-Ball` (Advanced); `1-Shot`–`5-Ball` + `Full rack` + `Deep Run-Out`, `Speed` override & surface card inside `Shot Options` sheet | **`ModalBottomSheet`** (`Shot Options`) |
-| **Run-Out Chance & Safety Success** | One line under the step bar: *"Run-out chance: about 40 %"* (rounded to 5 %, *"under 5 %"* when smaller); a suggested safety reads *"Safety works about 40 %"* | *"Run-out chance 42 %"* on the step bar and the plan card (with `ⓘ`); a safety reads *"Safety works 41 % · legal hit 78 %"* | Step-bar line and card line; each can be switched off in `Defaults` |
+| **Run-Out Chance & Safety Success** | In the `Plan at a glance` card: *"about 40 %"* under *"Run-out chance"* (rounded to 5 %, *"under 5 %"* when smaller); on the fullscreen step bar, *"Run-out chance: about 40 %"*; a suggested safety reads *"Safety works about 40 %"* | *"42 %"* in the same card; on the fullscreen step bar, *"Run-out chance 42 %"*; a safety reads *"Safety works 41 % · legal hit 78 %"* | Glance card (inline), step-bar line (fullscreen) and the fallback card's line; each can be switched off in `Defaults` |
 | **Simulated Run-Out Rate** | **Hidden** | **Collapsed accordion** (`Simulate Run-Out Rate`) after the plan cards; runs only on request | Inline Accordion (`Pro` only) |
 | **Choose Where the Cue Ball Stops** | Drag the focused shot's stop ring; the card answers in one sentence (*"To stop here: a touch softer with a little more draw (speed 6.25), off the right long cushion, then the foot cushion. Lands about 4 cm away."*) and compares the next ball in words | Same drag; the card adds speed in m/s, tip offsets, the change from the plan in units, the next ball in numbers and up to **3 ways to get there**, each tappable | Canvas handle + a block in the shot card + one step-bar line (`Your stop` sheet from **Details**), §9.B |
 | **Record What I Played** | `Played ›` replaces Next (when chosen in `Defaults`); the `Played` sheet asks *Did it drop?* and *Was it a foul?* (filled in from the table where it can be known); a foul ends the run with ball in hand to the opponent | Same, and the confirmation adds how far the cue ball stopped from the plan; after a foul, the snackbar and the Ball in Hand card name the foul | Step-bar button + **`ModalBottomSheet`** + Ball in Hand card, §9.B |
@@ -254,7 +516,7 @@ The drill guide (§9.D) can show its guide over the camera instead of a photo. T
 | **Raw Vision Telemetry (HSV, Sharpness, Pixel Matrix)** | **Hidden** | **Collapsed accordion** (`Detection Diagnostics`) on Photo Step 2 | Inline Accordion (`Pro` only) |
 
 ### Cognitive-Load Budgets ("What Is Too Much Information?")
-1. **Above-the-Fold Hero Rule:** On a `360 × 800 dp` phone screen, opening `Plan` MUST show the **Table Canvas** and the **#1 Recommended Shot Card** completely without scrolling.
+1. **Above-the-Fold Hero Rule:** On a `360 × 800 dp` phone screen, opening `Plan` MUST show the **`Plan at a glance` card**, the **Table Canvas** and the **step bar**, which names the #1 shot with its `Make` and `Position`, completely without scrolling. The full shot card may start below the fold (§9.B, Plan at a Glance).
 2. **One Chip Row Cap:** Never display more than **1 horizontal chip strip** directly visible above the table canvas (`Game/Size summary + Mode + Edit Balls + Shot Options` fits in 1 compact action strip).
 3. **Three-Metric Card Cap:** In **Simple Mode**, no card may display more than **3 primary data points** (`Ball -> Pocket`, `Speed`, `Confidence %`). Extra decimals go into a collapsed `Details` section.
 4. **Two-Badge Cap:** A card header may contain at most **2 status pills/badges** (e.g., `8-Ball` + `Paused`).
@@ -269,7 +531,7 @@ The drill guide (§9.D) can show its guide over the camera instead of a photo. T
 | **Short definition (< 25 words) of an icon or pool/physics term** | **Tap Tooltip (`ⓘ`)** | `TooltipBox` + `RichTooltip` triggered by explicit tap (`48×48dp` target), dismissed on outside tap. **Never hover.** No action buttons inside. | `90° Stun`, `30° Follow`, `Heat Zone`, `Landing Cloud`, `Cloth Roll (μr)`, `Rail Bounce (ec)`, `Squirt & Throw`, `Insurance Ball`, `Ball in Hand`. | Multi-paragraph explanations inside a tooltip, or requiring tooltips to understand basic buttons. |
 | **Name what an icon-only button, a chip or an abbreviated control does** | **Hold Hint (plain tooltip)** | `TooltipBox` + `PlainTooltip` (`HoldHint` in `ui/HoldHints.kt`), shown by a long press, one short line from the copy table in §8 (Hold for Details). A tap does nothing extra; a long press on a ball or on the table stays a table gesture. | `Step` / `All`, the zoom `−` / `+`, `Head L`, the camera icon, the `ⓘ Path physics` chip, the path inspector's `X`. | Putting the only explanation of a control in a hold hint, a second line, or a hint on a text button that already says what it does. |
 | **Explain what the cue ball does at one point of the planned shot (spin changes, cushion and ball contacts, rest)** | **Path Inspector Callout** (`PathWaypointCallout` inside `PoolTableCanvas`) | A card **anchored to a point on the table**: one title + up to **3 short lines** + the text buttons **`‹ Back`** and **`Next ›`** and an **`X`** (accessible name *Close*) at the title's right end, each with a `48 × 48 dp` touch target (the visible pill may be smaller; the `X` is two `2 dp` strokes in a `20 dp` box, drawn like the other icons). Opened by tapping a waypoint marker (`>= 24 dp` tap radius) or the `ⓘ Path physics` chip; dismissed by the `X` or by tapping empty cloth. Selection resets when the shot changes. The card never covers its point and is joined to it by a leader line. **Simple:** plain English, no `m/s` / `cm` / `°`. **Pro:** adds `m/s`, `%`, `cm`, `°`. | `Backspin gone`, `Roll begins`, `Contact #7`, `Cushion 1` (speed and english kept), `Cue ball rests`. | Using it for glossary definitions (use the `ⓘ` tap tooltip, which has no buttons), showing more than 3 lines, or opening it while a ball is being dragged. |
-| **Quick contextual setup, multi-option picker, or ball tray while keeping table visible** | **Modal Bottom Sheet** | `ModalBottomSheet` (30%–70% height, top drag handle, header divider, `.navigationBarsPadding()`, live-applies changes). | **1.** `Game & Table Setup` (game, 8-ball group, table size, presets)<br>**2.** `Edit Balls Tray` (`0..15` add/remove + clear cue ball)<br>**3.** `Shot & Overlay Options` (horizon, speed override, heat zone, cloud)<br>**4.** `Quick Cue Spin` (Simple mode presets)<br>**5.** `Played` (*Did it drop?* Made / Missed, an optional row of miss reasons, the *Was it a foul?* row, `Move balls on table`, `Take a photo`; it opens again with the foul row alone when the table shows a foul, §9.B)<br>**6.** `How does this table play?` (four single-choice rows, a slider and a note)<br>**7.** `Your stop` (the result of choosing where the cue ball stops, from **Details** on the step bar, §9.B). | Deep multi-step wizards, long scrollable forms, or calibration inside a bottom sheet. |
+| **Quick contextual setup, multi-option picker, or ball tray while keeping table visible** | **Modal Bottom Sheet** | `ModalBottomSheet` (30%–70% height, top drag handle, header divider, `.navigationBarsPadding()`, live-applies changes). | **1.** `Game & Table Setup` (game, 8-ball group, table size, presets)<br>**2.** `Edit Balls Tray` (`0..15` add/remove + clear cue ball)<br>**3.** `Shot & Overlay Options` (horizon, speed override, heat zone, cloud)<br>**4.** `Quick Cue Spin` (Simple mode presets)<br>**5.** `Played` (*Did it drop?* Made / Missed, an optional row of miss reasons, the *Was it a foul?* row, `Move balls on table`, `Take a photo`; it opens again with the foul row alone when the table shows a foul, §9.B)<br>**6.** `How does this table play?` (four single-choice rows, a slider and a note)<br>**7.** `Your stop` (the result of choosing where the cue ball stops, from **Details** on the step bar, §9.B)<br>**8.** `Plan breakdown` (one row per shot of the plan, each expanding into its Shot and Position lines, §9.B). | Deep multi-step wizards, long scrollable forms, or calibration inside a bottom sheet. |
 | **High-stakes / destructive confirmation or OS permission rationale** | **Center Alert Dialog** | `AlertDialog` with explicit neutral/destructive button labels (never vague `"OK"`/`"Yes"`). | `Reset Rack?`, `Delete Saved Table Profile?`, `Delete all recorded shots and table notes?`, `Camera Permission Needed` before the live drill guide (*"Runout uses the camera to show the guide over your table. Nothing is saved or sent."*, `Allow camera` / `Not now`) and before Take Photo (*"Runout uses the camera to take a photo of your table. Nothing is saved or sent."*); the scorekeeper's `Player 1 is on two fouls` and `Third foul: Player 1 loses the rack` (§9.G). | Info popups, upsells, or frequent workflow tips. |
 | **Optional secondary data, alternative plans, pro tuning, or scannable FAQ items** | **Collapsed Accordion** | Card header (`48dp+` min height) showing **title + current summary value + chevron**, `AnimatedVisibility` expand/collapse. **Collapsed by default.** | `Why This Shot?` (Simple), `Alternative Run-Out Plans`, `Surface Tuning (μr/ec)`, `All Ranked Shots (Pro)`, `Photo Diagnostics (Pro)`, every `RuleEntryCard` on `Rules`, `Walkthrough` stage details. | Nesting accordions inside accordions, or expanding all 20 rule cards at once on load. |
 | **Focused multi-step workflow, full-viewport 2D/3D interaction, or sensor tool** | **Dedicated Full-Screen View** | Pushed route (`← Back` TopAppBar, Bottom Nav hidden, `WindowInsets.safeDrawing`). | `First-Run Onboarding`, `Photo Scan 3-Step Wizard`, `Interactive 2D/3D Walkthrough & Tutorial Player`, `Table Calibration & Level`, `Snooker Coach`, `Break-Speed Meter`, `Scorekeeper & Shot Clock`, `Player Profile & Ball Set`, `Drill Guide` (photo and live camera), `My Stats & Training`, `Defaults`. | Embedding a full 3D orbit canvas inside a scrollable tab full of other unrelated tools. |
@@ -305,6 +567,7 @@ The drill guide (§9.D) can show its guide over the camera instead of a photo. T
 ### 48×48 dp Touch Target & Ergonomics Standard
 - Every interactive chip, `ⓘ` tooltip icon, `←` / `☰` button, ball toggle pill, and `− / +` stepper (§8, Steppers and Sliders) **must** satisfy `Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)` (or outer clickable wrapper `>= 48.dp` around a `24.dp`–`32.dp` visual pill).
 - Separate adjacent clickable controls by **at least `8 dp`** (`SpaceElement`).
+- **A control that sits over the table gives way to it.** The `ⓘ Path physics` chip keeps its `48 dp` box (its accessibility node and hold hint), but the part of the box that takes a press is the visible pill plus only as much of the rest as keeps clear of what answers a touch of its own on the table (the cloth, a pocket's `24 dp` tap radius, a ball's grab radius, a path marker, the cue ball stop handle). A tap on a pocket or a drag on a ball beside the chip is never taken by it; where nothing on the table is under the box (the margin and rail band, where the chip can sit), the whole `48 dp` takes presses. The accessibility action *Move to the other corner* and the node's own click do not depend on the touch area.
 - Primary CTAs (`Continue`, `Take Photo`, `Plan My Run-Out`) sit in the **lower thumb zone** whenever possible and use full-width `52 dp` height `Button`.
 
 ### Steppers and Sliders (`RunoutStepper`, `RunoutSlider`)
@@ -357,7 +620,7 @@ Every icon-only button, every chip on the Plan screen and every control whose la
 | Who gets one | Icon-only buttons (top bar, step bar `‹` / `›`, steppers, the `X`), chips and pills whose label is a name or an abbreviation (`Step` / `All`, `Head L`, `1.0x`, `Edit Balls (3)`, `Simple` / `Pro`), and the fullscreen rail buttons. A **text button whose label already says what it does** (`Done`, `Cancel`, `Take photo`, `Played ›`, `Reset step`, a sheet's choice chips such as `9-Ball` or `Follow`) gets none. |
 | Never on the table | A long press on a ball, on the cloth or on a handle is a table gesture (a ball drag, a pan, the cue ball stop handle) and shows no tooltip. The `ⓘ Path physics` chip reads its own press: held still it shows its hint, moved past the touch slop it drags and shows none. |
 | Accessible name | The tooltip never replaces it. An icon-only button keeps its content description (it already says what it does). A control whose visible label is only a name gets the same line as its **state description**, read after the name (*"Edit Balls (3), Add or remove balls on the table"*); a chip that is selected or not keeps its own state and gets the line from the tooltip only. |
-| Size | The `48 × 48 dp` target does not change; the tooltip is drawn above or below the control, clear of the finger. |
+| Size | The `48 × 48 dp` target does not change (the `ⓘ Path physics` chip over the table gives way to the pockets and balls under it, Cue-Ball Path Inspector); the tooltip is drawn above or below the control, clear of the finger. |
 
 **Copy: top bar and switches.**
 
@@ -365,7 +628,7 @@ Every icon-only button, every chip on the Plan screen and every control whose la
 |---|---|
 | `☰` menu (top-level screens) | *Open the side menu* |
 | `←` back (pushed screens, the legal notice) | *Go back to the previous screen* |
-| Fullscreen icon (Plan), `Fullscreen` chip, zoom pill's fullscreen button | *Show the table full screen* |
+| Fullscreen icon (Plan), zoom pill's fullscreen button | *Show the table full screen* |
 | Zoom pill's exit button, rail `Exit` | *Leave full screen* |
 | Camera icon (Plan), rail `Scan` | *Scan or import a photo of your table* |
 | `⋮` more options (Plan) | *More table options: setup, profiles, reset* |
@@ -380,7 +643,6 @@ Every icon-only button, every chip on the Plan screen and every control whose la
 | `Game • Table ▾` chip, rail `Game` | *Change the game and the table* |
 | `Edit Balls (n)` chip, rail `Balls` | *Add or remove balls on the table* |
 | `Shot Options` chip, rail `Options` | *Set how far to plan, speed and overlays* |
-| `Reset Defaults` chip, `Reset` chip (fullscreen) | *Put spin and speed back to the plan's choice* |
 | The cue ball hit guide in the step bar, rail `Spin` | *Set the cue ball's spin and speed* |
 
 **Copy: the step bar and the pockets.**
@@ -422,6 +684,23 @@ A stepper that is not for speed passes its own lines to `RunoutStepper` (`decrea
 | **Tier 3 — Card Header** | `titleSmall` | `14 sp` / SemiBold | `#F1F5F9` (`onSurface`) | Concise title (`1` line, `maxLines = 1, Ellipsis`). |
 | **Tier 4 — Body & Micro Copy** | `bodyMedium` / `bodySmall` / `labelSmall` | `14 sp` (20 sp LH) / `12 sp` / `11 sp` | `#E2E8F0` / `#94A3B8` (`onSurfaceVariant`) | Use active voice (`"Tap a corner handle to adjust"`), max ~55 chars per line where possible. |
 
+### Units: Imperial or Metric
+
+The engine works in SI; the app converts only when it words a figure, through one formatter (`UnitSystem` in `ui/Units.kt`). **Defaults → Units** chooses **Imperial** (the default: feet and inches, ft/s, mph for a break) or **Metric** (metres and centimetres, m/s, km/h for a break). The choice is kept on the device; an install from before the setting reads Imperial. Table sizes keep their names (*"9 ft Pool"*) in either system. Every length and speed a screen shows or a screen reader speaks goes through the formatter; no screen writes a unit by hand.
+
+| Quantity | Imperial | Metric |
+|---|---|---|
+| A point on the table (ball position, tapped spot) | feet and inches to the nearest inch, *"1 ft 11 in"*; a pair is *"Pos (1 ft 11 in, 1 ft 7 in)"* | metres to the centimetre, *"0.58 m"* |
+| A distance (a miss, a leg, how far a ball moves) | inches with one decimal under 10 in (*"4.5 in"*), whole inches to 3 ft, feet and inches to 10 ft (*"5 ft 3 in"*), whole feet beyond | whole cm under 1 m (*"18 cm"*), metres with one decimal from 1 m (*"1.2 m"*) |
+| A roll or a leg of a shot | feet, one decimal under 10 ft (*"9.4 ft roll"*), whole feet beyond | metres, two decimals under 10 m (*"2.86 m roll"*), one decimal beyond |
+| A tolerance | *"±2.8 in"* | *"±7 cm"* |
+| A speed | ft/s to a tenth, *"4.7 ft/s"* | m/s to the hundredth, *"1.43 m/s"* |
+| A break speed | mph, with ft/s beneath, *"23.3 mph"* | km/h, with m/s beneath, *"37.4 km/h"* |
+| A pocket opening | inches to a tenth, *"4.5 in"* | whole mm, *"114 mm"* |
+| A measured error (calibration, photo) | inches to the hundredth, *"0.48 in"* | mm to a tenth, *"12.3 mm"* |
+
+Rounding follows the quantity, so the figure keeps its meaning: a position near a foot never reads *"0 ft 12 in"* (11.9 in is *"1 ft 0 in"*), a negative figure keeps its sign unless it rounds to nothing, and "under 1 cm" becomes "under 0.4 in". A screen reader hears words, not abbreviations: *"1 foot 11 inches"*, *"4.7 feet per second"*, *"plus or minus 2.8 inches"*. Dimensionless slopes (mm/m, degrees) and prose in drills that gives both systems are left as written. The Simple-mode rule against raw units (§7) is unchanged: Simple words distances in table lengths or plain English; the units setting applies wherever a figure is shown.
+
 ### Divider Discipline ("Should a Divider Be Here?")
 
 > **Default answer: NO.** Use **`24 dp` of empty space** (`SpaceSection`) or subtle card container tonal shifts to separate sections. Lines everywhere make dark mobile UIs look noisy and dated.
@@ -447,6 +726,8 @@ A stepper that is not for speed passes its own lines to `RunoutStepper` (`decrea
 | `SuccessGreen` | `#4ADE80` | Ready state, high make probability (`>= 65%`), passing quality badge (`> 9:1` vs `#111827`). |
 | `WarningAmber` | `#FBBF24` | **Planning Paused** alerts, medium difficulty (`35%–64%`), lighting glare warnings. |
 | `DangerCoral` | `#F87171` | Scratch risk, invalid corner quad, destructive `Reset` confirmation. |
+| `LevelSeries` | `#38BDF8` (as `PrimaryCyan`) | The level series on the `Plan at a glance` card: solid outer arcs and legend swatch (8.3:1 on `#111827`). |
+| `YouSeries` | `#F1F5F9` (as `TextPrimary`) | The player's own series: dashed inner arcs and legend swatch (over 15:1 on `#111827`). Always dashed and inside, so it is never told apart by colour alone. |
 
 *Accessibility Rule:* Never convey status by color alone — pair every green/amber/red state with an icon or explicit word (`Good`, `Paused`, `Scratch Risk`).
 
@@ -456,7 +737,8 @@ A stepper that is not for speed passes its own lines to `RunoutStepper` (`decrea
 - **Margin round the rails.** The inline Plan table and the fullscreen table leave a free margin of `24 dp` outside the rails on every side (`TABLE_MARGIN`), so the `ⓘ Path physics` chip can be dragged off the cloth. The margin is cut back where the screen is narrow: the table may lose at most `10 %` of its size to it, so the inline canvas takes `5 %` of its width on each side (`15 dp` on a `360 dp` phone, where the canvas is `304 dp` wide) and the fullscreen canvas `5 %` of its shorter side. The margin is empty: only the chip and the zoom control may sit in it. The drill guide and the photo views have no margin.
 - **Cushions end at the jaw tips.** Each cushion is a straight strip behind its nose line, six in all (two per long rail, one per short rail). A strip stops at the pocket's jaw tip and its end follows the pocket facing, leaning back toward the hole. Cushions use a slightly darker shade of the cloth colour.
 - **Holes sit in the rail band.** Each hole is drawn behind the nose line at the pocket's hole centre and radius, with the dark throat between the facings leading to it. The rail band is 7.5 % of the short canvas side and is widened (the table shrinks to match) on any table where a hole would not fit; the `2:1` canvas aspect is unchanged. Rail diamonds sit on the wood beside the cushions, clear of the holes.
-- **Mouth highlight.** The target pocket and selectable pockets are marked by a stroke across the mouth (jaw tip to jaw tip) and a ring on the hole rim, never by a ring on the cloth. A pocket is selected by tapping between its mouth and its hole (24 dp radius, a 48 dp target). Pot lines end at the aim point on the mouth and continue faintly to the hole.
+- **Mouth highlight.** The target pocket and selectable pockets are marked by a stroke across the mouth (jaw tip to jaw tip) and a ring on the hole rim, never by a ring on the cloth. A pocket is selected by tapping between its mouth and its hole (24 dp radius, a 48 dp target).
+- **Ball lines follow the simulation.** Every moving ball's line is its simulated path, for every shot of a plan (in `Step` and in `All`) and for a single recommended shot: an object ball that kisses another ball turns at the contact, a pot that drops ends in the hole, and a ball the object ball moves is drawn in its own colour like a ball the cue ball moves. Only a line with no simulation behind it is straight: a pot line then ends at the aim point on the mouth and continues faintly to the hole.
 - **Photo confirm overlay.** The six pocket mouths are drawn over the box as a bright tick at each jaw tip and a thin line across the mouth, so the box can be checked against the ends of the cushions in the photo.
 
 ---
@@ -499,24 +781,30 @@ A stepper that is not for speed passes its own lines to `RunoutStepper` (`decrea
 
 ### B. `Plan` — **Simple Mode** vs. **Pro Mode**
 ```
-SIMPLE MODE (Above the fold = Table + #1 Shot!)   PRO MODE (Same Hero Table + Rich Strategy)
+SIMPLE MODE (Above the fold = Card + Table + Bar) PRO MODE (Same Hero Table + Rich Strategy)
 +---------------------------------------+         +---------------------------------------+
 | [=] Plan     [Simple|Pro]  [Cam] [:]  |         | [=] Plan     [Simple|Pro]  [Cam] [:]  |
 +---------------------------------------+         +---------------------------------------+
-| [8-Ball • Solids v]  [Edit Balls (7)] |         | [8-Ball • Solids v] [Edit (7)] [Opts] |
-|   (Single compact action strip)       |         |   (Single strip: Game/Balls/Overlays) |
-|                                       |         +---------------------------------------+
+| [8-Ball • Solids v] [Edit (7)] [Opts] |         | [8-Ball • Solids v] [Edit (7)] [Opts] |
+| +- Plan at a glance --------------+   |         | +- Plan at a glance --------------+   |
+| | PER SHOT, ON AVERAGE  Run-out   |   |         | | PER SHOT, ON AVERAGE  Run-out   |   |
+| | (85 %) (70 %)   chance (i)      |   |         | | (85 %) (70 %)   chance (i)      |   |
+| |  Make   Pos.    about 60 %      |   |         | |  Make   Pos.    61 %            |   |
+| | Likely to run out:              |   |         | | Likely to run out:              |   |
+| |   Casual / League and up      > |   |         | |   Casual / League and up      > |   |
+| +---------------------------------+   |         | +---------------------------------+   |
 | +-----------------------------------+ |         | +-----------------------------------+ |
 | |        HERO POOL TABLE            | |         | |        HERO POOL TABLE            | |
 | |   (Cue -> #3 -> Pocket + Next)    | |         | |  (Heat Zone + Cloud + Aim Chain)  | |
 | +-----------------------------------+ |         | +-----------------------------------+ |
-|   Drag any ball to adjust             |         |   Drag any ball • Heat Zone: ON       |
+| [<] Shot 3 · #3 -> Foot R [Step] [>]  |         | [<] Shot 3 · #3 -> Foot R [Step] [>]  |
+| Make 82 % Easy · Position 70 % Easy   |         | Make 82 % Easy · Position 70 % Easy   |
 |               (12 dp)                 |         |               (12 dp)                 |
 | [! Planning Paused card only if       |         | [! Planning Paused card if needed]    |
 |    #8/#9/#10/#0 missing or unset]     |         |                                       |
 | +-----------------------------------+ |         | +-----------------------------------+ |
-| | RECOMMENDED SHOT                  | |         | | PLAN #1 (3-Ball • 74% Runout)     | |
-| | #3 into Top-Right Corner          | |         | | 1. #3 -> Foot Left  | Speed 5/10  | |
+| | SHOT 3                            | |         | | SHOT 3 · #3 -> Foot Left          | |
+| | #3 into Top-Right Corner          | |         | | Make 82 % Easy · Pos. 70 % Easy   | |
 | | Speed: Medium (5/10)  |  Make: 82%| |         | |    Cut 24° • 2.1 m/s • Top-Right    | |
 | | [Optional: Add Basic Spin v]      | |         | | 2. #5 -> Side Left  • 3. #8 -> BR   | |
 | +-----------------------------------+ |         | +-----------------------------------+ |
@@ -535,16 +823,16 @@ SIMPLE MODE (Above the fold = Table + #1 Shot!)   PRO MODE (Same Hero Table + Ri
 - **Debounced Ball Dragging (`PoolTableCanvas`):** Moving balls suppresses trajectory overlays while dragging (`60 fps`) and plans again `150 ms` after finger release (an edit to the focused shot waits `60 ms`) on `Dispatchers.Default`. Dragging a ball while a later shot is shown makes that table the new start of the plan: accepted shots are dropped and the plan restarts from the moved table. A drag always applies to the table on screen: after a new layout, a blank table or Edit Balls it moves only that ball on that table, and it never brings back an earlier table or an accepted shot that a pending re-plan is about to drop.
 - **Interactive Cue-Ball Sandbox (`CueBallSandboxPanel` + `onTapCueBall`):** Tapping the white cue ball (`#0`) or the Spin control opens a non-blocking sandbox panel (directly below the table in portrait, side-by-side in landscape) that edits the **focused shot**, whatever its number: live 2D spin placement (`CueTipSelectorCanvas` showing the green default marker when overridden), 1-tap spin chips (including `Stop / Roll / Draw at ball`, the tips that give that spin state at the object ball for this shot's distance and speed; a state no tip can give there is shown greyed out), the speed read-out with the shared `−` / `+` stepper (`Softer` / `Harder`) and a `0..10` speed slider in quarter-unit steps with its value magnifier (§8, Steppers and Sliders), high-scratch preview, and 1-tap **`Reset to Plan Defaults`**. A centre-ball hit is rolling after about half a metre, so a stop shot needs a tip below centre; the chips and labels never imply that centre ball is a stun.
 - **Cue-Ball Hit Guide & 3-Level Tightness Heat Zones (`CueBallHitGuide` + `drawLandingCloudOverlay`):** Shot recommendation cards and the playback bar show a live front-view cue-ball contact diagram (`TipOffset`) with Green / Amber / Red tolerance zones clipped cleanly inside the cue ball; table heat zones and 3-tier landing zones center strictly on `nominalLandingPosition` (synced with evolved table physics and trajectory endpoints while displaying optional skewed ensemble mean markers), clip inside playable felt bounds (`playLeft..playLeft+playWidth, playTop..playTop+playHeight`), and carve out spreading angular shadow cones (`ClipOp.Difference`) behind any blocking non-playable or friendly balls.
-- **Make Difficulty + Position Difficulty Pairing (`ShotDifficultyPairRow` + `StepPlaybackControlBar`):** Every planned shot displays **Make** probability/tier (`Easy` >= 65%, `Medium` 35%–64%, `Hard` < 35% for potting the current ball) cleanly paired beside **Position** probability/tier (`positionSuccessProbability` from landing-cloud heat coverage, occlusion checks, spin/rail/travel control, and spread, or `Last ball` on terminal shots), with a tap `ⓘ` glossary tooltip clarifying both metrics.
-- **Rolling Plan and Step Bar (`StepPlaybackControlBar`, `RollingRunoutPlanner`):** The plan rolls forward one ball at a time. With a 3-shot horizon on a 1–9 rack the first window is balls 1–3; **Next** accepts the focused shot and plans balls 2–4, then 3–5, and so on. The bar reads `[< Prev] Shot k · balls a–b [Next >]` with `[Step | All]` (All draws the whole window from the focused shot) and shows `Make X% Tier • Pos Y% Tier` inline. One short line under the controls shows the run-out chance of the plan on screen, `Run-out chance 42 %` (Simple: `Run-out chance: about 40 %`, rounded to 5 %; a chance that rounds to 0 reads `under 5 %`); when the window stops short of the end of the rack it reads `Next 5 shots: 61 %`, and for a single shot `This shot: 61 %`. Simple's bar therefore shows three numbers (Make, Position and the run-out chance). The line follows the plan on screen, goes while the table is re-planned, and can be turned off in `Defaults`. **Prev** reopens the previous shot. Both buttons stay disabled while the planner is working (no double accept), and Next also while the focused shot cannot be accepted (a miss, a scratch, a cue ball that stops short): the reason is printed under the bar. Under the controls a strip lists the accepted shots with a lock mark, the focused shot and the shots planned after it. A shot whose ball or pocket changed on the last re-plan carries a strong amber **updated** mark; one that kept its ball and pocket but got a different stroke carries a subtle **refined** mark; a shot the player changed reads **edited**, and the focused one offers **`Reset step`** (a 48 dp target) to go back to the planner's choice. After the last ball the bar reads **Rack complete** and Next is disabled. The Pro plan card shows the same line with an `ⓘ`: its figure is the position-aware estimate (it allows for where the cue ball really stops), not the product of the make chances, and it assumes the player plays every ball (the info text says so in two short sentences). The `All Run-Out Plans` cards still show each plan's nominal chance. Moving a ball, changing the game, table, photo or preset plans again from the new start; changing the horizon keeps the accepted shots and plans the window from the focus. Choosing another route from the routes list is not an edit (no `edited` mark); `Reset step` (step bar) and `Reset Defaults` (beside the table) both appear exactly when the focused step is an edit. An edited shot that does not play as set (it misses, scratches or drops another ball) shows a "This shot doesn't work as set" card instead of a recommendation, and the bar gives the reason; when what it does is a foul (too soft to reach a cushion, the cue ball stopping short or going in), the card and the reason name the foul (Fouls on the Plan, below). A search in progress is abandoned when a newer restart, edit or `clear` makes it pointless, and a planner failure shows one line, "Couldn't plan this table. Move a ball or reset the table.", keeping the previous plan. Percentages: the ranked list and the single-shot card show the `Make` chance of the shot, and the list is still ordered by the planner's score (make, position and control together).
+- **Make Difficulty + Position Difficulty Pairing (`ShotDifficultyPairRow` + `StepPlaybackControlBar`):** Every planned shot displays **Make** probability/tier (`Easy` >= 65%, `Medium` 35%–64%, `Hard` < 35% for potting the current ball) cleanly paired beside **Position** probability/tier (`positionChance`: the chance that the cue ball stops, without a scratch, where the best next pot keeps at least 80 % of its make chance from the planned spot, so it measures cue-ball control and not how hard the next ball is; or `Last ball` on terminal shots; Plan at a Glance, below), with a tap `ⓘ` glossary tooltip clarifying both metrics. Figures are whole percentages with a space before `%` (`87 %`) on the pair, the step bar, the breakdown and every other planner line, and the last ball reads `Last ball` everywhere, the step bar included.
+- **Rolling Plan and Step Bar (`StepPlaybackControlBar`, `RollingRunoutPlanner`):** The plan rolls forward one ball at a time. With a 3-shot horizon on a 1–9 rack the first window is balls 1–3; **Next** accepts the focused shot and plans balls 2–4, then 3–5, and so on. The bar reads `[< Prev] Shot k · #n → Pocket [Step | All] [Next >]` (All draws the whole window from the focused shot) and shows `Make X % Tier · Position Y % Tier` under it; on a compact screen (under `600 dp`) the figures take a row of their own, so neither is cut off (Plan at a Glance, What moves). The run-out chance of the plan on screen is in the `Plan at a glance` card above the table (below). On the fullscreen table, which has no card, one short line under the controls shows it, `Run-out chance 42 %` (Simple: `Run-out chance: about 40 %`, rounded to 5 %; a chance that rounds to 0 reads `under 5 %`); when the window stops short of the end of the rack it reads `Next 5 shots: 61 %`, and for a single shot `This shot: 61 %`. Simple's inline bar therefore shows two numbers (Make and Position) and the card three. The figure follows the plan on screen, goes while the table is re-planned, and can be turned off in `Defaults`. **Prev** reopens the previous shot. Both buttons stay disabled while the planner is working (no double accept), and Next also while the focused shot cannot be accepted (a miss, a scratch, a cue ball that stops short): the reason is printed under the bar. Under the controls a strip lists the accepted shots with a lock mark, the focused shot and the shots planned after it. A shot whose ball or pocket changed on the last re-plan carries a strong amber **updated** mark; one that kept its ball and pocket but got a different stroke carries a subtle **refined** mark; a shot the player changed reads **edited**, and the focused one offers **`Reset step`** (a 48 dp target) to go back to the planner's choice. After the last ball the bar reads **Rack complete** and Next is disabled. The run-out figure is the position-aware estimate (it allows for where the cue ball really stops), not the product of the make chances, and it assumes the player plays every ball (the breakdown's first line says so); the Pro plan card no longer repeats it. The `All Run-Out Plans` cards still show each plan's nominal chance. Moving a ball, changing the game, table, photo or preset plans again from the new start; changing the horizon keeps the accepted shots and plans the window from the focus. Choosing another route from the routes list is not an edit (no `edited` mark); `Reset step` on the step bar appears exactly when the focused step is an edit; there is no second reset beside the table. An edited shot that does not play as set (it misses, scratches or drops another ball) shows a "This shot doesn't work as set" card instead of a recommendation, and the bar gives the reason; when what it does is a foul (too soft to reach a cushion, the cue ball stopping short or going in), the card and the reason name the foul (Fouls on the Plan, below). A search in progress is abandoned when a newer restart, edit or `clear` makes it pointless, and a planner failure shows one line, "Couldn't plan this table. Move a ball or reset the table.", keeping the previous plan. Percentages: the ranked list and the single-shot card show the `Make` chance of the shot, and the list is still ordered by the planner's score (make, position and control together).
 - **Full Rack (`Plan Lookahead`):** The list reads `1-Shot`, `2-Ball`, `3-Ball`, `4-Ball`, `5-Ball`, `Full rack`, `Deep Run-Out`. Full rack plans five shots at once, then adds the rest of the rack one shot at a time; the step strip grows as shots arrive and *"Planning the rest of the rack…"* sits under the strip (Simple, Pro and the fullscreen strip) until the window reaches the end of the rack. Moving a ball or pressing Next never waits for it. Full rack is never the default for any skill level; `Defaults` can make it the starting length.
 - **Played and the Update Sheet (`StepPlaybackControlBar`, `TableUpdateSheet`):** With `Defaults` → *Next button* = **Record what I played**, the step bar's Next becomes **`Played ›`** (48 dp, primary tone) with a one-line tip under the bar until it has been used once (*"Played records what really happened so Runout can learn your game."*). It is offered for any shot on screen, also one the plan cannot move on from. It opens a `ModalBottomSheet` titled *"Shot 3 · #3 into Foot Right pocket"*: *Did it drop?* **Made** / **Missed** (each at least 48 dp); after Missed an optional *How? (optional)* row of chips (`Thin`, `Thick`, `Soft`, `Hard`, `Rattled`) on one wrapping row; after Made or Missed the *Was it a foul?* row (Recording a Foul and Ball in Hand, below); *Where did the balls stop?* with **`Move balls on table`** (filled) and **`Take a photo`** (outlined, §6), both enabled once Made or Missed is chosen; the text button **`Skip, don't record`** (the same as Next in preview mode, hidden when the shot cannot be accepted); and the text link *"Table feels off? Tell Runout how it plays"*. **Update mode:** a banner (*"Move the balls to where they stopped"*, **Cancel** and **Done**, each at least 48 dp) takes the place of the step bar; a faint dashed ring marks where the plan leaves the cue ball; dragging does not re-plan, and **Done** records the shot and plans again from the real table (the 150 ms re-plan applies only after **Done**). When the table shows a foul the player has not chosen, **Done** first opens the foul check, and a recorded foul ends the run instead of planning again (Recording a Foul and Ball in Hand, below). Back or **Cancel** records nothing. The confirmation snackbar reads *"Shot recorded"*; Pro adds how far the cue ball stopped from the plan (*"cue ball 24 cm past the plan"*).
 - **Simulated Run-Out Rate (Pro):** The accordion `Simulate Run-Out Rate` sits after the plan cards (not in fullscreen). Its button `Simulate 100 racks` plays the rest of the rack 100 times from the table on screen, in four parallel parts with a fixed seed. While it runs the card reads *"Playing racks: X of 100"* with a progress bar and a 48 dp `Cancel`; the result reads *"Simulated: 38 % ± 5 · most failures at shot 4"* (the `±` is the binomial standard error in points) with *"Assumes you play every ball. Shot 1 is the shot on the table now."* Any change of table, rules, player or mode, and `Cancel`, stops it and forgets the result. It can take up to a minute on a phone.
 - **How Does This Table Play? (`TableFeedbackSheet`):** A `ModalBottomSheet` opened from the Plan `⋮` menu, the Played sheet's text link, and **Feedback** on a saved table (not on the sample tables). Four single-choice rows: `Speed` Slow / Normal / Fast, `Pockets` Generous / Normal / Tight, `Rails` Dead / Normal / Lively, `Hard shots` Stay on / Sometimes jump (each option at least 48 dp). A speed slider (3 to 10 in quarter units, *"From about speed 8"* above it, the bubble `Speed 8` while dragged, §8 Steppers and Sliders) appears only for Sometimes jump. An optional note of up to 200 characters shows an `n/200` counter, and **Save** is a 52 dp button. With no saved table in use the sheet starts with *"Name this table, e.g. Club table 3"* and Save stays disabled until it is named. Pro shows the numbers each answer leads to under its row (rolling resistance, cushion restitution, the pocket cut with its corner mouth in mm, the jump limit); a table measured with the calibration drills says its speed and rails stay as measured. The answers are estimates: they apply to the table in use at once, and the plan starts again from it. Saving while the balls are being moved after a shot is refused (*"Finish moving the balls first"*); the confirmation reads *"Table notes saved"*.
-- **Interactive Pocket Switching (`PocketSelectorStrip` + canvas tap):** Tap any highlighted pocket directly on the table or use the `Auto Pocket` / pocket strip to test alternate routes for the focused shot; the rest of the plan re-fits to the pocket chosen. Shot options (speed) and the alternative routes list also act on the focused shot.
+- **Interactive Pocket Switching (`PocketSelectorStrip` + canvas tap):** Tap any highlighted pocket directly on the table (a pocket that two or more legal balls can be potted into opens the pocket chooser, Choosing another shot, below), or in Pro use the `Auto Pocket` / pocket strip, to test alternate routes for the focused shot (Simple has no strip; `Reset step` goes back to the planner's choice); the rest of the plan re-fits to the pocket chosen. Shot options (speed) and the alternative routes list also act on the focused shot.
 - **No Direct Pot Card (`FallbackAdviceCard`, `FallbackShotAdvisor`):** When the legal ball has no direct pot and the rack is not complete, one card takes the place of the recommended shot (the Planning Paused card is not used: "no pot" is not a setup problem). Title names the kind and the balls (`Combination: #2 into #3 -> Foot Right`, `Kick: one cushion to #1`, `Safety: hit #1, leave no pot`), then one plain-English sentence and three data points: Speed (word and `/10`), Spin, and the chance of the stated outcome (`Make`, `Legal hit`, `No pot left`, or for a safety `Safety works X %`: Simple rounds to 5 %, Pro adds `legal hit Y %`; `Defaults` → *Show safety success* turns the safety figure off, and a safety with no samples keeps `No pot left`). Pro mode adds one line of numbers (the chance to one decimal, the tip offsets, the kick's cushion point or the safety's cue-ball rest). The table draws the cue ball's path with a ghost ball at contact, each object ball's leg in its own colour, and a ring at a kick's cushion point; the step bar and the fullscreen table show the title and the chance. Existing card tokens only (14 dp corners, `RunoutSpacing.Margin`, primary outline). When the only direct pot is a long shot (make chance under 20 %, the advisor's floor) and the step is not edited, the same card appears beside the planned shot, titled "A Safer Option", directly under the shot card; the table keeps drawing the planned shot.
 - **Speed advice (`SpeedAdvice`):** with `Defaults` → *Speed advice* on, and when the saved table in use has a clear speed tendency in the recorded shots (at least 8 shots, at least 8 % off the plan), the shot card adds one line under the speed readout: Simple *"Play this a touch softer: about speed 4.5 (your shots run long on this table)"* (or harder, or short); Pro `Play speed 4.5 (plan 5 · your strokes run +15 % here, 12 shots)`. It is part of the Speed data point, so Simple keeps three numbers. The planned stroke, the path inspector and the cue sandbox keep the plan's own speed. No line on an unsaved table or for another table's tendency.
-- **Cue-Ball Path Inspector (`PathWaypointCallout` + markers in `PoolTableCanvas`):** The planned cue-ball line carries small tappable markers at every point where something changes: the draw to stun to forward-roll transitions before contact, the object-ball contact (arrival spin, speed handed to the object ball, spin the cue ball keeps), the slide ending after contact, each cushion (speed and english before and after), other-ball contacts, a scratch, and the final rest. Tapping a marker (or the `ⓘ Path physics` chip) opens one anchored callout with `‹ Back` / `Next ›` to walk the whole shot in path order and an `X` (named *Close*) to close it; tapping empty cloth also dismisses it. Tap priority is cue ball, then waypoint, then pocket; the rest marker of the focused shot is also the stop handle, with a `48 dp` target (Choosing Where the Cue Ball Stops, below). It follows the focused step in Step mode, step 1 in All mode, the sandbox tip and speed, and works in `FullscreenTableScreen`. The `ⓘ Path physics` chip can be dragged to another spot of the canvas, the margin round the rails included (Table Rendering, §8), so it can sit off the cloth and never hides a ball; it keeps its place across restarts, rotation and fullscreen (the place is a pair of fractions of the canvas, so a place saved before the margin existed still shows the chip inside the canvas); a tap still opens the inspector, and an accessibility action, *Move to the other corner*, moves it without a drag. Wording follows the display mode: **Simple** uses plain English without units (*"Backspin has worn off here. From this point the ball only slides."*); **Pro** adds `m/s`, `%`, `cm` and `°`. After a cushion the callout states the model's assumption (natural roll), because the simulation does not track draw or follow past the first contact.
+- **Cue-Ball Path Inspector (`PathWaypointCallout` + markers in `PoolTableCanvas`):** The planned cue-ball line carries small tappable markers at every point where something changes: the draw to stun to forward-roll transitions before contact, the object-ball contact (arrival spin, speed handed to the object ball, spin the cue ball keeps), the slide ending after contact, each cushion (speed and english before and after), other-ball contacts, a scratch, and the final rest. Tapping a marker (or the `ⓘ Path physics` chip) opens one anchored callout with `‹ Back` / `Next ›` to walk the whole shot in path order and an `X` (named *Close*) to close it; tapping empty cloth also dismisses it. Tap priority is cue ball, then waypoint, then pocket; the rest marker of the focused shot is also the stop handle, with a `48 dp` target (Choosing Where the Cue Ball Stops, below). It follows the focused step in Step mode, step 1 in All mode, the sandbox tip and speed, and works in `FullscreenTableScreen`. The `ⓘ Path physics` chip can be dragged to another spot of the canvas, the margin round the rails included (Table Rendering, §8), so it can sit off the cloth and never hides a ball; it keeps its place across restarts, rotation and fullscreen (the place is a pair of fractions of the canvas, so a place saved before the margin existed still shows the chip inside the canvas); a tap still opens the inspector, and an accessibility action, *Move to the other corner*, moves it without a drag. Its box is `48 dp` tall, but a press that starts on a pocket, a ball, a path marker or the cloth under the box goes to the table, not the chip: only the visible pill, and the part of the box clear of those, takes presses (48×48 dp Touch Target & Ergonomics Standard, above). The default place, a quarter of the way across just under the top rail, lies between the head-left and the side pocket of the inline table; the pill and the two pockets' tap circles still overlap a little there, and a press on the overlap is the chip's. Wording follows the display mode: **Simple** uses plain English without units (*"Backspin has worn off here. From this point the ball only slides."*); **Pro** adds `m/s`, `%`, `cm` and `°`. After a cushion the callout states the model's assumption (natural roll), because the simulation does not track draw or follow past the first contact.
 - **Fullscreen Landscape Table (`FullscreenTableScreen`):** Entered via the TopAppBar/strip `Fullscreen` action, the small fullscreen button next to the table's `−  1.0x  +` zoom pill (same size as `−` / `+`, labelled "Enter fullscreen" / "Exit fullscreen" for accessibility, and drawn only where a screen supplies the action; the pill stays see-through) or wide-landscape rotation (`maxWidth > maxHeight && maxWidth >= 560.dp`); maximizes the `2:1` table alongside the top pocket HUD, floating `[< Prev] / [Next >]` playback bar with the same rolling-plan behaviour as the Plan screen, and `92 dp` vertical right action rail (`Exit`, `Mode`, `Balls`, `Spin`, `Game`, `Options`, `Scan`). Rotating mid-plan keeps the plan state.
 
 #### Choosing Where the Cue Ball Stops
@@ -580,7 +868,7 @@ The cross and the hint ring (below) hide and come back with the handle. The resu
 
 **On release.**
 - **Dropped within 2 cm of the current stop:** nothing happens; no search and no `edited` mark.
-- **Working:** the line under the step bar reads *"Working it out…"* (it takes the run-out line's place, which already goes while the table is planned) and the shot card shows the same line in its result block. `Prev`, `Next` and `Played ›` are disabled, as for any re-plan. The handle stays draggable: a new drag cancels the search, and only the last release counts.
+- **Working:** the line under the step bar reads *"Working it out…"* (on the fullscreen bar it takes the run-out line's place, which already goes while the table is planned; inline the `Plan at a glance` card reads *"Updating…"*) and the shot card shows the same line in its result block. `Prev`, `Next` and `Played ›` are disabled, as for any re-plan. The handle stays draggable: a new drag cancels the search, and only the last release counts.
 - **Reached (within 10 cm):** the found stroke becomes the focused step's edit. The path, the stop ring, the waypoint markers (including every cushion contact on the cue ball's route) and the figures (`Make`, `Position`, the run-out chance) all show it. The step reads **edited** and `Reset step` appears. The result block and the step-bar line appear, and TalkBack announces the result.
 - **Not reached (nothing within 10 cm):** nothing is applied: no edit, no `edited` mark, and the plan, `Next` and `Played ›` stay exactly as they were. The overlays return to full strength, the card and step-bar line give the unreachable message, and the hint ring marks the closest stop that can be reached.
 - **The search fails:** *"Couldn't work out a stroke for that spot. The plan is unchanged."*, and nothing is applied.
@@ -614,7 +902,7 @@ The cross and the hint ring (below) hide and come back with the handle. The resu
 
 **Ways to get there (Pro).** Up to three reached strokes from the search, in its order (the strokes that stop within 10 cm of the spot first, the likeliest pot first among them; when none does, the nearest first, a tie within 3 cm going to the higher make chance), chosen to differ in spin family or cushion route. Each is a `56 dp` two-line row, the whole row selectable with a leading radio button (`Role.RadioButton`): line 1 *"Draw · speed 6.25 · right long, foot"*, line 2 *"4 cm off · make 88 %"*. The applied stroke is selected. Tapping another row applies it like a release (*"Working it out…"*, then the block shows that stroke) and the list stays in its order. With one way only, the header and rows are not shown.
 
-**Step-bar line and the `Your stop` sheet.** The step bar repeats the result in one line under the run-out line (`bodySmall`, one line with ellipsis, a polite live region), inline and fullscreen alike, so the result never depends on the shot card being on screen:
+**Step-bar line and the `Your stop` sheet.** The step bar repeats the result in one line under its controls, below the run-out line in fullscreen (`bodySmall`, one line with ellipsis, a polite live region), inline and fullscreen alike, so the result never depends on the shot card being on screen:
 
 | State | Simple | Pro | Action |
 |---|---|---|---|
@@ -626,7 +914,7 @@ The cross and the hint ring (below) hide and come back with the handle. The resu
 In Simple this line is the only figure added to the bar, and only after the player's own drag. **Details** opens the `Your stop` bottom sheet (title, header divider, then the same block as the card in the current mode, with the Pro rows applying at once). It closes by dragging down, a tap outside or Back, and closes by itself when the result is cleared.
 
 **Reset, other edits and continuing.**
-- `Reset step` (step bar) and `Reset Defaults` (beside the table) restore the planner's exact earlier stroke, stop and figures, not a fresh plan. They clear the cross, the planner ring, the hint, the result block and the step-bar line, and the handle returns to the planner's stop.
+- `Reset step` (step bar) restores the planner's exact earlier stroke, stop and figures, not a fresh plan. It clears the cross, the planner ring, the hint, the result block and the step-bar line, and the handle returns to the planner's stop.
 - A second drag on an edited step starts from the current stop. The comparison is always with the planner's own stroke, never with an earlier chosen one.
 - Changing the spin, speed, pocket or route of the step afterwards replaces the chosen stroke: the result block, the line and the cross go, and the step stays **edited** by the new change. A change of plan length keeps the result.
 - `Next` and `Played ›` behave as for any edited step and continue from the chosen stroke's own stop (where it really stops, not the dropped spot). They are never disabled because of a drag: after a spot that cannot be reached they continue the unchanged plan. `Next` clears the result. If the player comes back to the step with `Prev` while the edit is still in place, the block and the cross show again.
@@ -663,9 +951,9 @@ Every planned pot knows what its misses do: either a ball reaches a cushion afte
 | Foul if missed | *"If it misses: foul, ball in hand"* | *"If it misses: foul 62 % · no cushion"* (or `· scratch`, `· ball off the table`, `· wrong ball first`); with a legal nominal miss, *"If it misses: foul 62 %"* |
 | Legal if missed | *"If it misses: legal"* (edited shots only) | *"If it misses: legal (foul 12 %)"*; *"(foul under 1 %)"* when the share is above 0 but rounds to 0; *"If it misses: legal"* when it is 0 |
 
-**Where it sits.** Directly under the `Make` / `Position` pair, `4 dp` below it: in the `Recommended Shot` card (Simple), and under the focused step's pair in the `Plan #1` card (Pro). It is one line of `bodySmall`, SemiBold, that wraps to two lines on a narrow screen (it is never cut off at 384 dp). A legal miss is shown in `TextSecondary` and a foul in `WarningAmber`; the word *foul* carries the meaning, so colour is never the only signal. An `ⓘ` at the end of the line (`48 dp` target) opens the term *"Foul on a miss"*: *"A miss is a foul if the cue ball drops, a ball flies off, the wrong ball is hit first, or nothing reaches a cushion: your opponent gets ball in hand."* The fullscreen table has no shot card, so there the same text, with the same rules, is a line in the floating step bar, under the run-out line and above the `Your stop` line. The inline step bar does not repeat it.
+**Where it sits.** Directly under the `Make` / `Position` pair, `4 dp` below it: in the `Recommended Shot` card (Simple), and under the focused step's pair in the `Plan #1` card (Pro). It is one line of `bodySmall`, SemiBold, that wraps to two lines on a narrow screen (it is never cut off at 384 dp). A legal miss is shown in `TextSecondary` and a foul in `WarningAmber`; the word *foul* carries the meaning, so colour is never the only signal. An `ⓘ` at the end of the line (`48 dp` target) opens the term *"Foul on a miss"*: *"A miss is a foul if the cue ball drops, a ball flies off, the wrong ball is hit first, or nothing reaches a cushion: your opponent gets ball in hand."* The fullscreen table has no shot card, so there the same text, with the same rules, shares the floating step bar's information line with the run-out chance, above the `Your stop` line, and the bar does not grow taller for it (Plan at a Glance, Fullscreen). The inline step bar does not repeat it.
 
-**The three-number rule.** The line belongs to the `Make` data point, because it says what a miss costs, just as the speed advice belongs to `Speed`. Simple's line has no number, so Simple's card and step bar still show three numbers (`Make`, `Position` and the run-out chance). Pro's percentage is a Pro detail.
+**The three-number rule.** The line belongs to the `Make` data point, because it says what a miss costs, just as the speed advice belongs to `Speed`. Simple's line has no number, so Simple's shot card still shows three numbers (`Make`, `Position` and `Speed`) and its inline step bar two. Pro's percentage is a Pro detail.
 
 **Accessibility.** The line is read in order after the pair (*"If it misses: foul, 62 percent, no cushion"*). When an edit by the player turns a legal miss into a foul, or a foul into a legal miss, TalkBack announces it once, politely: *"If it misses: now a foul, ball in hand"* or *"If it misses: now legal"*. A change in the percentage alone is not announced.
 
@@ -720,7 +1008,7 @@ The sheet's title is announced when it opens, then the evidence line. When the u
 
 **After a foul is recorded.**
 - The snackbar reads *"Shot recorded · foul, ball in hand to your opponent"* in Simple. Pro names the foul: *"Shot recorded · foul (no cushion), ball in hand to your opponent"*. Pro leaves out the cue ball's distance from the plan, because the run is over.
-- The run ends, and Runout does not plan a next shot for the player. The Ball in Hand card takes the shot card's place. The step bar reads *"Foul · run over"* instead of `Shot k · balls a–b`: Prev and Next (or `Played ›`) are disabled, and the run-out line and the shot strip are hidden, as on `Rack complete`.
+- The run ends, and Runout does not plan a next shot for the player. The Ball in Hand card takes the shot card's place. The step bar reads *"Foul · run over"* instead of the shot: Prev and Next (or `Played ›`) are disabled, and the run-out line, the shot strip and the `Plan at a glance` card are hidden, as on `Rack complete`.
 - The table shows the balls where they stopped, with no plan lines, no path-physics chip and no stop handle.
 
 **The Ball in Hand card** uses the existing card tokens with an amber outline. Its title is a polite live region, so it is announced once when the card appears.
@@ -738,6 +1026,306 @@ The game ball changes the card:
 **Placing the cue ball.** **Place the cue ball** opens an Inline Step Banner in place of the step bar: *"Drag the cue ball to where you want it"*, with **Cancel** (text) and **Done** (filled), each at least `48 dp`. The cue ball starts where it stopped. If it went in or off the table, it starts on the head spot, or the nearest free point. Only the cue ball can be dragged. The usual ball-drag magnifier shows, it cannot overlap another ball, and nothing is planned while it moves. **Done** plans from this table as a new start, with no accepted shots. **Cancel** and Back return to the Ball in Hand card, with the cue ball as it was. Placing the cue ball is not recorded. The cue ball's content description in this mode is *"Cue ball, ball in hand. Double-tap and hold, then drag to place it."*
 
 **Stored with the shot.** The shot record gains one optional value: the foul the player recorded (scratch, no cushion, wrong ball first, ball off the table or other), or none. Shots recorded before this existed read as no foul. Whether the table filled the answer in is not stored. The value stays on the device with the rest of the shot history and is deleted with it.
+
+#### Plan at a Glance and the Plan Breakdown
+
+A plan rests on two skills: potting each ball (**Make**) and leaving the cue ball where the next shot stays good (**Position**). One small card above the table sums both up for the plan on screen, adds the run-out chance and says which skill level is likely to run the plan out. Once the player has recorded enough of their own play, the card also shows the same plan with the player's own figures, in a second colour. Tapping the card opens a breakdown of every shot. To make room, other parts of the page move or go (What moves, below), so the page ends up calmer than before, not busier.
+
+**Two series: your level, and you.** Every figure below exists twice.
+- **Level** (the default, always shown): the plan played with the player's setup profile: the skill level they chose (`New to Pool`, `Casual / League` or `Advanced / Competitive`, set at setup or in Player Profile) with their other setup answers. It never uses the player's recorded shots, so it stays a fixed yardstick.
+- **You** (shown once the player's stats are unlocked, Unlocking your stats below): the same plan, with the same strokes, played with the player's own fitted profile: their measured aim error and their measured cue-ball control from recorded shots.
+
+The `Make` / `Position` pair on the shot card, the step bar and the first colour of the rings always show the level series. The you series appears only as the second colour on the card and as a line in the breakdown. `Use my stats in plans` (§9.F) still decides which profile chooses the plan's shots; it does not change which series a figure shows.
+
+**The figures.** Each one is defined once and reads the same everywhere: on the card, in the breakdown, in the `Make` / `Position` pair, on the step bar and in TalkBack.
+
+| Figure | Definition |
+|---|---|
+| **Make** (one shot) | The shot's make chance for the series' profile. For the level series with `Use my stats in plans` off it is the plan's own `uncertainty.makeProbability`. |
+| **Position** (one shot) | `positionChance`: the chance that the cue ball stops, without a scratch, where the best next pot keeps at least **80 %** of the make chance it has from the planned spot. It is the weighted share of the shot's landing cloud that passes that test. It measures cue-ball control, not how hard the next ball is (that ball's own Make covers it). It has no value on the last ball of the rack. |
+| **Shots counted** | The shots of the plan on screen: the shot on the table and every shot planned after it, the same shots the run-out chance covers. Accepted shots are not counted. With `Full rack`, the shots planned so far, updated as each one arrives. |
+| **Average make** | The arithmetic mean of Make over the shots counted. |
+| **Average position** | The mean of Position over the shots counted that have one, so every shot but the last ball of the rack. The last shot on screen counts when it is not the rack's last ball: its Position is measured against the best pot after it, like any other shot. When only the last ball is left, the ring reads `Last ball`. |
+| **Run-out chance** | The position-aware estimate (`RunoutEstimate.positionAware`) of the same shots, for the series' profile. |
+| **Level chance** | The run-out chance of the same shots, with the same strokes, played by each level's starting profile. The chance at the player's own level is the level series' run-out chance, so the card and the breakdown always agree. |
+| **Likely level** | The lowest level whose level chance is **50 % or more**: the level that runs these shots out more often than not. |
+| **Your chance** | The you series' run-out chance, once the stats are unlocked. |
+
+Averages are taken from unrounded figures and then rounded, so a ring can differ by one point from the mean of the rows as printed. The tier of each figure follows the `Make` / `Position` pair: `Easy` from 65 %, `Medium` from 35 % to 64 %, `Hard` under 35 %, written as a word in `SuccessGreen`, `WarningAmber` or `DangerCoral`. On the card the tier belongs to the level series. The run-out chance has no tier and no tier colour.
+
+**Why the averages and the run-out chance differ.** The averages say how hard each shot is. The run-out chance needs every shot in a row, so it is always lower: three shots at 90 % each clear about 73 % of the time. The card's `ⓘ` says this (below), and so does the first line of the breakdown.
+
+##### The card
+
+```
+Stats unlocked (Pro shown; Simple has no "you" figures on the card)
++- Plan at a glance (Card, SurfaceLow, 1 dp SurfaceHigh border) -------------+
+|  PER SHOT, ON AVERAGE          Run-out chance (i)                          |
+|    .----.      .----.          61 % · you 54 %                             |
+|   ( 85 % )    ( 70 % )                                                     |
+|    '----'      '----'          Likely to run out                           |
+|  Make · Easy  Position · Easy  Casual / League and up                   >  |
+|  ┄ you 78 %   ┄ you 64 %       With your stats: likely (54 %)              |
+|  ━ Casual / League   ┄ You                                                 |
++----------------------------------------------------------------------------+
+
+Before the stats are unlocked
++----------------------------------------------------------------------------+
+|  PER SHOT, ON AVERAGE          Run-out chance (i)                          |
+|   ( 85 % )    ( 70 % )         about 60 %                                  |
+|  Make · Easy  Position · Easy  Likely to run out                           |
+|                                Casual / League and up                   >  |
+|  [lock] Unlock your stats: 12 of 20 shots                               >  |
++----------------------------------------------------------------------------+
+```
+
+| Part | Rule |
+|---|---|
+| Place | On `Plan`, between the action strip and the table card, `8 dp` below the strip and `8 dp` above the table card (the same column, so it reads as part of the plan the table shows). Portrait only: the fullscreen table has no card (Fullscreen, below). |
+| Size | Full width inside the `16 dp` screen margins; `16 dp` padding; about `176 dp` high in the side-by-side layout (`190 dp` in Pro with the you captions). |
+| Container | Material 3 `Card(onClick = …)`, `SurfaceLow`, `14 dp` corners, `1 dp` `SurfaceHigh` border, like the other plan cards. The card is the button that opens the breakdown sheet; the `ⓘ` and the unlock line are separate targets. |
+| Overline | *"PER SHOT, ON AVERAGE"* (`labelSmall`, SemiBold, `TextSecondary`), above the two rings, in the capitals the `MAKE` / `POSITION` pair already uses. It is what tells the rings apart from the focused shot's figures on the step bar. |
+| Rings | One `Canvas` per ring (`PlanRing`), `64 dp`, `12 dp` apart, each arc starting at 12 o'clock and running clockwise with round caps. **Outer arc, level:** `6 dp` stroke, solid, `LevelSeries` (§8), on a `SurfaceHigh` track. **Inner arc, you:** drawn only when the stats are unlocked, `3 dp` stroke, `3 dp` inside the outer track, **dashed** (`5 dp` dashes, `3 dp` gaps, `PathEffect.dashPathEffect`), `YouSeries` (§8), with no track. The two series differ in place (outside and inside), pattern (solid and dashed), lightness and label, so colour is never the only difference. |
+| Ring centre | The level figure only, `titleSmall` (14 sp, Bold, `TextPrimary`, tabular figures): *"85 %"*. When only the last ball is left, the position ring has empty arcs and reads *"Last ball"* (`labelSmall`, `PrimaryCyan`). |
+| Ring captions | Centred `4 dp` under each ring: *"Make · Easy"* and *"Position · Easy"* (`labelMedium`; the name in `TextPrimary`, the tier word in its tier colour). In Pro with the stats unlocked, a second caption line: a `12 × 2 dp` dashed `YouSeries` swatch and *"you 78 %"* (`labelSmall`, `TextPrimary`). Simple shows no you figure on the card. |
+| Legend (stats unlocked) | A row across the card under the captions (`labelSmall`, `TextSecondary`): a `16 × 4 dp` solid `LevelSeries` swatch and the chosen level's name (*"Casual / League"*), `16 dp` gap, a `16 × 3 dp` dashed `YouSeries` swatch and *"You"*. Same in Simple and Pro. |
+| Unlock line (stats locked) | In the legend's place: a full-width row with its own click (`Role.Button`, `48 dp` target, `36 dp` visible), a `16 dp` lock icon, *"Unlock your stats: 12 of 20 shots"* (`labelMedium`, `TextPrimary`, one line, up to two at large text) and a `24 dp` chevron. It opens the `Unlock your stats` sheet (Unlocking your stats, below). |
+| Run-out block | Label (`labelSmall`, `TextSecondary`): *"Run-out chance"*, or *"Next 5 shots"* when the shots counted stop short of the end of the rack, or *"This shot"* for a single shot. An `ⓘ` follows the label (below). Figure (`titleMedium`, SemiBold, `TextPrimary`): Simple *"about 60 %"* (rounded to 5 %, *"under 5 %"* when it rounds to 0), Pro *"61 %"*; Pro with the stats unlocked adds *" · you 54 %"* in `bodySmall`. |
+| Level block | `8 dp` under the run-out block. Label (`labelSmall`, `TextSecondary`) and value (`bodySmall`, SemiBold, `TextPrimary`, up to two lines), from the tables below; with the stats unlocked, one more line for you (below). |
+| Chevron | A `24 dp` chevron (`TextSecondary`) at the end of the text column. It is decorative: the card itself is the button. |
+| `ⓘ` | An `18 dp` icon right after the run-out label, its own `48 dp` target (Compose extends the touch target, so the row does not grow), outside the card's click. It opens the term **"Average or run-out?"**: *"The rings average each shot. A run-out needs every shot in a row, so it is lower: three shots at 90 % clear about 73 %."* |
+| Narrow screens and large text | The rings and the text sit side by side when the card's inner width is at least `296 dp` and the font scale is under 1.3. Otherwise they stack: the rings centred on one row with their captions, the run-out and level blocks below at full width, then the legend or the unlock line, the chevron at the top right. A ring grows past `64 dp` when its figure needs it, so nothing is clipped at a font scale of 2. Nothing in the card scrolls sideways or is cut off at `320 dp`. |
+
+**The level line.**
+
+| The shots counted | Label |
+|---|---|
+| reach the end of the rack | *"Likely to run out"* |
+| stop short of the end of the rack | *"Likely to clear these 3"* (the number of shots counted) |
+| are one shot that is not the last ball | *"Likely to make this shot"* |
+
+| Lowest level at 50 % or more | Value |
+|---|---|
+| `New to Pool` | *"Every level"* |
+| `Casual / League` | *"Casual / League and up"* |
+| `Advanced / Competitive` | *"Advanced / Competitive"* |
+| none | *"Hard at every level"* |
+
+With the stats unlocked a third line follows the value (`bodySmall`, `TextPrimary`): *"With your stats: likely"* when your chance is 50 % or more, *"With your stats: under half the time"* below that. Pro adds the figure: *"With your stats: likely (54 %)"*. The line words a likelihood, never a verdict on the player: it never says *too hard* or *should*, and the level value does not single out the player's own level. It names the levels exactly as the welcome tour does. The level chances always use the starting profiles of the three levels, never the player's stats.
+
+**While the figures are worked out.**
+
+| State | Card |
+|---|---|
+| The first plan of a table is worked out | Empty tracks, the centres read *"–"*, and the run-out figure reads *"Planning…"*. |
+| The table is planned again (a ball moved, an edit, a pocket, the plan length, a stop being worked out) | The last figures stay at 38 % opacity and the run-out figure reads *"Updating…"*. When the plan lands, the arcs move from the old values to the new ones over `300 ms`; with the system's animations turned off they change at once. |
+| The plan is ready but the run-out estimate is not | Rings at full strength; the run-out figure reads *"Working it out…"* (`bodySmall`, `TextSecondary`). |
+| The level chances or the you series are not ready | The level value, or the you arcs and the *"With your stats"* line, read or show *"Working it out…"* / nothing until they land; the level arcs never wait for them. |
+| `Full rack` is planning the rest of the rack | The figures cover the shots planned so far and update as each one arrives; the label reads *"Next 5 shots"* until the plan reaches the end of the rack. |
+| The shot on the table doesn't work as set | The rings read *"–"* and the text column reads *"This shot doesn't work as set"* (`WarningAmber`, the words carry the meaning). The card still opens the breakdown. |
+| `Defaults` → *Show run-out chance* is off | The run-out block is left out and the level block moves up. |
+| No plan to sum up | The card is hidden: `Planning Paused`, a planner failure, the No Direct Pot card, `Rack complete`, the Ball in Hand card, and while the balls are moved or the cue ball is placed (the banner replaces the step bar). |
+
+##### Unlocking your stats
+
+The you series, `Use my stats in plans` (§9.F) and the Runout Rating unlock together, by one rule: **`unlockShots` = 20 recorded shots**, counting the shots recorded with `Played ›` (Made or Missed) that the aim fit actually uses. Recorded shots are the only way to unlock: racks played with `Played ›` already count shot by shot, and drill scores carry no ball positions. Shots whose table was updated afterwards (balls moved or a photo) also measure where the cue ball stopped, so they make the cue-ball control part of the figures more accurate, but they are not needed to unlock.
+
+**The unlock line** (on the card and in the `Defaults` row): *"Unlock your stats: 12 of 20 shots"*. TalkBack: *"Unlock your stats, 12 of 20 shots. Double-tap to see how."*
+
+**The `Unlock your stats` sheet.** A `ModalBottomSheet` opened from the card's unlock line and from the `Use my stats in plans` row in `Defaults`. The shared sheet header (*"Unlock your stats"*, **Done**), the header divider, then:
+- *"To show your own figures beside your level's, Runout needs 20 of your shots recorded with Played."* (`bodyMedium`);
+- the progress, *"12 of 20 shots"* (`titleSmall`), and a Material 3 `LinearProgressIndicator` (`4 dp`, `PrimaryCyan` on `SurfaceHigh`);
+- *"Updating the table after a shot (moving the balls, or a photo) also shows where your cue ball stopped, which makes your figures more accurate."* (`bodySmall`, `TextSecondary`);
+- **Turn on Played** (text button, `48 dp`), shown when `Defaults` → *Next button* is *Preview the plan*: it switches it to *Record what I played* and shows the snackbar *"Played is on"*;
+- *"Your shots stay on this phone."* (`bodySmall`, `TextSecondary`).
+
+The progress and its bar are one merged node (*"12 of 20 shots recorded"*). When the stats unlock, the card's unlock line becomes the legend, the you arcs draw in once (`300 ms`, or at once with animations off), and a snackbar says *"Your stats are unlocked: plans now show your figures too."* once.
+
+**How settled the you figures are.** The you series follows the Runout Rating's states, with the same counts, and says so lightly:
+
+| State | Recorded shots the fit uses | On the card and in the breakdown |
+|---|---|---|
+| Early estimate | 20 or more | The legend reads *"You · early estimate"*; Pro's captions read *"you 78 % · early"*; the breakdown's you lines end *"(early estimate)"* |
+| Provisional | 50 or more, 15 of them half-ball cuts or thinner | *"You · provisional"* in the legend, *"(provisional)"* in the breakdown; nothing on Pro's captions |
+| Settled | 100 or more, 30 of them half-ball cuts or thinner | *"You"*, with no note |
+
+The note is words in the legend's `labelSmall`, never a colour or a separate badge, and the arcs look the same in every state. TalkBack reads it with the you values (*"with your stats, early estimate, 78 percent"*).
+
+**The Runout Rating.** The player rating has its own page (route `Runout Rating`, reached from `My Stats`) and its own spec. The card and the breakdown do not show it; it unlocks with the same 20 shots.
+
+##### The breakdown
+
+**Why a bottom sheet.** The breakdown is optional detail about the plan the table is showing, so it opens over the page as a Material 3 `ModalBottomSheet` (`Plan breakdown`). At its starting height the table and the card stay visible above it (figure and ground), the plan is not left, and Back closes it. A pushed screen would hide the table it explains; tabs would add a row of chrome to every visit of `Plan`; rows expanding inline would push the shot card off the page. Inside the sheet each shot is a row that expands, so the disclosure stays at two levels: the sheet, then a row.
+
+**Opening and closing.** Tapping the card (inline) or **Breakdown** on the fullscreen step bar opens it. It opens partly expanded (about 60 % of the height, `skipPartiallyExpanded = false`) and can be dragged to full height. It closes by dragging down, a tap outside, Back or **Done**, and it closes by itself when the card would be hidden (the table above). While it is open, a new plan (a ball moved behind it, Next pressed in fullscreen) updates its rows in place, and the expanded rows stay expanded when their ball is still in the plan. On a wide screen it is at most `640 dp` wide and centred.
+
+| Part | Rule |
+|---|---|
+| Header | The shared sheet header: title *"Plan breakdown"* (`titleMedium`) and **Done**; under it a subtitle (`bodySmall`, `TextSecondary`): *"Shots 3–5 · from the shot on the table"*, or *"Shots 3–9 · to the end of the rack"*. Then the header divider. |
+| First line | *"Each row is one shot. The rings average these rows; a run-out needs every shot in a row, so its chance is lower. It assumes you play every ball."* (`bodySmall`, `TextSecondary`). |
+| Level block | Simple: the card's level label, value and (when unlocked) the *"With your stats"* line, then *"The lowest level that clears these exact shots more often than not. A guide, not a rating."* (`bodySmall`). Pro: the same, then one wrapping line with the three level chances, *"New to Pool 18 % · Casual / League 52 % · Advanced / Competitive 81 %"*, followed when unlocked by *" · You 54 %"*; the likely level is SemiBold, and the player's chosen level is followed by *"(your level)"*, a word rather than a colour. While the stats are locked, the card's unlock line follows the block. |
+| Shot list | One row per shot counted, in playing order, on a `LazyColumn`, separated by `16 dp`-inset dividers (an unboxed list, §8). |
+| Footer | When the shots stop short of the end of the rack: *"Later shots are planned as you go."* (`bodySmall`, `TextSecondary`). |
+
+**A shot row.**
+
+| Part | Rule |
+|---|---|
+| Row | At least `64 dp` high (`80 dp` with the you line), `16 dp` side padding. The whole row expands and collapses (`Role.Button`, state description *Expanded* / *Collapsed*). All rows start collapsed. |
+| Leading | The ball badge (`BallNumberBadge`, `24 dp`). |
+| Line 1 | *"Shot 3 · #3 → Foot Right"* (`titleSmall`, one line, ellipsis). The shot on the table adds *" · on the table"* and has a `3 dp` `PrimaryCyan` bar on its leading edge; a shot the player changed adds *" · edited"*. |
+| Line 2 | The level series in the step bar's format: *"Make 87 % Easy · Position 75 % Easy"* (`labelMedium`, each figure and its word in the tier colour, the separator in `TextSecondary`). The last ball reads *"Make 87 % Easy · Last ball"*. A shot that doesn't work as set reads *"Doesn't work as set"* in `WarningAmber`. |
+| Line 3 (stats unlocked) | The you series after a `12 × 2 dp` dashed `YouSeries` swatch (`labelMedium`, `TextPrimary`). Pro: *"You: make 80 % · position 70 %"*. Simple, in words against the level figures (the larger gap of the two decides): within 3 points *"With your stats: about the same"*, 3 to 10 points lower *"With your stats: a bit harder"*, more than 10 lower *"With your stats: harder"*, 3 or more higher *"With your stats: easier"*. |
+| Trailing | A `24 dp` chevron, down when collapsed, up when expanded. |
+| Expanded | Two blocks, **Shot** and **Position** (`titleSmall`), with a `16 dp`-inset divider between them. Each line is a name (`bodySmall`, `TextSecondary`) and a value (`bodySmall`, `TextPrimary`, end-aligned, wrapping), `8 dp` apart. Simple shows at most four lines a block, in words; Pro shows up to six, with numbers, and where a line depends on the player it gives the level's figure, then *"yours"* when unlocked. On a shot that doesn't work as set the blocks are replaced by the body text of its card (Fouls on the Plan, above); on the last ball the Position block is the single line *"Last ball: no position to play."* |
+
+**The Shot block** (what makes the pot easy or hard).
+
+| Line | Engine figure | Simple | Pro |
+|---|---|---|---|
+| Cut | `compensatedAim.geometricAim.cutAngleRadians` | *"Almost straight"* under 10°, *"Gentle cut"* 10° to 30°, *"Medium cut"* 30° to 50°, *"Thin cut"* over 50° | *"23°"* |
+| Distance | `cueToGhostDistanceMeters` and the object ball's distance to the pocket's aim point | by the two added together, in lengths of the table in use: *"Short"* under half a length, *"Medium"* up to one length, *"Long"* beyond | *"Cue ball to ball 1.12 m · ball to pocket 0.64 m"* |
+| Room for error | `aimMarginLowRad`, `aimMarginHighRad` against the level's spread at this speed, `cueLineSpreadAt(cueSpeedMps)` | by the smaller margin over the spread: *"Plenty of room"* at 2 or more, *"Some room"* from 1 to 2, *"Very little room"* under 1 | *"Aim window −0.4° to +0.7° · level spread 0.3°, yours 0.4°"* |
+| In the way | `windowShadowShare`, `shadowingBallNumbers` | *"Partly blocked by #5"* (only when blocked) | *"#5 covers 30 % of the pocket"*, or *"Clear"* |
+| Speed | `cueLineSpreadAt(cueSpeedMps) / aimErrorStdRad` | *"Firm speed makes aiming harder"* when the ratio is 1.25 or more | *"Speed 7.5 · aim spread ×1.4"* |
+| Pocket | `pocketWindowRad` | not shown | *"Pocket window 2.1° at this speed"* |
+| Spin | `compensatedAim` squirt, swerve and throw | not shown | *"Squirt +0.2° · swerve 0.0° · throw −0.3° (in the aim)"* |
+
+Simple shows Cut, Distance and Room for error, then In the way when the pot is blocked, otherwise Speed when it applies.
+
+**The Position block** (what makes the leave easy or hard).
+
+| Line | Engine figure | Simple | Pro |
+|---|---|---|---|
+| Next shot | `nextBallNumber`, `nominalNextMake`, `expectedNextMake`; when the next row pots the same ball, that row's Make | *"Leaves #10 an easy pot"* (the tier word of the make from the planned spot: easy, medium, hard) | *"#10: 91 % from the planned spot · 84 % on average where it may stop"*. `nominalNextMake` is the search's quick one-stroke estimate; when the next row pots this ball, "from the planned spot" is that row's Make and the average is scaled by the same ratio, so the line never disagrees with the row below it |
+| Landing | `landingSpreadRadiusMeters` | *"Stops close to the planned spot"* up to 15 cm, *"Stops near the planned spot"* up to 40 cm, *"Can stop well off the planned spot"* beyond | *"Within 36 cm of the planned spot (yours 44 cm)"* |
+| Speed control | `positionSpeedWindow` (worked out when the row expands) | *"Holds position from speed 7 to 8"* | *"Holds position from speed 7 to 8 (plan 7.5)"* |
+| Route | the cue ball's travel after contact and its cushions, from `nominalTrajectory` | *"Travels about 2 table lengths, off 2 cushions"* | *"3.4 m after contact · right long, foot"* |
+| Scratch | `scratchProbability` | *"Watch the scratch"* from 10 % | *"Scratch 4 %"* |
+| Moves other balls | `disturbedBalls` | *"Moves #5"* | *"Moves #5 about 12 cm"* |
+
+Simple shows Next shot, Landing and Speed control, then Scratch when it applies, otherwise Route. Cushions are named as in Choosing Where the Cue Ball Stops (*head*, *foot*, *left long*, *right long*); speeds use the quarter-step labels.
+
+**Worked out on request.** Only the speed control line is not ready with the plan. It is worked out when its row expands, reads *"Working it out…"* until then, and is dropped when the row collapses, the sheet closes or the plan changes. Everything else in the sheet arrives with the plan, the run-out estimate, the level chances or the you series.
+
+##### Simple and Pro
+
+| | Simple | Pro |
+|---|---|---|
+| Card | Level rings with whole percentages and tier words; *"about 60 %"*; the level in words. Unlocked: the dashed you arcs, the legend and *"With your stats: likely"*, with no you figures | The same with *"61 %"*. Unlocked: *"you 78 %"* under each ring, *" · you 54 %"* after the run-out chance and *"With your stats: likely (54 %)"* |
+| Locked | The unlock line | the same |
+| Breakdown header | The likely level, the you line when unlocked, one sentence | The same, plus the three level chances and *"You 54 %"* |
+| Row lines 2 and 3 | Level Make and Position with tier words; you in words | Level and you, with figures |
+| Expanded row | Up to four lines a block, in words (speeds as speed numbers) | Up to six lines a block, with numbers, the level's and yours |
+
+##### What moves, collapses or goes
+
+| On the `Plan` page (portrait) | Before | Now |
+|---|---|---|
+| Run-out line under the step bar | inline and fullscreen | moves into the card; the fullscreen bar keeps it (Fullscreen, below) |
+| `Run-out chance 74 % ⓘ` in the Pro plan card's header | shown | goes: the card above the table has it |
+| Pro section header *"Top Run-Out Plan"* with the subtitle *"Pro physics telemetry & multi-ball shape"* | shown | *"Shot 3"*, with the same `ⓘ` as Simple |
+| `Fullscreen` chip in the action strip | shown | goes: the top app bar and the table's zoom pill already open fullscreen |
+| Pocket strip under the step bar | both modes | Pro only; in Simple a pocket is chosen by tapping it on the table, and `Reset step` goes back to the planner's pocket |
+| Hint line under the table (*"Drag balls • Tap white ball…"*) | always | until the player first drags a ball or taps the cue ball or a pocket, then never again (stored like the Played tip) |
+| `Reset Defaults` chip beside the table | shown with an edit | goes: `Reset step` on the step bar does the same |
+| Inline step bar on a compact screen (under `600 dp`) | one row; the title and the figures are cut off (*"Shot 1 · ba…"*, Position not visible) | two rows: `[<]`, *"Shot 3 · #3 → Foot Right"*, `[Step \| All]`, `[>]`, then *"Make 87 % Easy · Position 75 % Easy"* at full width; the small cue-ball hit guide leaves the inline bar, because the shot card has it |
+| Shot card's `Make` / `Position` pair and the miss line | shown | unchanged (level series) |
+
+**The three-number rule.** In Simple the card shows three numbers (the level's average Make, average Position and the run-out chance); the level line, the you arcs and the *"With your stats"* line carry no number. The inline step bar shows two (the shot on the table's Make and Position) and the shot card three (Make, Position and Speed). No card shows more than three.
+
+**Above the fold.** On a `360 × 800 dp` phone `Plan` shows the top app bar, the action strip, the card, the table and the step bar without scrolling, and the step bar names the shot on the table with its Make and Position. The shot card may start below the fold. About 120 dp of the card's height is paid for by the run-out line, the hint line and, in Simple, the pocket strip, which leave the area around the table; the rest fits (status bar 24, app bar 64, strip 56, card 184, table card with the two-row step bar about 330, navigation bar 80: about 740 dp in Simple, under 800 dp in Pro with its pocket strip).
+
+##### Fullscreen
+
+The fullscreen table has no card. The floating step bar's information line carries the run-out chance and the miss line on one line, *"Run-out chance 78 % · If it misses: legal"*, followed directly by the miss line's `ⓘ` (an `18 dp` icon with a `48 dp` target that does not make the line taller), then the text button **Breakdown ›** (`48 dp` target) at the end of the line, which opens the sheet. The text wraps to a second line on a narrow screen; the button stays at the end. With the miss line hidden the line reads *"Run-out chance: about 50 %"* and **Breakdown ›**. The bar is no taller with the miss line than without it, so the table keeps its size. The run-out figure there is the level series; the you series is in the breakdown.
+
+**Orientation.** Entering the fullscreen table turns a portrait screen to landscape, and leaving it returns the app to the orientation it had before, also when the phone's auto-rotate is off (some systems keep the last forced rotation, which would leave `Plan` on its side): the app asks for portrait, waits until the display is upright and then gives its earlier request back; with auto-rotate off it keeps the portrait request until auto-rotate is turned on.
+
+##### Accessibility
+
+- The card is one merged node with the role of a button. Locked: *"Plan at a glance. Make, 85 percent on average at Casual / League level, easy. Position, 70 percent on average, easy. Run-out chance about 60 percent. Likely to run out: Casual / League and up. Double-tap for the plan breakdown."* Unlocked, each figure reads both series, the level first: *"Make, 85 percent on average at Casual / League level, easy; with your stats, 78 percent."*, and the run-out part ends *"with your stats, likely, 54 percent"* (Simple: *"with your stats, likely"*). TalkBack reads the you figures in Simple too, because the arcs show them.
+- The `ⓘ` (*"More information: Average or run-out?"*) and the unlock line (*"Unlock your stats, 12 of 20 shots. Double-tap to see how."*) are separate nodes. The rings and the legend are decorative inside the merged node, so each value is read once, in words.
+- The card is not a live region: its figures change with every re-plan, so they are read when focused, not announced. The unlock snackbar is announced once.
+- Each shot row is one merged node: *"Shot 3, ball 3 into Foot Right pocket, on the table. Make 87 percent, easy. Position 75 percent, easy. With your stats: make 80 percent, position 70 percent. Collapsed."* with the click label *"Show details"* (*"Hide details"* when expanded). Each expanded line reads as its name and value together.
+- Contrast: the figures are `TextPrimary` (over 15:1 on `SurfaceLow`); the tier words are in their tier colours (each over 4.5:1 on `#111827`); the `LevelSeries` arc (about 8:1) and the `YouSeries` arc (about 15:1) are each well over 3:1 against the card. The two series are told apart by place, pattern, lightness and the legend's words, not by hue: they stay distinct in greyscale and with any colour-vision deficiency. Every tier has its word, the shot on the table has *"on the table"*, and the player's chosen level has *"(your level)"*.
+
+##### Choosing another shot
+
+The plan is a sandbox: the player can play a different makable ball from the one Runout recommends and see what that does to the run-out. There are two ways in, and both offer the same choices.
+
+**Which shots can be chosen.** Only direct pots of a ball the rules allow next (`GameRulesState.legalTargetBalls`) that have a make chance above 0 from the table on screen:
+- **8-ball and Blackball:** any ball of the player's group (any ball but the 8 on an open table; the 8 once the group is cleared).
+- **9-ball and 10-ball:** the lowest ball only, so the choice is a pocket, never a ball.
+- **Snooker:** the balls the rules have on (a red, or a colour after a red).
+
+**1. Tap a pocket on the table.** What happens depends on the makable legal balls into that pocket:
+
+| Makable legal balls into the tapped pocket | Tap |
+|---|---|
+| none | nothing (the pocket is not highlighted) |
+| one, the ball on the step bar | switches the pocket, as today |
+| one, another ball | chooses that ball into that pocket |
+| two or more | opens the pocket chooser |
+
+The **pocket chooser** is a card anchored to the pocket, built like the path inspector callout (never over its pocket, joined to it by a leader line), and closed by a choice, by tapping empty cloth (a tap on another pocket opens that pocket's chooser), by a drag or pinch on the table, or by Back. It has a title, *"Into Foot Right"* (`titleSmall`), and one `56 dp` row per ball, sorted by the planner's score: the ball badge, *"#3"*, then *"Make 82 % Easy · Position 70 % Easy"* (`labelMedium`, tier colours with their words). The planner's own choice is marked *"Plan's choice"*, and the current one has a selected radio button (`Role.RadioButton`). Position reads *"…"* until it is worked out. At most four rows; a pocket rarely has more makable balls, and the breakdown lists them all. On a short table (the inline table in portrait) the card takes the room beside the pocket and its rows scroll, as the path inspector card does. The fullscreen table offers the same chooser, and its pocket chips are Pro's too.
+
+**Working the figures out.** The list of shots comes at once and lights up the pockets; the figures of the stroke the choice will play (its make and position, and the score of the plan pinned to it) are worked out in the background for the shots the open chooser or breakdown shows, by planning the plan on screen again with the shot pinned, the same path choosing it takes, so a row's *Make* and *Position* are the figures the step shows once the shot is chosen (a pocket switch for the step's own ball keeps the stroke the player has set, and so does its row): the best eight of a pocket's chooser and twelve for the breakdown, by the stroke-free make chance, and always the shot on the table and the planner's pick. The rows keep the order of the stroke-free make chance until they are all in, then sort by score, so a list does not reshuffle row by row; a shot whose stroke does not pot as planned is left out then. The figures, and the plan they were read from (which the run-out chance of a Pro row uses, so a shot is planned once), are kept for the table at the focus, and a shot's are worked out again only when the stroke the plan holds for it changes.
+
+**2. From the breakdown.** The expanded row of the shot on the table (and only that row; later shots depend on it) ends with a third block, **Other shots** (`titleSmall`), listing up to six makable legal shots into any pocket, sorted by the planner's score, in the same row format with the pocket named (*"#5 → Side Left · Make 64 % Medium · Position 58 % Medium"*), *"Plan's choice"* marked. This is the way in for TalkBack, and for Simple players who do not tap pockets now that Simple has no pocket strip: every choice the table offers is also here. In 9-ball and 10-ball the block lists the pockets of the lowest ball.
+
+**On choosing.** The shot is pinned with `StepOverride(targetBallNumber, pocketId)` through `RollingRunoutPlanner.setOverride`, which plans the rest of the window from it. The step reads **edited** and `Reset step` appears; the table draws the chosen shot; the shot card, the step bar, the `Plan at a glance` card and the run-out chance follow the choice, the card in its re-planning state (*"Updating…"*) until the new plan lands. The pocket chooser closes; the breakdown stays open and its rows update in place. A choice the plan cannot continue from shows the existing refusal under the step bar. Choosing the row marked *"Plan's choice"* is the same as `Reset step`.
+
+**The way back.** `Reset step` on the step bar returns to the planner's ball, pocket and stroke, as for any edit. Moving a ball, a new table or Next ends the choice like any other edit.
+
+**Copy.** The hint line under the table reads *"Drag balls • Tap white ball for spin & speed • Tap a pocket to choose the shot"* in 8-ball, Blackball and snooker, and keeps *"…Tap pocket to switch"* in 9-ball and 10-ball. Simple and Pro offer the same choices; Pro adds to each row of the chooser and of *Other shots* the run-out chance of the plan pinned to it once worked out (*"Run-out 48 %"*; *"Next 5 shots 48 %"* where the window stops short of the end of the rack), worked out in the background for the rows shown and kept per table; Simple does not.
+
+**Accessibility.** The chooser's rows are radio buttons with their lines merged (*"Ball 3, make 82 percent, easy, position 70 percent, easy, plan's choice, selected"*). After a choice TalkBack announces once, politely, *"Playing ball 5 into Side Left. Edited."*
+
+##### Moving a ball in a cluster
+
+In a cluster the ball under the finger is often not the one the player meant, so a tap first picks the ball and a drag that follows soon moves it.
+
+| Step | Rule |
+|---|---|
+| Tap a ball | A press that lifts before the touch slop, on a ball that may be moved, **selects** it: a `2 dp` `PrimaryCyan` ring, `3 dp` outside the ball, drawn above the plan's overlays. The tap's own action still happens (the cue ball's tap opens the spin panel). |
+| The window | The selection lasts **1.5 s** from the tap's release; the ring fades out over its last `200 ms` (at once with animations off). A tap on another ball selects that ball and starts the window again; a tap on empty cloth, a pinch, a re-plan or a new table clears it. |
+| Drag during the window | A one-finger drag that starts within the **selection radius** (the larger of `48 dp` and three ball radii from the selected ball's centre, in screen space) moves the **selected** ball, even when the finger lands on a neighbour. The ball moves by the finger's displacement from the press, so it never jumps to the finger; the usual ball-drag magnifier shows and the plan waits for the release, as for any ball drag. The selection ends when the drag starts. |
+| Drag outside the radius, or after the window | As today: the ball under the finger, then the stop handle, waypoints, pockets, and a pan when zoomed. The selection ends. |
+| Stop handle | During the window the selected ball comes first inside its radius; the handle keeps its priority everywhere else. |
+| Zoomed in | Inside the selection radius a one-finger drag moves the selected ball; outside it pans, as today. |
+| Ball in hand and moving balls after a shot | The same rule, for the balls that may be moved (only the cue ball while placing it). |
+
+**TalkBack.** With a screen reader on, the window is `10 s`, the selection is announced (*"Ball 5 selected. Double-tap and hold, then drag to move it."*), and the drag arrives through the screen reader's pass-through gesture, so the same rule applies.
+
+**The photo review.** The table view of the photo review (§6), where detected balls are moved, uses the same tap-then-drag rule and values.
+
+**Drag accuracy (a fix, not a new rule).** On the fullscreen table a drag moves the ball about `24 dp` less than the finger; portrait is exact. The cause: the fullscreen table fills what the bar under it leaves, and that bar is shorter once a ball is held (the plan steps aside), so the table is fitted again a moment after the drag has begun, while the gesture went on mapping the finger with the canvas as it was at the press. The gesture work above maps every move with the canvas as it is at that moment (its fitted size and offset), and keeps the ball where it was from the finger at the press, so the ball follows the finger exactly: a `200 dp` drag moves the ball `200 dp` (within `1 dp`) in portrait and fullscreen, at `1.0×` and `2.0×` zoom.
+
+##### Engine figures
+
+The card and the breakdown need these. Figures marked new are for the engine (or, where noted, the app's profile code) to build; the others exist today.
+
+| Figure | Where | Definition | Status |
+|---|---|---|---|
+| `positionChance: Double?` | `PlannedShotStep` | Weighted share (`ExecutionErrorModel.SIGMA_WEIGHTS`) of the landing cloud where the cue ball does not scratch and the best next pot (over the legal next balls and pockets, as `positionHoldProbability` uses) has at least 80 % of its make chance from the nominal landing. `null` on the last ball of the rack and on a shot that does not pot. Worked out in the same pass as `positionHoldProbability`. | new |
+| `nextBallNumber: Int?`, `nominalNextMake: Double?`, `expectedNextMake: Double?` | `PlannedShotStep` | The best next pot from the nominal landing, its make chance there, and its make chance averaged over the non-scratching landing cloud (the numerator of `positionHoldProbability`). | new (already computed, not kept) |
+| `aimMarginLowRad`, `aimMarginHighRad: Double` | `PlannedShotStep` | The signed cue-line angles, either side of the aim line, at which the ball stops dropping at the planned speed: the edges of the pocketing interval of `directionalCueLineIntervals` that contains the aim line. | new (already computed, not kept) |
+| `pocketWindowRad: Double` | `PlannedShotStep` | The angular width of the pocket's entry window seen from the object ball at its arrival speed (`PocketEntry.window`). | new (already computed, not kept) |
+| `windowShadowShare: Double`, `shadowingBallNumbers: List<Int>` | `PlannedShotStep` | The share of that window covered by other balls' shadows, and the balls casting them. | new |
+| `PlanEvaluator.evaluate(steps, startLayout, rules, profile, shouldStop): PlanSeries?` | planner (new, stoppable) | The plan's steps played again with another profile, keeping the strokes: each step's make chance, `positionChance` and landing spread for that profile, and the position-aware run-out chance. `null` when interrupted, never partial. The level series, every level chance and the you series all come from it; when the planning profile already is the series' profile, the plan's own figures are used and nothing is evaluated again. | new |
+| `estimateByLevel(steps, startLayout, rules, shouldStop)` | `RunoutOdds` | `Map<ExperienceLevel, Double>`: `PlanEvaluator` run with each level's starting profile, `PlayerProfile.fromQuestionnaire(level, ShaftType.STANDARD, 3, 3)`; the player's own level uses the level series' profile, so the two agree. Runs after the run-out estimate, stoppable. | new |
+| Level profile | app (profile) | The player's setup profile (`PlayerProfile.fromQuestionnaire` from the setup answers), with no recorded stats in it. | exists |
+| Fitted profile | app (profile) | The setup profile with the player's fitted aim error and speed-accuracy slope (the existing `AimErrorFit` used by `Use my stats in plans`) and their fitted cue-ball control: a speed-error fraction measured from shots whose table was updated (where the cue ball really stopped against the plan, the data behind `SpeedEstimate`), replacing the level's `ExecutionErrorModel.speedErrorFraction(profile)` once enough updated shots exist; until then the level's value is used. | aim part exists; control part new |
+| `StatsUnlock` | app (profile, pure, unit-tested) | From the shot history: the recorded shots the aim fit uses, `unlockShots` = 20, `unlocked`, and the state of the you series (early estimate from 20, provisional from 50 with 15 half-ball cuts or thinner, settled from 100 with 30), the same counts as the Runout Rating. | new |
+| `PlanGlance` | planner (pure, JVM-tested) | For the level series and, when unlocked, the you series: `averageMake`, `averagePosition` (`null` when no counted shot has one) and the run-out chance; the shots counted, the level chances and `likelyLevel` (the lowest level at 0.50 or more, `null` when none). | new |
+| `candidateShots(state, pocketId?, shouldStop)` | `RollingRunoutPlanner` (new, stoppable) | For the focused step: the direct pots of the legal balls (`GameRulesState.legalTargetBalls`) with a make chance above 0, into one pocket or any, sorted by the planner's score and with the planner's own choice marked. Each comes with its make chance at once; its `positionChance` (and, for Pro, the run-out chance of the plan pinned to it) is worked out after, one by one. | new |
+| Ball selection | app (`PoolTableCanvas`) | The selected ball and the time of the tap, the 1.5 s window (10 s with a screen reader) and the selection radius; no engine change. | new |
+| `makeProbability`, `scratchProbability`, `landingSpreadRadiusMeters`, `nominalTrajectory`, `cutAngleRadians`, `cueToGhostDistanceMeters`, squirt, swerve and throw, `disturbedBalls`, `recommendedSpeedUnits`, `cueSpeedMps` | `PlannedShotStep` | As today. | exists |
+| `positionSuccessProbability` | `PlannedShotStep` | Kept for the planner's ranking; no longer shown. | exists |
+| `cueLineSpreadAt(speedMps)`, `aimErrorStdRad` | `PlayerProfile` | As today. | exists |
+
+`positionChance`, the next-shot figures, the aim margins and the window figures come with the plan at no measurable extra cost. The level chances and the you series cost about one run-out estimate each (four in all when unlocked, plus re-evaluating each step's make and position for the profile) and must not delay the plan, Next or `Played ›`; the level arcs never wait for them.
 
 ### C. `Learn` & `Rules`
 - **`Learn`:** Top secondary `TabRow` with **`Walkthroughs`**, **`Tutorials`**, **`Drills`**. Tapping any card pushes a **Dedicated Full-Screen Player** (hidden bottom nav) featuring clean `Phase 1 (Text + Diagrams)` / `Phase 2 (3D Orbit + Frame Scrubber)` toggle and **`Try on Table Planner`** button. Phase 2 replays the shot as the simulation computes it, in real time: `Play` / `Pause` with `1×`, `2×` and `4×` chips (default `1×`), a `Next event >` button that jumps to the next contact, cushion, pocket drop, slide end or stop, the linear 0–100 % scrubber (its bubble shows the time into the replay, `1.24 s`, while dragged), and a one-line simulation outcome under the controls. The player's speed read-out uses the shared `−` / `+` stepper and the speed slider with its magnifier (§8, Steppers and Sliders). All controls are at least 48 dp tall and scroll horizontally rather than clip. Each drill card offers **`Load Drill on Table`** and **`Set up with camera`** (the Drill Guide, §9.D); a drill the training plan suggests is marked *"Suggested for you"* and scrolled into view.
@@ -772,32 +1360,213 @@ Step 1: Choose a Photo        Step 2: Set the Corners       Step 3: Place the Ba
 
 ### E. `My Stats & Training` (pushed route)
 
-Opened from the side menu (`Match & Practice Tools`) and from the Home `Your training plan` card. Everything is worked out in memory from the 300 most recent recorded shots; nothing is stored. Shots are recorded with `Played ›` (§9.B).
+Opened from the side menu (`Match & Practice Tools`) and from the Home `Your training plan` card. Shots are recorded with `Played ›` (§9.B). The page opens on the player's progress: their **practice stage**, which shows how much they practise and track with Runout, and a card that opens the **Runout Rating**, which measures how steady their potting is and has its own page (§9.H). The numbers, the last miss and the training plan follow, as before. Stages reward practice and tracking, never skill. The rating measures skill and is never earned by activity. Neither one feeds the other.
 
 ```
-SIMPLE                                  PRO (adds these cards below the same ones)
+SIMPLE                                  PRO (same cards, these additions)
 +-----------------------------------+   +-----------------------------------+
-| <-  My Stats & Training           |   | Shot types                        |
-| [All tables] [Club table 3]       |   |  Shot  Tried  Made  Expected  Flag|
-|                                   |   |  (Weak / Strong from 8 shots)     |
-| Your numbers                      |   |                                   |
-|  62 %      70 %      In words     |   | Speed bands                       |
-|  Shots     Cue ball  Your speed   |   |  Touch, Soft, Medium, Firm, Power |
-|  made      where planned          |   |  "Most accurate up to speed N."   |
-|  Based on 12 shots                |   |                                   |
-|                                   |   | Your aim error                    |
-| Last miss    [Practise this shot] |   |  in degrees with its 90 % range,  |
-| Training plan (up to 3 drills)    |   |  or "Needs 20 shots (you have N)."|
-|   reason line            [Start]  |   |                                   |
-| > More advice                     |   | Speed on each table               |
-+-----------------------------------+   +-----------------------------------+
+| <-  My Stats & Training           |   | Practice stage card, one more line|
+|                                   |   |  "This week 1,020 XP · 4 days"    |
+| +- Practice stage --------------+ |   |                                   |
+| | (4)  Stage 4 of 12            | |   | Runout Rating card, one more line |
+| |      Back Again               | |   |  "From 62 shots · 18 cuts of      |
+| | [==============--------]      | |   |   half-ball or thinner"           |
+| | 2,390 of 2,800 XP · 410 to    | |   |                                   |
+| | Stage 5                       | |   | Below Your numbers, as before:    |
+| | Today +180 XP                 | |   | Shot types                        |
+| | [How to earn XP]            > | |   | Speed bands                       |
+| +-------------------------------+ |   | Your aim error                    |
+|              (12 dp)              |   | Speed on each table               |
+| +- Runout Rating ---------------+ |   +-----------------------------------+
+| | 561.4 ± 93  [Early estimate] >| |
+| | Runout's own measure, from    | |
+| | your recorded shots.          | |
+| +-------------------------------+ |
+|              (24 dp)              |
+| [All tables] [Club table 3]       |
+| Your numbers                      |
+|  62 %      70 %      In words     |
+|  Shots     Cue ball  Your speed   |
+|  made      where planned          |
+| Last miss    [Practise this shot] |
+| Training plan (up to 3 drills)    |
+| > More advice                     |
++-----------------------------------+
 ```
+
+**Order and spacing.** The practice stage card and the Runout Rating card form the first section, `12 dp` apart (`SpaceCard`). Then, `24 dp` below (`SpaceSection`), the table chips (when tables are saved), `8 dp` above `Your numbers`, and the cards that were already there. The stage and the rating cover every table, so the chips sit below them and filter only what follows: `Your numbers`, `Last miss`, `Training plan` and Pro's cards.
+
+**The practice stage card** (the same in Simple and Pro, apart from the Pro line):
+
+| Part | Rule |
+|---|---|
+| Container | Material 3 `Card(onClick = …)`, `SurfaceLow`, `14 dp` corners, `1 dp` `SurfaceHigh` border, `16 dp` padding. A tap opens the `Practice stages` sheet at the stage list (Practice Stages, below). |
+| Badge | `StageBadge`: a `40 dp` circle, `SurfaceMid` fill, `2 dp` ring, the stage number centred (`titleMedium`, SemiBold, `TextPrimary`, tabular figures). The ring is `PrimaryCyan`, `BadgeSilver` from Stage 10 and `BadgeGold` from Stage 12 (tokens below). |
+| Title | `12 dp` right of the badge: *"Stage 4 of 12"* (`labelMedium`, `TextSecondary`) above the stage name *"Back Again"* (`titleMedium`, `TextPrimary`, one line with ellipsis, two lines at large text). |
+| Progress | A Material 3 `LinearProgressIndicator`, `8 dp` high, full width, `12 dp` under the title, `PrimaryCyan` on `SurfaceHigh`. It shows the share of the way from this stage's XP to the next stage's. When the XP grows while the page is open, it fills over `300 ms`, or at once with the system's animations turned off. |
+| XP line | `4 dp` under the bar: *"2,390 of 2,800 XP · 410 to Stage 5"* (`bodySmall`, `TextPrimary`, tabular figures, thousands separated by commas). |
+| Today line | *"Today +180 XP"* (`bodySmall`, `TextSecondary`). With nothing earned today: *"Record a shot to earn XP today."* When every daily limit that the player can still reach today is full: *"Today's XP is full. Shots still count for your stats and rating."* |
+| New line | For 7 days after a stage is reached, or until the sheet has been opened, whichever is first: *"New at Stage 4: your last-session recap"* (`bodySmall`, `TextPrimary`). It replaces the Today line while it shows. |
+| Action row | The text button **How to earn XP** (`48 dp` target) at the start, which opens the sheet at *How you earn XP*; a `24 dp` chevron at the end, which belongs to the card's own click. |
+| Top stage for now | On the last stage open in this version (Stage 12): the bar is full, the XP line reads *"Top stage for now · 2,140 XP toward stages to come"* and one more line (`bodySmall`, `TextSecondary`) says *"New stages come with updates. The XP you earn now counts toward them."* |
+| Pro | One more line under the Today line: *"This week 1,020 XP · 4 active days"* (`bodySmall`, `TextSecondary`). |
+
+**The Runout Rating card:**
+
+| Part | Rule |
+|---|---|
+| Container | The same card tokens. One row: the text column, then a `24 dp` chevron. A tap opens the `Runout Rating` page (§9.H), in every state, locked included. |
+| Locked | Title *"Runout Rating"* (`titleSmall`), then *"Unlocks with your stats at 20 shots: 12 of 20"* (`bodySmall`, `TextPrimary`) and a `4 dp` `LinearProgressIndicator` (`PrimaryCyan` on `SurfaceHigh`). |
+| Unlocked | The figure row: the rating, *"561.4"* (`titleLarge`, SemiBold, `TextPrimary`, tabular figures), then *" ± 93"* (`titleSmall`, `TextPrimary`) unless the rating is settled, then the state pill (*Early estimate*, *Provisional* or *Settled*: `labelMedium`, `TextPrimary` on `SurfaceHigh`, `24 dp` high, `8 dp` side padding). A stale rating adds *"from July"* (`labelMedium`, `TextSecondary`) after the pill. Nothing else sits in the row, so it keeps to the two-badge cap. |
+| Own-measure line | Always, under the figure row: *"Runout's own measure, from your recorded shots."* (`bodySmall`, `TextSecondary`). |
+| Pro | One more line: *"From 62 shots · 18 cuts of half-ball or thinner"* (`bodySmall`, `TextSecondary`). |
+
+#### Unlocking Your Stats and the Rating
+
+One rule unlocks the player's own figures everywhere: the rating, the second colour on the `Plan at a glance` card, and `Defaults` → *Use my stats in plans*. It counts the **shots the aim fit used** (`AimErrorFit.recordCount`), not every stored record, so the progress figure and the fit always agree. Made and missed shots count alike. The figure becomes more certain as shots come in, and the screens say how certain it is in one of three states.
+
+| State | Rule | Range on the rating scale | What the screens show |
+|---|---|---|---|
+| Locked | Fewer than 20 shots the fit used | none | Progress: *"Unlock your stats: 12 of 20 shots"* on the plan card and in `Defaults`; *"Unlocks with your stats at 20 shots: 12 of 20"* on the rating card |
+| **Early estimate** | 20 or more shots the fit used | wide: about ±95 at 20 shots, from the fit's own 90 % range | The rating with its ±; the second ring colour; *Use my stats in plans* can be turned on |
+| **Provisional** | 50 or more, including 15 cuts of half-ball or thinner (22.5° or more, `ShotClassifier` bands `HALF`, `QUARTER`, `THIN`); the 90 % range's high end at most 1.6 times its low end; neither end at the edge of what the fit can measure | about ±62 | The same. From here the range is narrower than the gap between two neighbouring skill levels. |
+| **Settled** | 100 or more, including 30 such cuts; the range ratio at most 1.4; the cuts check passes (§9.H) | about ±45 | The rating without ± on the cards and the page's hero; the range stays in *How sure is this?* |
+
+- The range is worked out with newer shots counting more (§9.H, The scale). The counts are what the screens ask for; the range test is the real gate. When the counts are met but the range is still too wide, the state stays where it is and *How sure is this?* says *"A few more shots: your shots so far vary more than usual."*
+- **Plan at a glance reads this rule.** Its unlock threshold is 20 shots the fit used, and recording shots is the only way to unlock. Racks played with `Played ›` count as their shots (about two full racks make 20). Drill sets saved in the practice log do not unlock stats, because they carry no ball positions; a drill loaded on the table and played with `Played ›` counts shot by shot. The *you* position figure uses the fitted profile's landing cloud from the start. Runout's own measure of cue-ball control joins it later, at 40 made shots where the cue ball was placed where it stopped or taken from a photo (80 to settle). That needs no unlock of its own.
+- **`Defaults` → *Use my stats in plans*** is disabled while locked. In the Early state its line reads *"Using your aim from 23 shots · early estimate"*; from Provisional on, *"Using your aim from N shots"*.
+- When the stats unlock, the plan card's snackbar (*"Your stats are unlocked: plans now show your figures too."*) is the only announcement; the rating card simply shows the rating the next time My Stats opens.
+
+**The rest of the page:**
 
 - **Table chips** (`All tables` and one per saved table) appear only when tables are saved. *"Based on N shots"* shows under 20 shots. The `Cue ball where planned` tile reads `–` with a hint until a shot has been updated with the table after it.
 - **Last miss** names the shot type and opens the Drill Guide on that shot's layout and aim (**Practise this shot**). **Training plan** lists up to three drills with a reason line each; **Start** opens `Learn` → `Drills` with that drill marked *"Suggested for you"*. With fewer than 8 recorded shots the card says how many more are needed; with enough shots and no weakness it says nothing stands out yet. In Simple the further tips sit in the collapsed `More advice` accordion; in Pro they are the card `What your shots say`.
 - **Fouls:** once at least one recorded shot has a foul, one line under `Your numbers` in both modes: *"Fouls: 4 of 40 shots, most often no cushion"*. The foul is named only when one kind is more common than every other; with a tie the line reads *"Fouls: 4 of 40 shots"*. It is a line, not a tile, so Simple keeps three tiles. A made shot with a scratch still counts in `Shots made`, because the ball dropped.
-- **Empty state:** *"Record shots with Played on the Plan screen to see your stats."* with a line on how to turn Played on.
+- **Empty state:** the practice stage card shows Stage 1 (*"Record a shot to earn XP today."*) and the rating card is locked. In place of `Your numbers`: *"Record shots with Played on the Plan screen to see your stats."* with a line on how to turn Played on.
 - **Plans line:** one short line says whether plans use the player's own aim and speed (*"Your plans use your own aim and speed from these shots."*) or the setup answers (pointing to `Defaults` → *Use my stats in plans*).
+
+#### Practice Stages
+
+Stages show how actively the player uses Runout and tracks their game: shots recorded with `Played ›`, tables updated after a shot, racks played through, drills logged, tables saved and described, and, once they are tracked, photo scans, scorekeeper racks, lessons and calibrations. Every action earns **XP**, and XP moves the player up through the stages, each harder to reach than the one before. Stages never measure skill and never gate anything the player needs: planning, rules, stats, the rating and every safety or foul line work the same at Stage 1 as at Stage 12. A stage shows something new about the player's own practice, or a look for the table.
+
+**The name.** *"Practice stage"* in headings and *"Stage N"* in short, always with its number. The stages are never called *levels* (the skill levels `New to Pool`, `Casual / League` and `Advanced / Competitive` are *levels*, and the plan card says *"your level"*), *ranks*, *tiers* (the `Easy` / `Medium` / `Hard` tiers), *grades* or *belts*, and no stage name uses *Pro*, *Advanced*, *Casual*, *New*, *Beginner*, *Competitive*, *League*, *Expert*, *Master*, *Champion*, *Shark* or *Hustler*. The stage names are about habit and time at the table, not ability. Stages are *reached*, and what they bring is *new at Stage N*; the word *unlock* is kept for the player's stats and the rating.
+
+**How XP is earned.** Each source has a daily limit, and the XP from all limited sources together is capped at **1,000 a day**, so steady practice counts for more than one long session. Days are the phone's local calendar days.
+
+| Source | Counts when | XP | Daily limit | Read from |
+|---|---|---|---|---|
+| Record a shot | `Played ›` → Made or Missed → **Done** or **Use this table** | 10 | 50 shots | stored shots (all of them, not only the 300 that the numbers use) |
+| Update the table by hand | on a recorded shot, the cue ball was moved more than 5 mm from where the update started it | +5 | with the shot | the shot's *cue ball placed* value (Before it ships, below) |
+| Update the table from a photo | on a recorded shot, the table after was taken from a photo | +10 (in place of +5) | with the shot | the shot's update source |
+| Say how it missed | on a missed shot, a *How?* chip was chosen | +2 | with the shot | the shot's miss reason |
+| Play a rack through | from a start on a table to `Rack complete`, or to a recorded foul, every shot recorded with `Played ›` and the table updated; at least 5 shots | 50 | 4 racks | the shot's rack (Before it ships) |
+| Log a drill set | a set saved in the practice log (`Learn` → `Drills`); the built-in sample entries never count | 30 | 2 per drill, 6 in all | the practice log |
+| Active day | the first counted shot, rack, drill set or scorekeeper rack of a day | 25 | once | worked out from the above |
+| Save a table | a new saved table is named | 25 | 2; once per table | saved tables |
+| Describe a table | *How does this table play?* is saved (§9.B) | 15 | once per table a day, 3 in all | table notes |
+| Scan a table photo | a photo scan is confirmed as a new table (shared photos included) | 15 | 4 | activity log (Before it ships) |
+| Keep score | a rack or frame is added on the scorekeeper; a `−1` correction takes it back | 10 | 10 | activity log |
+| Finish a lesson | a walkthrough or tutorial is played to its last step | 20 | once per lesson ever; 5 a day | activity log |
+| Calibrate a table | the calibration drills are saved for a table | 40 | once per table in 30 days | activity log |
+
+**One-time milestones** are not limited and do not count toward the 1,000 a day. They reward how much the player has recorded, never how well they played: each is reached on counts alone, whatever the rating's range or the cuts check says.
+
+| Milestone | XP |
+|---|---|
+| First recorded shot | 50 |
+| Stats unlocked: 20 shots the fit used | 100 |
+| 50 shots the fit used, including 15 cuts of half-ball or thinner | 150 |
+| 100 shots the fit used, including 30 such cuts | 200 |
+| 40 made shots with the cue ball placed or from a photo | 150 |
+
+**Rules that keep it honest.**
+- A miss earns exactly what a make earns. Saying how it missed earns a little more, so recording misses honestly is never the worse choice.
+- Nothing about skill earns XP: not the make rate, the rating or its changes, drill scores, or a rack run out. XP never enters the rating, and the rating never enters XP.
+- Daily limits change only XP. A shot over the limit still counts for the stats, the unlock and the rating.
+- XP is kept as a running total on the phone: each source adds its XP once, under that day's limits, and the total only grows. When stages first arrive, history recorded before them is counted once from the day it was recorded, under that day's limits, to start the total. Practice-log entries saved before their dates were stored are dated from the time in their id (`log-<time>-n`).
+- `Delete my shot history` (§9.F) deletes the shots, table notes, activity log and rating history, but not the XP total: the practice stage stays where it is. The confirmation dialog adds *"Your practice stage stays; your stats and rating start again."* Saved tables and the practice log stay.
+- Setting the phone's clock back to earn more only misleads the phone's owner; Runout does not check for it.
+- Not counted: opening a screen, setting up the Drill Guide (the shots played afterwards count), the break-speed meter and the snooker coach, which record nothing to track.
+
+**The stages.** The XP needed to reach Stage *n* is `150 · (n − 1)² + 100 · (n − 1)`, so each stage takes 300 XP more than the one before. This version opens **Stages 1 to 12**. Stages 13 to 20 keep their names and thresholds and open in later updates, together with new things to show at them (new drills, lessons or table looks). XP earned past Stage 12 is kept, so an update that opens more stages places the player at once. The times are a guide, without the milestones, which make the first stages quicker: *casual* is two sessions a week of 20 shots with the table updated and two racks (about 850 XP a week); *regular* is four sessions a week of 30 shots and three racks (about 2,500 XP a week).
+
+| Stage | Name | XP to reach | Takes 300 more each time | Casual | Regular | New at this stage |
+|---|---|---|---|---|---|---|
+| 1 | Chalked Up | 0 | | start | start | The stage card and the XP guide |
+| 2 | Warm-Up | 250 | 250 | first session | first session | Practice calendar: active days over the last 12 weeks |
+| 3 | Open Table | 800 | 550 | 1 week | first week | Table look: blue cloth |
+| 4 | Back Again | 1,650 | 850 | 2 weeks | 1 week | Last-session recap |
+| 5 | Regular | 2,800 | 1,150 | 3 weeks | 1 week | Table look: grey cloth |
+| 6 | Note Keeper | 4,250 | 1,450 | 5 weeks | 2 weeks | Best set per drill in the practice log |
+| 7 | Table Time | 6,000 | 1,750 | 7 weeks | 2 weeks | Table look: camel cloth |
+| 8 | Habit Formed | 8,050 | 2,050 | 9 weeks | 3 weeks | Month in review |
+| 9 | Own Cue | 10,400 | 2,350 | 12 weeks | 4 weeks | Table look: charcoal cloth |
+| 10 | House Regular | 13,050 | 2,650 | 15 weeks | 5 weeks | Silver badge ring |
+| 11 | Cue Case | 16,000 | 2,950 | 19 weeks | 6 weeks | Year in practice: active days over the last 52 weeks |
+| 12 | Late Session | 19,250 | 3,250 | 23 weeks | 8 weeks | Gold badge ring |
+| 13 | Worn Tip | 22,800 | 3,550 | 27 weeks | 9 weeks | (with the update that opens it) |
+| 14 | Long Haul | 26,650 | 3,850 | 31 weeks | 11 weeks | |
+| 15 | Closing Time | 30,800 | 4,150 | 36 weeks | 12 weeks | |
+| 16 | Fixture | 35,250 | 4,450 | 41 weeks | 14 weeks | |
+| 17 | Key Holder | 40,000 | 4,750 | 47 weeks | 16 weeks | |
+| 18 | Devoted | 45,050 | 5,050 | 53 weeks | 18 weeks | |
+| 19 | Marathon | 50,400 | 5,350 | 59 weeks | 20 weeks | |
+| 20 | Part of the Furniture | 56,050 | 5,650 | 66 weeks | 22 weeks | |
+
+What each stage brings:
+- **Practice calendar** and **Year in practice:** a grid in the sheet, one square per day (`12 dp`, `2 dp` apart, weeks as columns, Monday at the top), `PrimaryCyan` on an active day and `SurfaceHigh` otherwise, with *"Active on 18 of the last 84 days"* above it. The 52-week grid scrolls sideways inside its own row, newest week at the end and in view.
+- **Last-session recap:** one line in the sheet, *"Last session: 32 shots · 3 racks · 1 drill set · 14 Nov"*. A session ends after 2 hours without a counted shot, the same boundary as the rating's change line (§9.H).
+- **Best set per drill:** in the practice log, each drill's best saved set (*"Best: 9 of 10, 12 Nov"*). It shows scores the player logged, and earns nothing.
+- **Month in review:** a block in the sheet, *"This month: 14 active days · 412 shots · 9 racks · 6 drill sets"* and under it *"Last month: 10 days · 300 shots · 5 racks · 4 drill sets"*. It compares the player only with themselves.
+- **Table looks:** the cloth colour of the drawn table on `Plan`, the fullscreen table and the cue-ball panels; diagrams in Learn and the photo screens keep their colours. It changes nothing else: not the surface settings, not the physics. The player picks one in the sheet's *Table look* rows. A colour ships only if every ball, the black 8 on charcoal and the blue 2 on blue included, stays easy to tell apart by its colour, number and outline at `1.0x` zoom; a colour that fails is left out, not tuned for each ball.
+- **Badge rings:** the stage badge's ring turns `BadgeSilver` at Stage 10 and `BadgeGold` at Stage 12. They are decoration only, never a status.
+
+**The `Practice stages` sheet.** A `ModalBottomSheet` opened from the practice stage card. It opens partly expanded (about 60 % of the height) and can be dragged to full height; on a wide screen it is at most `640 dp` wide and centred. It closes by dragging down, a tap outside, Back or **Done**. The content is one `LazyColumn`:
+1. The shared sheet header (*"Practice stages"*, **Done**) and the header divider.
+2. *"Stages show how much you practise and track with Runout. They don't measure skill: your Runout Rating does that."* (`bodyMedium`).
+3. **How you earn XP** (`titleSmall`): one `56 dp` two-line row per source that can be earned in this version. Line 1: the source and its XP (*"Record a shot · 10 XP"*). Line 2 (`bodySmall`, `TextSecondary`): the detail (*"Made or missed, the same"*) and today's count against its limit (*"Today 22 of 50"*). A full source shows a check icon and *"Full for today"*. Under the rows: *"Each kind of XP has a daily limit, so steady practice counts most. Limits never change your stats or rating."* (`bodySmall`, `TextSecondary`), then the milestones, each with a check icon once reached.
+4. Stage 2 and on: the **Practice calendar** (Year in practice from Stage 11). Stage 4 and on: the **Last-session recap**. Stage 8 and on: the **Month in review**.
+5. **Stages** (`titleSmall`): one `56 dp` row per open stage, `16 dp`-inset dividers between them. A `32 dp` badge, line 1 *"Stage 5 · Regular"*, line 2 *"2,800 XP · New: grey cloth"*. A reached stage ends with a check icon and *"Reached 12 Nov"*. The current stage sits on `SurfaceMid` and ends with *"You are here"*. A stage not yet reached keeps `TextSecondary` for line 2 and shows nothing at the end. After the last open stage: *"More stages come with updates. XP past Stage 12 is kept."* (`bodySmall`, `TextSecondary`).
+6. **Table look** (Stage 3 and on): `48 dp` radio rows, *Green* (the standard cloth, always there) and each cloth reached, with a `24 dp` swatch at the start of each row. Cloths not yet reached are listed below them as disabled rows reading *"Camel · Stage 7"*.
+
+The card's **How to earn XP** opens the sheet scrolled to item 3; a tap on the card opens it scrolled to the current stage.
+
+**What this version builds.** The *Table look* rows (item 6) and *Best set per drill* are not built yet, so the sheet leaves the rows out, and the stage list, the stage's *New at Stage N* line and the sheet name only the stage news that exists (the calendar, recap, month in review, year in practice and the two badge rings). The cloth stages (3, 5, 7 and 9) and Stage 6 show their XP alone until those parts ship. Under the one-time rewards a small label, *One-time rewards*, stands in for a title. *Today's XP is full* shows when the 1,000 cap is reached, or when shots are at their limit and every other source that earned today is full too. The *Last session* line counts the finished racks inside the session and the drill sets saved that day; the *Month in review* lines count shots, finished racks and drill sets in each calendar month, and the days from the XP log. The stage the app has recorded, when, and whether the sheet was opened since are kept beside the other preferences (not in the XP log), so a stage is said once and the *New at Stage N* line ends after 7 days or once the sheet is opened.
+
+**Reaching a stage.** The stage is worked out again whenever something that earns XP is saved. When it goes up, a snackbar says *"Stage 5 reached: Regular"* with the action **See** (opens My Stats), once per stage, on whatever screen the player is on. When the same action records a shot, the two messages are joined: *"Shot recorded · Stage 5 reached"*. When the stats unlock on the same shot, the unlock snackbar is shown too, in the order the two results arrive (the unlock is worked out a moment after the shot is saved). No dialog, sound or full-screen celebration: play is never interrupted. No XP figure appears on `Plan` after a shot; the Today line on the card carries it.
+
+**Simple and Pro.** Stages, XP, limits and the sheet are the same in both modes. Pro adds the *This week* line on the card and, at the end of the sheet's *How you earn XP*, an *All time* line per source (*"All time: 412 shots · 4,120 XP"*).
+
+**Tokens.** `BadgeSilver` `#CBD5E1` and `BadgeGold` `#FCD34D`, used only for the badge ring (each over 3:1 against `SurfaceMid`). They never mark a state, and gold is never used where `WarningAmber` means *medium* or *paused*. Cloth colours: Green is the table's standard cloth; Blue `#1D4E89`, Grey `#4B5563`, Camel `#A0784A`, Charcoal `#2B3036`, each with its cushion shade worked out as the standard cloth's is, and each subject to the ball check above.
+
+**Accessibility.**
+- The practice stage card is one merged node with the role of a button: *"Practice stage 4 of 12, Back Again. 2,390 of 2,800 XP, 410 to stage 5. Today 180 XP. Double-tap for all stages."* The badge and the bar are decorative inside it. **How to earn XP** is a separate node.
+- The rating card is one merged node with the role of a button: *"Runout Rating, 561.4, plus or minus 93, early estimate. Runout's own measure, from your recorded shots. Double-tap for details."* Locked: *"Runout Rating, unlocks with your stats at 20 shots, 12 of 20. Double-tap for details."*
+- In the sheet, each source row is one node (*"Record a shot, 10 XP, made or missed the same. Today 22 of 50."*); each stage row is one node ending *"reached 12 November"*, *"you are here"* or *"not reached"*; the calendar is one node reading its sentence (*"Active on 18 of the last 84 days"*); the *Table look* rows are radio buttons.
+- The stage snackbar is announced once. The bar filling is not announced.
+
+**Narrow screens and large text.** Nothing is cut off or scrolls sideways at `320 dp` or at a font scale of 2, except the 52-week grid inside its own row. On the stage card, when **How to earn XP** and the chevron do not fit on one line, the button takes the full width and the chevron moves to the title row's end. The stage name wraps to two lines. On the rating card, the state pill wraps under the figure when the row is too narrow; the figure itself never wraps.
+
+**What each part needs.** Everything is worked out on the phone; nothing is sent anywhere.
+
+| Part | Data | There today? |
+|---|---|---|
+| XP from shots, updates, miss reasons | Every stored shot, grouped by local day: its time, outcome, update source and miss reason | Yes, except *cue ball placed* |
+| XP from racks | A rack id on each shot and how the rack ended (`Rack complete`, a foul, or left) | No |
+| XP from drill sets | The practice log with a real date | Partly: the date is not stored yet |
+| XP from tables and notes | Saved tables (time created) and table notes (time saved) | Yes |
+| XP from photo scans, scorekeeper, lessons, calibrations | An on-device activity log: the kind of action and its time, nothing else | No |
+| Stage and XP total | A running total and its per-day log of what was counted (date, source, XP), stored on the phone | Kept by `Delete my shot history`; cleared only with the app's data |
+| Table look | One setting, the chosen cloth colour | No |
+| Unlock state and the rating | §9.H, What it needs | Partly |
+
+**Before it ships.** These fixes come first, because stages and the rating would otherwise reward, or be fooled by, the data's known gaps:
+- **Done without moving the cue ball.** An update records the cue ball's rest whether or not the player moved it, so pressing Done at once reads as *"stopped exactly where planned"*. Each new shot stores whether the cue ball was placed (moved more than 5 mm from where the update started it, or taken from a photo). Older shots read as *unknown*: they earn the shot's XP and the photo bonus where it applies, but not the by-hand bonus, and never count as placed.
+- **The practice log's date and count.** A set saved today stores the word *"Today"* instead of a date, and the made counter starts at the drill's pass mark, so saving without touching it records a pass. The log stores the real date and the counter starts at 0. Until then, drill sets earn no XP and drill bests are not shown.
+- **Counting the shots the fit used.** The stats gate counts every record with an outcome, so it can say *"Needs 20 shots (you have 23)"* when some shots no longer rebuild. The unlock and the milestones count the shots the fit used.
+- **Rack id** on each new shot, set when a plan starts on a new table and kept across **Done**.
+- **Activity log** for photo scans, scorekeeper racks, lessons and calibrations. Until it exists, those sources are not offered in the sheet and earn nothing.
+- **Privacy policy.** The activity log, the rating history (§9.H), the XP total with its per-day log, and the cloth setting are listed in the [privacy policy](legal/privacy-policy.md) before they are stored. The activity log and rating history are deleted by `Delete my shot history`; the XP total is kept, and goes with the app's data.
 
 ### F. `Defaults` (pushed route)
 
@@ -806,7 +1575,8 @@ Opened from the side menu (`Settings & Help`, above `Replay Welcome Tour`). A pl
 - **Plan length:** a segmented choice `1 · 2 · 3 · 5 · Full rack`, each segment at least 48 dp high, `Full rack` on a wider segment so it does not clip at 384 dp. It sets the starting plan length; unset, the skill level picks `2-Ball` for beginners and `3-Ball` otherwise. The `Shot Options` sheet still changes it for the current session only.
 - **Next button:** two radio rows, `Preview the plan` and `Record what I played`.
 - **Show run-out chance** and **Show safety success:** switch rows (title and switch on one 48 dp toggleable line, explanation below), both on by default.
-- **Use my stats in plans:** a switch row, off by default and disabled with *"Record 20 shots to use this"* until the player's aim can be fitted. With 20 or more readable shots, opening `Defaults` works the fit out (in Simple and Pro alike) and the row reads *"Working out your accuracy…"*, disabled, until it lands; on, it reads *"Using your aim from N shots"*, and it can always be turned off. **Speed advice:** a switch row, on by default.
+- **Use my stats in plans:** a switch row, off by default and disabled until the player's stats are unlocked, reading *"Unlock your stats to use this: 12 of 20 shots"* with a **How to unlock** text button (`48 dp`) that opens the `Unlock your stats` sheet (§9.B, Plan at a Glance, Unlocking your stats). It decides which profile chooses the plan's shots; the figures always show the level, with the player's own as a second series. Once unlocked, opening `Defaults` works the fit out (in Simple and Pro alike) and the row reads *"Working out your accuracy…"*, disabled, until it lands; on, it reads *"Using your aim from N shots"*, and it can always be turned off. **Speed advice:** a switch row, on by default.
+- **Units:** a two-segment choice, `Imperial · Metric`, each segment at least 48 dp high; Imperial is the default. It changes every length and speed the app shows (§8, Units).
 - **Your shot history:** an outlined button `Delete my shot history …` opens the dialog *"Delete all recorded shots and table notes?"* (`Delete` / `Keep`); the confirmation reads *"Shot history deleted"*.
 
 ### G. `Scorekeeper & Shot Clock` (pushed route)
@@ -872,11 +1642,159 @@ A tap outside does not close this dialog, and Back does the same as **Undo foul*
 
 **Accessibility.** Each column's label and count form one merged node, which is a polite live region: *"Player 1, 2 fouls in a row, warned"* (*"Player 1, 0 fouls in a row"* after **Legal shot**). The content descriptions are *"Foul by Player 1"* and *"Legal shot by Player 1, clears their fouls"*; a disabled button is read as disabled. The system announces each dialog with its title.
 
+### H. `Runout Rating` (pushed route)
+
+The Runout Rating puts a number on how steady the player's potting is, worked out from their own recorded shots. It has its own page, opened from the Runout Rating card on `My Stats & Training` (§9.E) and from nowhere else. Back and `← Back` return to My Stats; the bottom bar stays hidden. The rating unlocks with the player's stats at 20 shots (§9.E, Unlocking Your Stats and the Rating) and shows how certain it is until it settles.
+
+**What it may and may not say.** The rating is Runout's own measure, on Runout's own scale, from solo practice shots. Every screen that shows the number shows the name *Runout Rating* with it, and the page always carries the own-measure line and the footer below.
+- **Never:** another rating system's or league's name, logo, colours, scale or terms; any comparison, equivalence or conversion (*"about a … in league …"*, *"like …"*, a conversion table); *official*, *certified*, *verified*, *approved*, *accurate*, *precise*, *average* (500 is a starting point, not an average of players), *handicap*.
+- **Always:** the number with its name, the ± while it is not settled, the state word, and *estimate* rather than a claim of accuracy.
+- **No share or export** of the rating in this version.
+- **The name** is written *Runout Rating*. A trademark sign is not shown until the name has been cleared; `™` may follow it once it has, and `®` only after registration.
+
+```
++-----------------------------------+
+| <-  Runout Rating                 |
+|                                   |
+| +-------------------------------+ |
+| | Runout Rating                 | |
+| | 561.4  ± 93   [Early estimate]| |
+| | Based on 23 recorded shots.   | |
+| | ^ +12.6 since your last session |
+| |                               | |
+| | Worked out on this phone from | |
+| | the shots you have recorded.  | |
+| | It is Runout's own measure,   | |
+| | not a league or tournament    | |
+| | rating.                       | |
+| +-------------------------------+ |
+|  0 ------------[==|==]---- 999.9  |
+|              (24 dp)              |
+| How sure is this?                 |
+|  (*) Early  ( ) Provisional       |
+|  ( ) Settled                      |
+|  Likely range 468 to 654          |
+|  32 of 50 shots · 6 of 15 cuts (i)|
+|  [============---------]          |
+|              (24 dp)              |
+| Your rating over time             |
+|  [line, ± band, one dot a session]|
+|  Show as list                     |
+|              (24 dp)              |
+| What it measures                  |
+|  Potting, for now. Cue-ball       |
+|  control joins it later.          |
+|              (24 dp)              |
+| > How it's worked out             |
+|              (24 dp)              |
+| Runout's rating is separate from  |
+| the ratings and handicaps ...     |
++-----------------------------------+
+```
+
+**The scale.**
+- **Figure:** `R = 500 + 200 · log2(0.0021 rad / σ)`, where `σ` is the player's fitted cue-line spread (the aim error of `AimErrorFit`, at the reference stroke speed of 2 m/s). It is clamped to `0.0`–`999.9` and shown with **one decimal** (*"561.4"*). Every halving of the spread adds 200.
+- **Anchors:** 250, 500 and 632 are where Runout's starting profiles for `New to Pool`, `Casual / League` and `Advanced / Competitive` sit. They are Runout's own assumptions before it knows the player, not measured averages of anyone.
+- **±:** half the width of the fit's 90 % range on this scale, as a whole number (*"± 93"*). The **likely range** uses the range's own two ends, which can sit unevenly around the figure, as whole numbers (*"Likely range 468 to 654"*).
+- **Newer shots count more:** each shot's weight halves every 150 newer shots, over the 300 most recent shots, and the range is worked out from the weighted shots.
+- **What goes in:** made and missed shots, each on its own table's pockets and cloth, against the planner's make chance for that shot. Fouls do not enter it. Skipped shots (*Skip, don't record*) leave nothing to count.
+- **Sessions:** a session ends after 2 hours without a recorded shot. The change line compares the rating with what it was before the latest session (worked out by fitting without that session's shots), so nothing extra is stored for it.
+
+**The hero card** (`SurfaceLow`, `14 dp` corners, `1 dp` `SurfaceHigh` border, `16 dp` padding):
+
+| Part | Rule |
+|---|---|
+| Label | *"Runout Rating"* (`titleSmall`, `TextSecondary`). |
+| Figure row | The rating (`headlineLarge`, 32 sp, SemiBold, `TextPrimary`, tabular figures), `8 dp`, *"± 93"* (`titleMedium`, `TextPrimary`; left out when settled), `8 dp`, the state pill (*Early estimate*, *Provisional* or *Settled*: `labelMedium`, `TextPrimary` on `SurfaceHigh`, `24 dp` high). A stale rating adds a second pill, *"From July"*. The state is always a word, never a colour alone. |
+| Count line | *"Based on 23 recorded shots."* (`bodySmall`, `TextSecondary`). |
+| Change line | After the first session: *"+12.6 since your last session"*, *"−4.1 since your last session"* or *"No change since your last session"* (a change under 0.05), with a `16 dp` up or down arrow before it (none for no change). `bodySmall`, `TextPrimary`: green and red are kept for the make tiers, so they do not mark a rise or a fall. Hidden before a second session and in the session after a recalculation. |
+| Own-measure line | `12 dp` below: *"Worked out on this phone from the shots you have recorded. It is Runout's own measure, not a league or tournament rating."* (`bodySmall`, `TextSecondary`). Always shown. |
+
+**The scale bar.** Directly under the card, full width, `48 dp` high: a `4 dp` `SurfaceHigh` track from *"0"* to *"999.9"* (`labelSmall`, `TextSecondary`, at the ends), the likely range as a `12 dp` high `PrimaryCyan` band at 32 %, and the figure as a `PrimaryCyan` marker (`12 dp` circle with a `2 dp` `Background` outline). Settled ratings draw the band too. Pro adds three ticks under the track at 250, 500 and 632, labelled *"New to Pool start"*, *"Casual / League start"*, *"Advanced / Competitive start"* (`labelSmall`, `TextSecondary`), the labels stacking on two lines when they would touch. Simple has no ticks; the *How it's worked out* text names the 500 anchor in words.
+
+**How sure is this?** (`titleMedium` section header). A row of three steps, *Early*, *Provisional* and *Settled*, each a `16 dp` circle and its word (`labelMedium`): a reached step is a filled `PrimaryCyan` circle with a check, the current one is a filled circle with its word in SemiBold, and a later one is an outlined `SurfaceHigh` circle. The steps wrap onto a second line when they do not fit. Under them, the likely range (*"Likely range 468 to 654"*, `bodyMedium`, `TextPrimary`), then the state's text and, until settled, progress toward the next step: one line (*"32 of 50 shots · 6 of 15 cuts"*) and a `4 dp` `LinearProgressIndicator` for the less complete part. The `ⓘ` after the cuts (`48 dp` target) opens *"Cut of half-ball or thinner"*: *"A cut of about 22° or more, where the cue ball hits half the object ball or less."*
+
+| State | Text (`bodySmall`, `TextPrimary`) |
+|---|---|
+| Early estimate | *"Early estimate: your rating can still move a lot. At 50 shots, including 15 cuts of half-ball or thinner, Runout can tell neighbouring skill levels apart."* |
+| Provisional | *"Provisional: the range is narrowing. It settles at 100 shots, including 30 cuts of half-ball or thinner."* |
+| Settled | *"Settled: new shots still move it, a little at a time."* |
+| Counts met, range too wide | *"A few more shots: your shots so far vary more than usual."* |
+| Cuts check fails | *"Your cuts are weaker than your straight pots, so the rating stays provisional. Some half-ball and thinner cuts will help."* When the cuts drop more often than expected: *"Your cuts drop more often than your straight pots suggest, so the rating stays provisional. More cuts will settle it."* |
+| Range end at the edge of what Runout can measure | *"Your shots are at the edge of what Runout can measure yet. More shots will narrow the range."* |
+
+**The cuts check.** Among the shots counted, the cuts of half-ball or thinner must drop about as often as the fitted spread expects: the expected count must lie inside the 90 % Wilson range of the made count. When it does not, the rating stays provisional and the text above says so in words, not as a second number.
+
+**Your rating over time** (`titleMedium`). A line chart, full width, `160 dp` high: one point per session (its end), the line `2 dp` `PrimaryCyan`, each point a `6 dp` dot and the latest an `8 dp` dot labelled with its value (`labelMedium`, `TextPrimary`), the likely range as a band of `PrimaryCyan` at 16 % behind the line. Three horizontal grid lines (`SurfaceHigh`, `1 dp`) labelled on the left (`labelSmall`, `TextSecondary`); the vertical span is at least 200 so a small move does not look like a leap. Dates under the first and last points (*"2 Sep"*, *"28 Nov"*). The latest 24 sessions are drawn; older ones are in the list. A recalculation (below) is a dashed vertical `TextSecondary` line labelled *"Recalculated"*. The chart is not interactive. Under it, the text button **Show as list** (`48 dp`) swaps the chart for a list of sessions, newest first, one line each: *"28 Nov · 561.4 · 62 shots"* (Pro: *"28 Nov · 561.4 ± 62 · 62 shots"*); the button then reads **Show as chart**. Before a second session the section reads *"Your history starts after your next session."*
+
+**What it measures** (`titleMedium`, then `bodyMedium`):
+- Until shots record where the cue ball was placed: *"Right now your rating measures potting: how straight you send the cue ball, allowing for how hard each shot was. Cue-ball control joins it in a later update."*
+- Once they do: the first sentence, then *"Cue-ball control joins it once Runout has 40 made shots where you placed the cue ball where it stopped, or took a photo: 12 of 40."*
+- When cue-ball control has joined: *"Your rating measures potting and cue-ball control: how straight you send the cue ball, and how close it stops to where the plan wanted it."*
+- In every case: *"The scale stays the same as more is measured."*
+- Cue-ball control does not enter the rating in this version, so the third case is not shown yet.
+
+**How it's worked out.** A collapsed accordion (`48 dp` header, *"How it's worked out"*, chevron), the same in both modes, with Pro's lines added at the end:
+- *"Every shot you record had a chance to drop that depends on how straight you send the cue ball."*
+- *"Runout finds the steadiness that best explains your makes and misses, allowing for how hard each shot was. Missing a hard shot costs less than missing an easy one."*
+- *"Twice as steady adds 200 to your rating. 500 is the accuracy Runout assumes for Casual / League players before it knows you. It is not an average of players."*
+- *"Newer shots count more: a shot from 150 shots ago counts half as much."*
+- *"Made and missed shots count alike, so leaving out a miss makes the rating less true, not higher."*
+- **Pro adds:** *"Your cue-line spread: 0.103° (90 % range 0.086°–0.126°) at 2 m/s"*; *"62 shots used (worth about 55, with newer shots counting more) · 18 cuts of half-ball or thinner"*; *"Cuts check: 11 made where 12.4 were expected"*; *"Scale: 500 + 200 × log₂(0.120° ÷ your spread)"*; *"Closest starting profile: Casual / League"* (by the anchors' midpoints, 375 and 566); and, once skipped shots are counted, *"Skipped without recording: 3 shots"*.
+
+**Footer.** Always shown, `24 dp` under the last section, `bodySmall`, `TextSecondary`: *"Runout's rating is separate from the ratings and handicaps that leagues and tournaments use, and can't be compared with them. It isn't affiliated with or endorsed by any rating organisation."*
+
+**Locked page** (fewer than 20 shots the fit used). The hero card keeps its label and own-measure line; in place of the figure, a `24 dp` lock icon and *"Unlocks with your stats at 20 recorded shots"* (`titleMedium`), *"12 of 20 shots · about 2 full racks with Played"* (`bodySmall`) and a `4 dp` progress bar, then *"Made and missed shots both count. Record them with Played on the Plan screen."* (`bodySmall`, `TextSecondary`). When `Defaults` → *Next button* is *Preview the plan*, the text button **Turn on Played** (`48 dp`) switches it and shows the snackbar *"Played is on"*. The scale bar, *How sure is this?*, the history and *What it measures* are hidden; *How it's worked out* and the footer stay.
+
+**Ageing and recalculation.**
+
+| Case | Rule | Shown |
+|---|---|---|
+| Stale | The newest counted shot is more than 90 days old | The pill *"From July"* (the month, with the year when it is not this year) on the card and the hero; under the count line: *"Your newest counted shot is from 14 July. Record shots to bring it up to date."* |
+| Provisional again | More than 365 days old, until 20 new shots | The state pill reads *Provisional*, the ± returns, and *How sure is this?* reads *"Last played over a year ago: provisional again until you record 20 new shots (3 of 20)."* |
+| Recalculated | Runout's physics changed since the rating was last shown | Once, a banner card at the top of the page (`SurfaceMid`, info icon, close button with a `48 dp` target): *"Recalculated with improved physics. This change isn't progress or a slip: your shots were scored again."* The change line is hidden for that session, and the history marks the point. |
+
+**Simple and Pro.**
+
+| Part | Simple | Pro |
+|---|---|---|
+| Hero card | Figure, ±, state, count line, change line, own-measure line | The same |
+| Scale bar | Track, band, marker | Adds the three starting-profile ticks |
+| How sure is this? | Steps, likely range, state text, progress | The same |
+| History | Chart; list without ± | Chart; list with ± |
+| How it's worked out | Five sentences | Adds the fitted spread, the shots used, the cuts check, the formula, the closest starting profile and skipped shots |
+| Footer | Always | Always |
+
+**Accessibility.**
+- The hero card is one merged node: *"Runout Rating, 561.4, plus or minus 93, early estimate. Based on 23 recorded shots. Up 12.6 since your last session. Worked out on this phone from the shots you have recorded. It is Runout's own measure, not a league or tournament rating."* The arrows and pills are read as their words.
+- The scale bar is one node: *"Scale from 0 to 999.9. Your rating 561.4, likely between 468 and 654."* (Pro adds *"Starting profiles: New to Pool 250, Casual / League 500, Advanced / Competitive 632."*)
+- The steps of *How sure is this?* are one node: *"Early estimate, step 1 of 3. Likely range 468 to 654. 32 of 50 shots, 6 of 15 cuts of half-ball or thinner."* followed by the state text.
+- The chart is one node with a summary: *"Your rating over time: 8 sessions, from 512.3 on 2 September to 561.4 on 28 November."* **Show as list** gives every value as text.
+- The recalculation banner is announced once when the page opens.
+- Contrast: every figure and line is `TextPrimary` or `TextSecondary` on `SurfaceLow` or `Background` (each 6.4:1 or more); the marker and the history line are `PrimaryCyan` (about 8:1 on `Background`); the band is decorative, and the range is always in words as well.
+
+**Narrow screens and large text.** Nothing is cut off or scrolls sideways at `320 dp` or a font scale of 2. In the hero card the figure stays on one line; the ± and the pill wrap under it when they do not fit, the pill last. The scale bar's end labels move above the track when the band would reach them. The three steps wrap. On a wide screen the page content is at most `640 dp` wide and centred.
+
+**What it needs.** All on the phone, from the stored shots.
+
+| Part | Data | There today? |
+|---|---|---|
+| Figure, ±, range | The aim fit (`AimErrorFit`) over the 300 most recent shots, weighted by recency, with its 90 % range and edge flags | The fit and range exist; the weights do not |
+| States | Shots the fit used; cuts of half-ball or thinner among them; the cuts check | The counts can be worked out (`ShotClassifier`); the check is new |
+| Change line | The fit without the latest session | Can be worked out |
+| Stale, provisional again | The time of the newest counted shot | Yes |
+| Recalculated | The physics version the last shown rating used | No |
+| History | One snapshot per session: its end time, the rating, the ±, the shots used and the physics version, stored on the phone and deleted with the shot history | No |
+| Cue-ball control | Whether the cue ball was placed, and the planned position chance, on each shot (§9.E, Before it ships) | No |
+| Skipped shots (Pro) | A count of *Skip, don't record* taps, with nothing else kept | No |
+
+Working the fit out again after every shot must not slow `Played ›` or the plan: it runs off the main thread, as the stats do today, and the prepared shots are kept between fits so each new shot costs one shot's work, not 300.
+
 ## 10. UX Acceptance Checklist
 
 The core shell, edge-to-edge layout, real photo entry, `Simple` / `Pro` planner disclosure, welcome tour, and secondary screens described above are implemented in `composeApp/`. Every UI change must satisfy the 14 checks below:
 1. Content renders cleanly below status bar, camera cutouts, and above gesture bar (`WindowInsets.safeDrawing`).
-2. `Plan` shows both the Pool Table canvas and #1 Shot Recommendation without scrolling on `360 × 800 dp` phones.
+2. `Plan` shows the `Plan at a glance` card, the Pool Table canvas and the step bar (the #1 shot with its `Make` and `Position`) without scrolling on `360 × 800 dp` phones.
 3. Every interactive control meets `>= 48 × 48 dp` touch target with `>= 8 dp` gap.
 4. Spatial hierarchy follows `24 dp` section gap vs. `8 dp` header-to-content gap (`3:1` Gestalt ratio).
 5. Zero unnecessary `HorizontalDivider` lines between bordered cards or directly under headers.
@@ -884,7 +1802,7 @@ The core shell, edge-to-edge layout, real photo entry, `Simple` / `Pro` planner 
 7. Simple Mode cards show **<= 3 primary metrics** with plain-English wording (no unexplained `μr`, `ec`, `EV`, `φ`).
 8. All `ⓘ` tooltips open on tap (`TooltipBox`), dismiss on outside tap, and stay under ~25 words.
 9. Real `Take Photo` and `Import from Gallery` are reachable within **1 tap** from `Home` and `Plan`.
-10. Photo Step 3 + `Plan` obey `PlanningReadinessValidator` (pause when `#8`/`#9`/`#10`/`#0` missing or 8-Ball group unset).
+10. Photo Step 3 + `Plan` obey `PlanningReadinessValidator` (pause when `#8`/`#9`/`#10`/`#0` missing or 8-Ball group unset; block when the cue ball or the chosen game's winning ball is there twice).
 11. `Reset Rack` or discarding unsaved work requires confirmation (and/or Undo) and never fires accidentally.
 12. All `commonMain` Compose primitives compile for both Android and iOS targets cleanly.
 13. Every `−` / `+` stepper and every slider uses the shared `RunoutStepper` / `RunoutSlider` (§8): buttons without a step value, and a value magnifier above the thumb while dragging.
@@ -1030,7 +1948,7 @@ With the system's animations turned off (Android `animator_duration_scale = 0`, 
 | +-----------------------------------+ |
 | |        HERO POOL TABLE            | |
 | +-----------------------------------+ |
-|  ⟳ Re-planning…        [Reset Defaults]|  <- hint row (36 dp): the phrase replaces the hint
+|  ⟳ Re-planning…                        |  <- hint row (36 dp): the phrase replaces the hint
 | [<Prev]  Shot 1 · balls 1–3  [Next>]  |
 |   Make 82% Easy • Position 74% Med    |
 |   Run-out chance  ⟳ Re-planning…      |  <- label kept, figure replaced or dimmed

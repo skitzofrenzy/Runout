@@ -480,7 +480,7 @@ object RulesRepository {
             officialSourceTitle = WPA_SOURCE_TITLE,
             officialSourceUrl = WPA_SOURCE_URL,
             lastCheckedDate = FOULS_CHECKED,
-            exampleScenario = "As you lean in, your sleeve nudges the 9 a few millimetres. Under WPA rules it is a foul even though you did not mean it, and your opponent takes ball in hand.",
+            exampleScenario = "As you lean in, your sleeve nudges the 9 a fraction of an inch. Under WPA rules it is a foul even though you did not mean it, and your opponent takes ball in hand.",
         ),
         RuleEntry(
             id = "pool-foul-double-hit",
