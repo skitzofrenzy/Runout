@@ -22,9 +22,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.runout.app.planning.ChoiceDemand
 import com.runout.app.planning.PlanFigures
 import com.runout.app.profile.StatsUnlock
 import com.runout.engine.model.BallSetProfile
@@ -62,8 +66,12 @@ internal const val PLAN_BREAKDOWN_DONE_TAG: String = "plan-breakdown-done"
 /** The tag of the row of the shot with the ball whose id is [ballId] (its number, unless two balls share one). */
 internal fun planBreakdownRowTag(ballId: Int): String = "plan-breakdown-row-$ballId"
 
+/** The tag of the *Other shots* row of the ball with id [ballId] into the pocket named [pocketName]. */
+internal fun otherShotRowTag(ballId: Int, pocketName: String): String = "other-shot-row-$ballId-$pocketName"
+
 /**
  * What the breakdown shows: the plan on screen and its figures. [figures] holds the window's steps, which are the rows.
+ * [shotChoice] is what the *Other shots* block at the end of the shot on the table needs; without it the block is left out.
  */
 internal data class PlanBreakdownState(
     val plan: RollingPlanState,
@@ -74,6 +82,7 @@ internal data class PlanBreakdownState(
     val levelProfile: PlayerProfile,
     val youProfile: PlayerProfile?,
     val ballSet: BallSetProfile,
+    val shotChoice: ShotChoiceUi? = null,
 )
 
 /**
@@ -349,7 +358,7 @@ private fun ShotRow(
             RowChevron(up = isOpen)
         }
         if (isOpen) {
-            ExpandedRow(state, step, levelStep, youStep, notWorking)
+            ExpandedRow(state, step, levelStep, youStep, notWorking, onTable)
         }
     }
 }
@@ -383,6 +392,7 @@ private fun ExpandedRow(
     levelStep: SeriesStep?,
     youStep: SeriesStep?,
     notWorking: Boolean,
+    onTable: Boolean,
 ) {
     val ctx = PlanBreakdownWording.Context(
         simple = state.simple,
@@ -408,6 +418,8 @@ private fun ExpandedRow(
                 color = RunoutColors.WarningAmber,
             )
             Text(text = wording.body, style = MaterialTheme.typography.bodySmall, color = RunoutColors.TextSecondary)
+            // A shot that does not work as set is the one to move away from.
+            if (onTable) OtherShots(state)
             return@Column
         }
         Text(text = "Shot", style = MaterialTheme.typography.titleSmall, color = RunoutColors.TextPrimary)
@@ -423,6 +435,57 @@ private fun ExpandedRow(
         } else {
             PlanBreakdownWording.positionLines(step, ctx).forEach { LineRow(it) }
         }
+        // Later shots depend on the one on the table, so only its row offers another choice.
+        if (onTable) OtherShots(state)
+    }
+}
+
+/** The most shots the *Other shots* block lists. */
+private const val OTHER_SHOTS_MAX_ROWS: Int = ChoiceDemand.ALL_ROWS
+
+/**
+ * *Other shots*: the makable legal shots into any pocket, sorted by the planner's score, with the planner's own choice marked
+ * and the shot on the table selected. Choosing one plays it instead of the shot on the table (the breakdown stays open).
+ * The planner works the figures out while the block is showing.
+ */
+@Composable
+private fun OtherShots(state: PlanBreakdownState) {
+    val ui = state.shotChoice ?: return
+    val latestUi by rememberUpdatedState(ui)
+    DisposableEffect(Unit) {
+        latestUi.onOtherShotsShown(true)
+        onDispose { latestUi.onOtherShotsShown(false) }
+    }
+    val shots = ui.choices.rows(ChoiceDemand.All, OTHER_SHOTS_MAX_ROWS)
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    Text(text = ShotChoiceWording.OTHER_SHOTS, style = MaterialTheme.typography.titleSmall, color = RunoutColors.TextPrimary)
+    if (shots.rows.isEmpty() && !shots.workingOut) {
+        Text(
+            text = ShotChoiceWording.NO_OTHER_SHOTS,
+            style = MaterialTheme.typography.bodySmall,
+            color = RunoutColors.TextSecondary,
+        )
+    }
+    for (shot in shots.rows) {
+        key(shot.key) {
+            ShotChoiceRow(
+                choice = shot,
+                selected = shot.isOnTable,
+                showPocket = true,
+                pro = !state.simple,
+                ballSet = state.ballSet,
+                tag = otherShotRowTag(shot.ballId, shot.pocketId.name),
+                onClick = { ui.onChoose(shot) },
+                horizontalPadding = 0.dp,
+            )
+        }
+    }
+    if (shots.workingOut) {
+        Text(
+            text = PlanGlanceWording.WORKING_IT_OUT,
+            style = MaterialTheme.typography.bodySmall,
+            color = RunoutColors.TextSecondary,
+        )
     }
 }
 

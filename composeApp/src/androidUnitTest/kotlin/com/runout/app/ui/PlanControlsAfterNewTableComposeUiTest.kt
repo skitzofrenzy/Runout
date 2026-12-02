@@ -75,9 +75,9 @@ class PlanControlsAfterNewTableComposeUiTest {
      * Opens fullscreen once the starting table is planned, then loads the 10-ball starting layout from its Game button
      * and waits until that layout is planned.
      */
-    private fun fullscreenWithTheTenBallLayoutPlanned() {
+    private fun fullscreenWithTheTenBallLayoutPlanned(preferences: SavedSetupPreferences = prefs) {
         composeRule.setContent {
-            AppContent(setupStore = ControlsSetupStore(prefs), runoutStorage = RunoutStorage.inMemory())
+            AppContent(setupStore = ControlsSetupStore(preferences), runoutStorage = RunoutStorage.inMemory())
         }
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("Plan").onFirst().performClick()
@@ -122,7 +122,8 @@ class PlanControlsAfterNewTableComposeUiTest {
             .flatMap { MultiShotPlanner.playablePocketsForTarget(layout, it) }
             .first { it != plannerPocket }
 
-        fullscreenWithTheTenBallLayoutPlanned()
+        // The pocket chips are Pro's: Simple chooses a pocket by tapping it on the table.
+        fullscreenWithTheTenBallLayoutPlanned(prefs.copy(displayMode = AppDisplayMode.PRO))
 
         composeRule.onNode(hasText(otherPocket.chipLabel()) and hasClickAction()).performClick()
 

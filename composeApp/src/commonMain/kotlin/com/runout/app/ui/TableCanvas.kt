@@ -450,7 +450,7 @@ fun PoolTableCanvas(
     focusedStepIndex: Int? = null,
     isDraggingBall: Boolean = false,
     availablePockets: List<PocketId> = emptyList(),
-    onSelectPocket: ((PocketId) -> Unit)? = null,
+    onSelectPocket: ((pocket: PocketId, anchor: Offset) -> Unit)? = null,
     onTapCueBall: (() -> Unit)? = null,
     highlightCueBall: Boolean = false,
     showHeatZone: Boolean = false,
@@ -853,7 +853,15 @@ fun PoolTableCanvas(
                         waypointSelection = PathWaypointSelection(wps, waypointHit.first)
                         handledTap = true
                     } else if (pocketHit != null) {
-                        latestOnSelectPocket?.invoke(pocketHit.first.id)
+                        // The anchor is the pocket's tap point on the canvas as drawn (zoom and pan applied), for a card
+                        // that is placed beside the pocket.
+                        val pocketAnchor = baseToScreenCanvasOffset(
+                            curGeom.toCanvasOffset(pocketTapPoint(pocketHit.first)),
+                            cSize,
+                            zoomScale,
+                            panOffset,
+                        )
+                        latestOnSelectPocket?.invoke(pocketHit.first.id, pocketAnchor)
                         handledTap = true
                     }
                 }

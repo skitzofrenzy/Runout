@@ -79,7 +79,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -112,12 +114,18 @@ import com.runout.app.navigation.incomingPhotoMessage
 import com.runout.app.navigation.readIncomingPhoto
 import com.runout.app.planning.BallInHandPlacement
 import com.runout.app.planning.BallInHandState
+import com.runout.app.planning.ChooseAction
+import com.runout.app.planning.ChoiceDemand
 import com.runout.app.planning.FoulEvidence
 import com.runout.app.planning.PlanCommand
 import com.runout.app.planning.PlanFigures
 import com.runout.app.planning.rememberPlanFigures
+import com.runout.app.planning.rememberShotChoices
 import com.runout.app.planning.RollingPlanSession
 import com.runout.app.planning.RunoutSimulationSession
+import com.runout.app.planning.ShotChoice
+import com.runout.app.planning.ShotChoiceCalculator
+import com.runout.app.planning.chooseActionFor
 import com.runout.app.planning.RunoutSimulationState
 import com.runout.app.planning.TableFeedbackChoice
 import com.runout.app.planning.TableFeedbackEffects
@@ -222,7 +230,11 @@ import com.runout.app.ui.PlayerProfileScreen
 import com.runout.app.ui.PlanningHorizonOption
 import com.runout.app.ui.HoldHint
 import com.runout.app.ui.HoldHints
+import com.runout.app.ui.PocketChooserHost
+import com.runout.app.ui.PocketChooserOpen
 import com.runout.app.ui.PocketSelectorStrip
+import com.runout.app.ui.ShotChoiceUi
+import com.runout.app.ui.ShotChoiceWording
 import com.runout.app.ui.PoolTableCanvas
 import com.runout.app.ui.QuickSpinSheet
 import com.runout.app.ui.RulesAndFaqScreen
@@ -595,6 +607,11 @@ internal fun AppContent(
     // The plan breakdown, and the sheet that says how to unlock the player's own figures.
     var showPlanBreakdown by remember { mutableStateOf(false) }
     var showUnlockSheet by remember { mutableStateOf(false) }
+    // Choosing another shot: the pocket chooser that is open (and where its pocket is on the canvas), whether the breakdown's
+    // Other shots block is showing, and what a screen reader says once after a choice.
+    var pocketChooser by remember { mutableStateOf<PocketChooserOpen?>(null) }
+    var otherShotsShown by remember { mutableStateOf(false) }
+    var shotChoiceAnnouncement by remember { mutableStateOf<String?>(null) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
     // The drill guide's photo and corners live only in this holder; leaving the route drops them.
     val drillGuideState = remember { DrillGuideState() }
@@ -806,6 +823,24 @@ internal fun AppContent(
         }
     }
 
+    // The shots on offer at the focus (another ball or pocket instead of the planner's pick). The list lights up the pockets
+    // at once; the planner's figures for the ones a chooser or the breakdown shows are worked out in the background.
+    val openChooserPocket = pocketChooser?.pocket
+    val choiceDemand = when {
+        otherShotsShown && showPlanBreakdown -> ChoiceDemand.All
+        openChooserPocket != null -> ChoiceDemand.Pocket(openChooserPocket)
+        else -> ChoiceDemand.None
+    }
+    val shotChoices = rememberShotChoices(
+        plan = if (isUpdatingTable || activeRoute != ActiveRoute.MainTab(PrimaryTab.PLAN)) null else activeRolling,
+        demand = choiceDemand,
+        wantsRunout = displayMode == AppDisplayMode.PRO,
+        planRunout = planChances.runoutEstimate,
+    )
+    // A chooser belongs to the table it was opened on: another table, the breakdown opening or a ball being moved closes it.
+    val chooserTable = activeRolling?.let { Triple(it.focusLayout, it.focusRules, it.focusIndex) }
+    LaunchedEffect(chooserTable, showPlanBreakdown, isUpdatingTable) { pocketChooser = null }
+
     val safeShotIndex = selectedShotIndex.coerceIn(0, (rankedShots.size - 1).coerceAtLeast(0))
     val selectedShot = rankedShots.getOrNull(safeShotIndex)
 
@@ -958,6 +993,47 @@ internal fun AppContent(
         planSession.edit { it.copy(pocketId = pocket) }
         selectedShotIndex = 0
     }
+
+    /** Plays [choice] on the focused step instead of the shot there, as [chooseActionFor] says. */
+    fun chooseShot(choice: ShotChoice, toggleSamePocket: Boolean = false) {
+        val plan = planOnScreen() ?: return
+        pocketChooser = null
+        val action = chooseActionFor(plan, choice.shot, toggleSamePocket, planSession.editedOverride?.pocketId)
+        when (action) {
+            ChooseAction.None -> return
+            ChooseAction.Reset -> planSession.resetFocusedStep()
+            is ChooseAction.Pocket -> handleSelectPocket(action.pocketId)
+            is ChooseAction.Pin -> planSession.edit { action.override }
+        }
+        selectedShotIndex = 0
+        if (action != ChooseAction.Pocket(null)) shotChoiceAnnouncement = ShotChoiceWording.announcement(choice)
+    }
+
+    /**
+     * A tap on a pocket of the table: nothing where no makable legal ball goes into it, the choice itself where one does,
+     * the pocket chooser where two or more do. Reads the plan when it runs, from the planner's own list for that pocket.
+     */
+    fun handleTapPocket(pocket: PocketId, anchor: Offset) {
+        val plan = planOnScreen() ?: return
+        val here = ShotChoiceCalculator.quick(plan, pocket)
+        when (here.size) {
+            0 -> pocketChooser = null
+            1 -> chooseShot(ShotChoice(here.single()), toggleSamePocket = true)
+            else -> pocketChooser = PocketChooserOpen(pocket, anchor)
+        }
+    }
+
+    val shotChoiceUi = ShotChoiceUi(
+        choices = shotChoices,
+        open = pocketChooser,
+        pro = displayMode == AppDisplayMode.PRO,
+        choosesBall = rulesState.gameType == GameType.EIGHT_BALL,
+        ballSet = ballSetProfile,
+        onTapPocket = ::handleTapPocket,
+        onDismiss = { pocketChooser = null },
+        onChoose = { choice -> chooseShot(choice) },
+        onOtherShotsShown = { otherShotsShown = it },
+    )
 
     fun handleToggleCueSandbox() {
         showCueSandboxPanel = !showCueSandboxPanel
@@ -1585,6 +1661,7 @@ internal fun AppContent(
                     playablePockets = playablePockets,
                     customPocketOverride = editedPocket,
                     onSelectPocketOverride = ::handleSelectPocket,
+                    shotChoice = shotChoiceUi,
                     onMoveBall = ::handleMoveBall,
                     onDragStateChanged = { isDraggingBall = it },
                     onPrevStep = ::handlePrevStep,
@@ -2216,6 +2293,7 @@ internal fun AppContent(
                                 playablePockets = playablePockets,
                                 customPocketOverride = editedPocket,
                                 onSelectPocketOverride = ::handleSelectPocket,
+                                shotChoice = shotChoiceUi,
                                 defaultTipForShot = plannerPick?.recommendedTip,
                                 defaultSpeedUnitsForShot = plannerPick?.recommendedSpeedUnits,
                                 speedUnitsOverride = editedSpeedUnits,
@@ -2535,6 +2613,24 @@ internal fun AppContent(
         }
             }
 
+        // What choosing another shot did, said once and politely to a screen reader; nothing to see.
+        shotChoiceAnnouncement?.let { announcement ->
+            Box(
+                modifier = Modifier
+                    .size(1.dp)
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        contentDescription = announcement
+                    },
+            )
+        }
+        LaunchedEffect(shotChoiceAnnouncement) {
+            if (shotChoiceAnnouncement != null) {
+                delay(SHOT_CHOICE_ANNOUNCEMENT_MS)
+                shotChoiceAnnouncement = null
+            }
+        }
+
         // Bottom Sheets
         val breakdownPlan = activeRolling
         val breakdownFigures = planFigures
@@ -2549,6 +2645,7 @@ internal fun AppContent(
                     levelProfile = playerProfile,
                     youProfile = youProfile,
                     ballSet = ballSetProfile,
+                    shotChoice = shotChoiceUi,
                 ),
                 onDismiss = { showPlanBreakdown = false },
                 onOpenUnlock = { showUnlockSheet = true },
@@ -2831,6 +2928,7 @@ internal fun RunoutPracticeScreen(
     playablePockets: List<PocketId>,
     customPocketOverride: PocketId?,
     onSelectPocketOverride: (PocketId?) -> Unit,
+    shotChoice: ShotChoiceUi,
     defaultTipForShot: TipOffset? = null,
     defaultSpeedUnitsForShot: Double? = null,
     speedUnitsOverride: Double? = null,
@@ -2947,50 +3045,52 @@ internal fun RunoutPracticeScreen(
                         TableUpdateBanner(ui = tableUpdateUi)
                     }
 
-                    PoolTableCanvas(
-                        layout = currentLayout,
-                        selectedShot = if (isUpdatingTable) null else selectedShot,
-                        modifier = Modifier.fillMaxWidth(),
-                        ballSet = ballSetProfile,
-                        onMoveBall = if (ballInHand != null) null else onMoveBall,
-                        onDragStateChanged = { dragging ->
-                            if (dragging && showTableHint) onTableHintUsed()
-                            onDragStateChanged(dragging)
-                        },
-                        visibleSpins = visibleSpins,
-                        activeRunoutPlan = if (isUpdatingTable) null else activePlan,
-                        // The window starts at the focused shot: one line set in Step mode, all of it in All mode.
-                        focusedStepIndex = if (showAllStepsOverlay) null else 0,
-                        isDraggingBall = isDraggingBall,
-                        availablePockets = if (planningReadiness.isReady && !isUpdatingTable) playablePockets else emptyList(),
-                        onSelectPocket = if (planningReadiness.isReady && !isUpdatingTable) { pocketId ->
-                            if (showTableHint) onTableHintUsed()
-                            onSelectPocketOverride(if (customPocketOverride == pocketId) null else pocketId)
-                        } else null,
-                        onTapCueBall = if (planningReadiness.isReady && !isUpdatingTable) {
-                            {
+                    PocketChooserHost(ui = shotChoice, modifier = Modifier.fillMaxWidth()) {
+                        PoolTableCanvas(
+                            layout = currentLayout,
+                            selectedShot = if (isUpdatingTable) null else selectedShot,
+                            modifier = Modifier.fillMaxWidth(),
+                            ballSet = ballSetProfile,
+                            onMoveBall = if (ballInHand != null) null else onMoveBall,
+                            onDragStateChanged = { dragging ->
+                                if (dragging && showTableHint) onTableHintUsed()
+                                onDragStateChanged(dragging)
+                            },
+                            visibleSpins = visibleSpins,
+                            activeRunoutPlan = if (isUpdatingTable) null else activePlan,
+                            // The window starts at the focused shot: one line set in Step mode, all of it in All mode.
+                            focusedStepIndex = if (showAllStepsOverlay) null else 0,
+                            isDraggingBall = isDraggingBall,
+                            availablePockets = if (planningReadiness.isReady && !isUpdatingTable) shotChoice.pockets else emptyList(),
+                            onSelectPocket = if (planningReadiness.isReady && !isUpdatingTable) { pocketId, anchor ->
                                 if (showTableHint) onTableHintUsed()
-                                onToggleCueSandbox()
-                            }
-                        } else null,
-                        highlightCueBall = !isUpdatingTable && (showCueSandboxPanel || hasSandboxOverrides),
-                        showHeatZone = displayMode == AppDisplayMode.PRO && showHeatZone,
-                        showLandingCloud = if (displayMode == AppDisplayMode.SIMPLE) true else showLandingCloud,
-                        displayMode = displayMode,
-                        onToggleFullscreen = onEnterFullscreen,
-                        fallbackAdvice = if (isUpdatingTable) null else fallbackAdvice,
-                        plannedRestMarker = plannedRestMarker,
-                        pathChipPosition = pathChipPosition,
-                        onPathChipMoved = onPathChipMoved,
-                        chooseStopHandle = chooseStop?.handle,
-                        chooseStopOverlay = chooseStop?.overlay ?: ChooseStopOverlay(),
-                        onChooseStopDrag = chooseStop?.onDrag,
-                        onChooseStopReleased = chooseStop?.onReleased,
-                        onChooseStopCancelled = chooseStop?.onCancelled,
-                        draggableBallNumbers = draggableBalls,
-                        cueBallDescription = cueBallDescription,
-                        tableMargin = TABLE_MARGIN,
-                    )
+                                shotChoice.onTapPocket(pocketId, anchor)
+                            } else null,
+                            onTapCueBall = if (planningReadiness.isReady && !isUpdatingTable) {
+                                {
+                                    if (showTableHint) onTableHintUsed()
+                                    onToggleCueSandbox()
+                                }
+                            } else null,
+                            highlightCueBall = !isUpdatingTable && (showCueSandboxPanel || hasSandboxOverrides),
+                            showHeatZone = displayMode == AppDisplayMode.PRO && showHeatZone,
+                            showLandingCloud = if (displayMode == AppDisplayMode.SIMPLE) true else showLandingCloud,
+                            displayMode = displayMode,
+                            onToggleFullscreen = onEnterFullscreen,
+                            fallbackAdvice = if (isUpdatingTable) null else fallbackAdvice,
+                            plannedRestMarker = plannedRestMarker,
+                            pathChipPosition = pathChipPosition,
+                            onPathChipMoved = onPathChipMoved,
+                            chooseStopHandle = chooseStop?.handle,
+                            chooseStopOverlay = chooseStop?.overlay ?: ChooseStopOverlay(),
+                            onChooseStopDrag = chooseStop?.onDrag,
+                            onChooseStopReleased = chooseStop?.onReleased,
+                            onChooseStopCancelled = chooseStop?.onCancelled,
+                            draggableBallNumbers = draggableBalls,
+                            cueBallDescription = cueBallDescription,
+                            tableMargin = TABLE_MARGIN,
+                        )
+                    }
 
                     if (ballInHand != null) {
                         StepPlaybackControlBar(
@@ -3030,7 +3130,10 @@ internal fun RunoutPracticeScreen(
                             compactWidth = compactWidth,
                         )
 
-                        if (rollingPlan != null && (playablePockets.size > 1 || customPocketOverride != null)) {
+                        // The chips are Pro's; Simple chooses a pocket by tapping it on the table.
+                        if (displayMode == AppDisplayMode.PRO && rollingPlan != null &&
+                            (playablePockets.size > 1 || customPocketOverride != null)
+                        ) {
                             PocketSelectorStrip(
                                 playablePockets = playablePockets,
                                 activePocketId = activeTargetPocketId,
@@ -3092,8 +3195,8 @@ internal fun RunoutPracticeScreen(
                         isUpdatingTable -> "Place the cue ball to keep practising"
                         !showTableHint -> null
                         isDraggingBall -> "Release ball to re-plan"
-                        playablePockets.size > 1 && rollingPlan != null ->
-                            "Drag balls • Tap white ball for spin & speed • Tap pocket to switch"
+                        shotChoice.offersChoice && rollingPlan != null ->
+                            "Drag balls • Tap white ball for spin & speed • ${ShotChoiceWording.pocketHint(shotChoice.choosesBall)}"
                         else -> "Drag balls • Tap white ball for spin & speed"
                     }
                     if (rowMessage != null) {
@@ -3233,6 +3336,9 @@ private val COMPACT_PLAN_WIDTH: Dp = 600.dp
 
 /** How long "Stopped" stays on screen after the read of a shared photo was cancelled. */
 private const val SHARED_PHOTO_STOPPED_SHOWN_MS: Long = 1_200L
+
+/** How long what a choice of another shot did stays in the live region a screen reader reads. */
+private const val SHOT_CHOICE_ANNOUNCEMENT_MS: Long = 4_000L
 
 /** Test tag of the shot card's line that advises a harder or softer stroke. */
 internal const val SPEED_ADVICE_LINE_TAG = "speed-advice-line"

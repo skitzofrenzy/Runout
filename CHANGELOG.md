@@ -2,6 +2,14 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.14.0] - 2026-12-02
+
+### Added
+- **Choose Another Shot:** The plan is a sandbox. Tap a pocket that two or more balls can go into and a card beside it lists them, each with its make and position chances; pick one and the plan carries on from that shot. The plan breakdown's row for the shot on the table now ends with **Other shots**, up to six makable shots into any pocket. In Pro each choice also shows its run-out chance once it is worked out. **Reset step** goes back to the plan's own shot.
+
+### Changed
+- **Pocket Chips Are Pro's:** The pocket chips under the step bar now show in Pro only; in Simple, tap a pocket on the table or use Other shots.
+
 ## [0.13.1] - 2026-12-02
 
 ### Fixed

@@ -106,6 +106,7 @@ internal fun FullscreenTableScreen(
     playablePockets: List<PocketId>,
     customPocketOverride: PocketId?,
     onSelectPocketOverride: (PocketId?) -> Unit,
+    shotChoice: ShotChoiceUi,
     onMoveBall: (ballId: Int, newPosition: Vec2) -> Unit,
     onDragStateChanged: (Boolean) -> Unit,
     onPrevStep: () -> Unit,
@@ -224,7 +225,10 @@ internal fun FullscreenTableScreen(
                         }
                     }
 
-                    if (!isUpdatingTable && rollingPlan != null && (playablePockets.size > 1 || customPocketOverride != null)) {
+                    // The chips are Pro's; Simple chooses a pocket by tapping it on the table.
+                    if (displayMode == AppDisplayMode.PRO && !isUpdatingTable && rollingPlan != null &&
+                        (playablePockets.size > 1 || customPocketOverride != null)
+                    ) {
                         PocketSelectorStrip(
                             playablePockets = playablePockets,
                             activePocketId = activeTargetPocketId,
@@ -253,45 +257,43 @@ internal fun FullscreenTableScreen(
                 }
 
                 // Expanded Pool Table Canvas
-                PoolTableCanvas(
-                    layout = displayedLayout,
-                    selectedShot = if (isUpdatingTable) null else selectedShot,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    ballSet = ballSetProfile,
-                    onMoveBall = if (ballInHand != null) null else onMoveBall,
-                    onDragStateChanged = onDragStateChanged,
-                    visibleSpins = visibleSpins,
-                    activeRunoutPlan = if (isUpdatingTable) null else activePlan,
-                    // The window starts at the focused shot: one line set in Step mode, all of it in All mode.
-                    focusedStepIndex = if (showAllStepsOverlay) null else 0,
-                    isDraggingBall = isDraggingBall,
-                    availablePockets = if (isUpdatingTable) emptyList() else playablePockets,
-                    onSelectPocket = if (isUpdatingTable) null else { pocketId ->
-                        onSelectPocketOverride(if (customPocketOverride == pocketId) null else pocketId)
-                    },
-                    onTapCueBall = if (planningReadiness.isReady && !isUpdatingTable) onToggleCueSandbox else null,
-                    highlightCueBall = showCueSandboxPanel || hasSandboxOverrides,
-                    showHeatZone = displayMode == AppDisplayMode.PRO && showHeatZone,
-                    showLandingCloud = if (displayMode == AppDisplayMode.SIMPLE) true else showLandingCloud,
-                    displayMode = displayMode,
-                    fitContainer = true,
-                    isFullscreen = true,
-                    onToggleFullscreen = onToggleFullscreen,
-                    fallbackAdvice = if (isUpdatingTable) null else fallbackAdvice,
-                    plannedRestMarker = plannedRestMarker,
-                    pathChipPosition = pathChipPosition,
-                    onPathChipMoved = onPathChipMoved,
-                    chooseStopHandle = chooseStop?.handle,
-                    chooseStopOverlay = chooseStop?.overlay ?: ChooseStopOverlay(),
-                    onChooseStopDrag = chooseStop?.onDrag,
-                    onChooseStopReleased = chooseStop?.onReleased,
-                    onChooseStopCancelled = chooseStop?.onCancelled,
-                    draggableBallNumbers = draggableBalls,
-                    cueBallDescription = cueBallDescription,
-                    tableMargin = TABLE_MARGIN,
-                )
+                PocketChooserHost(ui = shotChoice, modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    PoolTableCanvas(
+                        layout = displayedLayout,
+                        selectedShot = if (isUpdatingTable) null else selectedShot,
+                        modifier = Modifier.fillMaxSize(),
+                        ballSet = ballSetProfile,
+                        onMoveBall = if (ballInHand != null) null else onMoveBall,
+                        onDragStateChanged = onDragStateChanged,
+                        visibleSpins = visibleSpins,
+                        activeRunoutPlan = if (isUpdatingTable) null else activePlan,
+                        // The window starts at the focused shot: one line set in Step mode, all of it in All mode.
+                        focusedStepIndex = if (showAllStepsOverlay) null else 0,
+                        isDraggingBall = isDraggingBall,
+                        availablePockets = if (isUpdatingTable) emptyList() else shotChoice.pockets,
+                        onSelectPocket = if (isUpdatingTable) null else { pocketId, anchor -> shotChoice.onTapPocket(pocketId, anchor) },
+                        onTapCueBall = if (planningReadiness.isReady && !isUpdatingTable) onToggleCueSandbox else null,
+                        highlightCueBall = showCueSandboxPanel || hasSandboxOverrides,
+                        showHeatZone = displayMode == AppDisplayMode.PRO && showHeatZone,
+                        showLandingCloud = if (displayMode == AppDisplayMode.SIMPLE) true else showLandingCloud,
+                        displayMode = displayMode,
+                        fitContainer = true,
+                        isFullscreen = true,
+                        onToggleFullscreen = onToggleFullscreen,
+                        fallbackAdvice = if (isUpdatingTable) null else fallbackAdvice,
+                        plannedRestMarker = plannedRestMarker,
+                        pathChipPosition = pathChipPosition,
+                        onPathChipMoved = onPathChipMoved,
+                        chooseStopHandle = chooseStop?.handle,
+                        chooseStopOverlay = chooseStop?.overlay ?: ChooseStopOverlay(),
+                        onChooseStopDrag = chooseStop?.onDrag,
+                        onChooseStopReleased = chooseStop?.onReleased,
+                        onChooseStopCancelled = chooseStop?.onCancelled,
+                        draggableBallNumbers = draggableBalls,
+                        cueBallDescription = cueBallDescription,
+                        tableMargin = TABLE_MARGIN,
+                    )
+                }
 
                 // Floating Prev / Next Step Playback Bar; the banner above the table takes its place while balls are moved.
                 // After a foul it reads "Foul · run over", with the Ball in Hand card (without its body) under it.
