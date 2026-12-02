@@ -155,10 +155,13 @@ Replace the 6-tab top `ScrollableTabRow` with a **2-tier Material 3 navigation a
 |   [Tune]    Defaults                         |
 |   [Tour]    Replay Welcome Tour              |
 |   [Shield]  Offline & Photo Privacy          |
-|   [Info]    What's New                       |
 |   [Info]    About & Legal                    |
 +----------------------------------------------+
+|  Runout v0.14.4 (Build 59) • What's New      |  <- labelMedium, muted; "What's New" underlined
++----------------------------------------------+
 ```
+
+The version line at the foot of the menu is the menu's only way into **What's New** (the release notes): the words *What's New* are underlined as its link, and the whole line is the touch target (at least `48 dp`). There is no separate *What's New* item. *About & Legal* also links to it.
 
 `Drill guide` opens a dialog (*"What do you want to set up on your table?"*) listing `Current table` and the drills of the catalogue. `Defaults`, `My Stats & Training` and the `Drill guide` are pushed routes: Back returns to the tab they were opened from.
 

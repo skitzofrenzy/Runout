@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.14.4] - 2026-12-02
+
+### Changed
+- **What's New From the Menu's Version Line:** The side menu no longer has a separate What's New item. The version line at its foot now reads *Runout v… • What's New*, with **What's New** underlined, and opens the release notes as before.
+
 ## [0.14.3] - 2026-12-02
 
 ### Changed

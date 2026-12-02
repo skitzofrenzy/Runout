@@ -85,7 +85,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -405,6 +409,9 @@ private class WorkingTableWritten(var value: SavedWorkingTable?)
 /**
  * @param incomingPhotos Where the platform leaves a photo another app shared with Runout, if it can receive them.
  */
+/** The words of the side menu's link to What's New, at the end of its version line. */
+internal const val WHATS_NEW_LINK: String = "What's New"
+
 @Composable
 fun App(incomingPhotos: IncomingPhotoInbox? = null) {
     AppContent(
@@ -1892,15 +1899,6 @@ internal fun AppContent(
                             },
                         )
                         DrawerNavItem(
-                            label = "What's New",
-                            icon = RunoutIcon.INFO,
-                            selected = activeRoute is ActiveRoute.WhatsNew,
-                            onClick = {
-                                scope.launch { drawerState.close() }
-                                navigateToSubRoute(ActiveRoute.WhatsNew(fromAbout = false))
-                            },
-                        )
-                        DrawerNavItem(
                             label = "About & Legal",
                             icon = RunoutIcon.INFO,
                             selected = activeRoute == ActiveRoute.AboutLegal,
@@ -1925,7 +1923,11 @@ internal fun AppContent(
                                 .defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
                         ) {
                             Text(
-                                text = "Runout ${AppVersion.fullLabel} • View changelog",
+                                // The version line is the menu's way into What's New, so the link words are underlined.
+                                text = buildAnnotatedString {
+                                    append("Runout ${AppVersion.fullLabel} • ")
+                                    withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) { append(WHATS_NEW_LINK) }
+                                },
                                 modifier = Modifier.fillMaxWidth(),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
