@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -337,6 +338,12 @@ fun GameAndTableSetupSheet(
     }
 }
 
+/** The label of the Edit Balls tray's chip for [number], with how many balls carry it: `3`, or `3 ×2` for two. */
+internal fun editBallsChipLabel(number: Int, count: Int): String = if (count > 1) "$number ×$count" else "$number"
+
+/** What a screen reader says for a tray chip whose number is on the table [count] times (two or more). */
+internal fun editBallsChipDescription(number: Int, count: Int): String = "$number, $count balls on the table"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditBallsSheet(
@@ -395,13 +402,21 @@ fun EditBallsSheet(
                     horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Element),
                 ) {
                     rowNumbers.forEach { ballNumber ->
-                        val isPresent = currentLayout.ballByNumber(ballNumber) != null
+                        val count = currentLayout.ballsNumbered(ballNumber).size
+                        val isPresent = count > 0
                         FilterChip(
                             selected = isPresent,
                             onClick = { onToggleBall(ballNumber) },
                             modifier = Modifier
                                 .weight(1f)
-                                .defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget),
+                                .defaultMinSize(minHeight = RunoutSpacing.MinTouchTarget)
+                                .then(
+                                    if (count > 1) {
+                                        Modifier.semantics { contentDescription = editBallsChipDescription(ballNumber, count) }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                             leadingIcon = {
                                 BallNumberBadge(
                                     ballNumber = ballNumber,
@@ -411,7 +426,7 @@ fun EditBallsSheet(
                             },
                             label = {
                                 Text(
-                                    text = "$ballNumber",
+                                    text = editBallsChipLabel(ballNumber, count),
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         lineHeight = 14.sp,
                                         lineHeightStyle = centeredChipText,

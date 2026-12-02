@@ -64,6 +64,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -259,7 +260,7 @@ private data class RefusalFlash(val id: Int, val viewPoint: Offset)
  * @param onCornerMoved A corner was moved to an image point.
  * @param onCornerDragEnd The finger was lifted.
  * @param onCornerDragCancelled A second finger came down: the corners are those at the start of the drag.
- * @param onBallDragAttempt A drag began on a ball: balls do not move on the photo.
+ * @param onBallDragAttempt A drag began on a ball, zoomed in or not: balls do not move on the photo.
  * @param onSelectBall A tap on a found ball.
  * @param onRemoveBall The accessibility action that removes a found ball.
  * @param onZoomAction The accessibility actions of the view: `+1` zoom in, `-1` zoom out, `0` fit.
@@ -468,6 +469,8 @@ internal fun PhotoReviewView(
                                         if (!cancelled) latestOnCornerDragEnd()
                                     }
                                 } else if (viewport.zoom > 1.01) {
+                                    // Zoomed in the drag pans the photo; the player is told once where balls move.
+                                    if (ballTouched) latestOnBallDragAttempt()
                                     var event: PointerEvent? = lastEvent
                                     var previous = down.position
                                     while (true) {
@@ -767,13 +770,38 @@ private fun DrawScope.drawPhotoScene(
         }
     }
 
-    drawBallMarks(balls, t, selectedCandidateId, outlines, textMeasurer)
-    drawHandlesAndLabels(
+    // The corner and side labels are placed first, clear of the balls' marks; the number tags then keep clear of them.
+    val marks = ballMarkReaches(balls, t, selectedCandidateId, outlines, 1.dp.toPx())
+    val ballObstacles = balls.indices.map { LabelObstacle(t.imageToView(balls[it].centreImagePx), marks[it]) }
+    val labels = planCornerAndSideLabels(
         corners = corners,
+        ballObstacles = ballObstacles,
         activeCornerIndex = activeCornerIndex,
         cornerNeedsReview = cornerNeedsReview,
         showSideLabel = showSideLabel,
         textMeasurer = textMeasurer,
+    )
+    drawBallMarks(balls, t, selectedCandidateId, outlines, textMeasurer, marks, labels.rects)
+    drawHandlesAndLabels(corners = corners, labels = labels, activeCornerIndex = activeCornerIndex, cornerNeedsReview = cornerNeedsReview)
+}
+
+/** The distance a label keeps from a ball's marks (dp). */
+private const val LABEL_BALL_CLEARANCE_DP = 4f
+
+/** How far each ball's marks reach from its centre, in view pixels: see [ballMarkReachPx]. */
+private fun ballMarkReaches(
+    balls: List<PhotoBallMark>,
+    t: PhotoViewTransform,
+    selectedCandidateId: Int?,
+    outlines: Boolean,
+    dp: Float,
+): List<Float> = balls.map { ball ->
+    ballMarkReachPx(
+        ballRadiusPx = (ball.radiusImagePx * t.scale).toFloat().coerceAtLeast(1f),
+        dpPx = dp,
+        outlines = outlines,
+        flagged = ball.isDuplicate || ball.needsReview,
+        selected = ball.candidateId == selectedCandidateId,
     )
 }
 
@@ -783,6 +811,8 @@ private fun DrawScope.drawBallMarks(
     selectedCandidateId: Int?,
     outlines: Boolean,
     textMeasurer: TextMeasurer,
+    marks: List<Float>,
+    reservedLabels: List<Rect>,
 ) {
     val dp = 1.dp.toPx()
     val numberStyle = TextStyle(color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold)
@@ -832,7 +862,7 @@ private fun DrawScope.drawBallMarks(
                 drawCircle(ball.color, ringRadius, centre, style = Stroke(width = 1.5f * dp, pathEffect = dashEffect))
             }
         }
-        // Number tags beside the rings, set clear of one another.
+        // Number tags beside the rings, set clear of one another, of the other labels and of every ball's marks.
         val numbered = balls.indices.filter { balls[it].number != 0 }
         val layouts = numbered.associateWith { textMeasurer.measure(balls[it].number.toString(), numberStyle) }
         val anchors = numbered.map { index ->
@@ -841,9 +871,12 @@ private fun DrawScope.drawBallMarks(
                 centre = centres[index],
                 ringRadiusPx = radii[index] + 2 * dp,
                 tagSize = Size(layout.size.width + 6 * dp, layout.size.height + 2 * dp),
+                markRadiusPx = marks[index],
             )
         }
-        val tagRects = placeOutlineTags(anchors, size, gapPx = 2 * dp)
+        // The balls that carry no tag (the cue ball) are not among the anchors, so their marks are obstacles.
+        val untagged = balls.indices.filter { balls[it].number == 0 }.map { LabelObstacle(centres[it], marks[it]) }
+        val tagRects = placeOutlineTags(anchors, size, gapPx = 2 * dp, obstacles = untagged, taken = reservedLabels)
         numbered.forEachIndexed { position, index ->
             val rect = tagRects[position]
             drawRoundRect(
@@ -909,30 +942,48 @@ private fun DrawScope.drawBallMarks(
 
 private const val DARK_BALL_LUMINANCE = 0.12f
 
-private fun DrawScope.drawHandlesAndLabels(
+/** The corner labels and the side label as they are drawn: their text and the pills they sit on. */
+private class PhotoLabelPlan(
+    val cornerLayouts: List<TextLayoutResult>,
+    val cornerRects: List<Rect>,
+    val sideLayout: TextLayoutResult?,
+    val sideRect: Rect?,
+) {
+    /** Every pill, for what is placed after them. */
+    val rects: List<Rect> get() = cornerRects + listOfNotNull(sideRect)
+}
+
+/**
+ * Works out where the corner labels and the side label go: on the diagonal outside the box, or inside it, wherever they
+ * stay clear of every ball's marks ([ballObstacles]) and of one another. The side label is dropped when no place is free.
+ */
+private fun DrawScope.planCornerAndSideLabels(
     corners: List<Offset>,
+    ballObstacles: List<LabelObstacle>,
     activeCornerIndex: Int?,
     cornerNeedsReview: (Int) -> Boolean,
     showSideLabel: Boolean,
     textMeasurer: TextMeasurer,
-) {
+): PhotoLabelPlan {
     val dp = 1.dp.toPx()
     val labelStyle = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold)
 
-    // Corner labels: on the diagonal outside the box, on a dark pill.
-    val centroid = if (corners.isEmpty()) Offset.Zero else Offset(corners.map { it.x }.average().toFloat(), corners.map { it.y }.average().toFloat())
-    val labelRects = ArrayList<Rect>(corners.size)
-    val labelLayouts = corners.indices.map { index ->
+    val cornerLayouts = corners.indices.map { index ->
         val handleColor = handleColorFor(index, activeCornerIndex, cornerNeedsReview)
         textMeasurer.measure(TABLE_QUAD_CORNER_LABELS.getOrElse(index) { "C$index" }, labelStyle.copy(color = handleColor))
     }
-    corners.forEachIndexed { index, corner ->
-        val layout = labelLayouts[index]
-        val pill = Size(layout.size.width + 8 * dp, layout.size.height + 4 * dp)
-        labelRects += cornerLabelRect(corner, centroid, pill, size, gapPx = 14 * dp)
-    }
+    val cornerRects = placeCornerLabels(
+        corners = corners,
+        labelSizes = cornerLayouts.map { Size(it.size.width + 8 * dp, it.size.height + 4 * dp) },
+        view = size,
+        gapPx = 14 * dp,
+        obstacles = ballObstacles,
+        clearancePx = LABEL_BALL_CLEARANCE_DP * dp,
+    )
 
     // The side label, until the first corner drag.
+    var sideLayout: TextLayoutResult? = null
+    var sideRect: Rect? = null
     if (showSideLabel && corners.size == 4) {
         val sideLength = longestSideLength(corners)
         val layout = textMeasurer.measure(
@@ -941,24 +992,39 @@ private fun DrawScope.drawHandlesAndLabels(
             constraints = Constraints(maxWidth = max(1f, 0.6f * sideLength - 8 * dp).roundToInt()),
         )
         val pill = Size(layout.size.width + 8 * dp, layout.size.height + 4 * dp)
-        val rect = sideLabelRect(
+        sideRect = sideLabelRect(
             boxCorners = corners,
             labelSize = pill,
             inwardPx = 24 * dp,
             clearancePx = 8 * dp,
-            cornerLabels = labelRects,
+            cornerLabels = cornerRects,
             handleRadiusPx = CORNER_TARGET_RADIUS_DP * dp,
+            balls = ballObstacles,
         )
-        if (rect != null) {
-            drawRoundRect(BackdropInk.copy(alpha = 0.72f), rect.topLeft, rect.size, CornerRadius(6 * dp, 6 * dp))
-            drawText(layout, topLeft = Offset(rect.left + 4 * dp, rect.top + 2 * dp))
-        }
+        sideLayout = layout
+    }
+    return PhotoLabelPlan(cornerLayouts, cornerRects, sideLayout, sideRect)
+}
+
+private fun DrawScope.drawHandlesAndLabels(
+    corners: List<Offset>,
+    labels: PhotoLabelPlan,
+    activeCornerIndex: Int?,
+    cornerNeedsReview: (Int) -> Boolean,
+) {
+    val dp = 1.dp.toPx()
+
+    val sideRect = labels.sideRect
+    val sideLayout = labels.sideLayout
+    if (sideRect != null && sideLayout != null) {
+        drawRoundRect(BackdropInk.copy(alpha = 0.72f), sideRect.topLeft, sideRect.size, CornerRadius(6 * dp, 6 * dp))
+        drawText(sideLayout, topLeft = Offset(sideRect.left + 4 * dp, sideRect.top + 2 * dp))
     }
 
-    corners.forEachIndexed { index, corner ->
-        val rect = labelRects[index]
+    corners.indices.forEach { index ->
+        val rect = labels.cornerRects[index]
         drawRoundRect(BackdropInk.copy(alpha = 0.72f), rect.topLeft, rect.size, CornerRadius(6 * dp, 6 * dp))
-        drawText(labelLayouts[index], topLeft = Offset(rect.left + 4 * dp, rect.top + 2 * dp))
+        drawText(labels.cornerLayouts[index], topLeft = Offset(rect.left + 4 * dp, rect.top + 2 * dp))
     }
 
     // Handles: a dot inside a halo.

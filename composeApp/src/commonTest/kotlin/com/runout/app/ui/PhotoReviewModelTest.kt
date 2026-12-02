@@ -410,6 +410,131 @@ class PhotoReviewModelTest {
         assertTrue(rect.left >= 0f && rect.top >= 0f && rect.right <= 100f && rect.bottom <= 100f)
     }
 
+    // ---- labels keep clear of the balls --------------------------------------------------------------------------
+
+    private val labelView = Size(400f, 300f)
+    private val labelBox = listOf(Offset(60f, 60f), Offset(340f, 60f), Offset(340f, 240f), Offset(60f, 240f))
+    private val cornerPill = Size(24f, 14f)
+    private val labelClearance = 4f
+
+    private fun cornerLabels(obstacles: List<LabelObstacle>): List<Rect> = placeCornerLabels(
+        corners = labelBox,
+        labelSizes = List(4) { cornerPill },
+        view = labelView,
+        gapPx = 14f,
+        obstacles = obstacles,
+        clearancePx = labelClearance,
+    )
+
+    private fun assertClear(rect: Rect, obstacles: List<LabelObstacle>, clearance: Float = 0f) {
+        for (obstacle in obstacles) {
+            assertFalse(
+                rectNearCircle(rect, clearance, obstacle.centre, obstacle.radiusPx),
+                "$rect covers the mark at ${obstacle.centre}",
+            )
+        }
+    }
+
+    @Test
+    fun withNoBallsInTheWayTheCornerLabelsAreWhereTheyAlwaysWere() {
+        val centroid = Offset(200f, 150f)
+        val placed = cornerLabels(emptyList())
+        labelBox.forEachIndexed { index, corner ->
+            assertEquals(cornerLabelRect(corner, centroid, cornerPill, labelView, gapPx = 14f), placed[index])
+        }
+    }
+
+    @Test
+    fun aCornerLabelMovesAlongItsDiagonalOffABallMarkItWouldCover() {
+        val centroid = Offset(200f, 150f)
+        val usual = cornerLabelRect(labelBox[2], centroid, cornerPill, labelView, gapPx = 14f)
+        val ball = LabelObstacle(usual.centre(), radiusPx = 8f)
+
+        val placed = cornerLabels(listOf(ball))
+
+        assertClear(placed[2], listOf(ball), labelClearance)
+        assertTrue(placed[2] != usual, "the label left the spot the ball covers")
+        assertTrue(placed[2].left >= 0f && placed[2].top >= 0f && placed[2].right <= 400f && placed[2].bottom <= 300f)
+        // Still on the corner's diagonal, never along a side of the box.
+        val away = labelBox[2] - centroid
+        val offset = placed[2].centre() - labelBox[2]
+        assertEquals(0f, away.x * offset.y - away.y * offset.x, 1e-2f * away.getDistance() * offset.getDistance())
+        // The other three stayed where they were.
+        for (index in listOf(0, 1, 3)) {
+            assertEquals(cornerLabelRect(labelBox[index], centroid, cornerPill, labelView, gapPx = 14f), placed[index])
+        }
+    }
+
+    @Test
+    fun noCornerLabelCoversAnyBallMarkOrAnotherLabelWhateverTheBallsAre() {
+        // A ball in each of the four corners' jaws, on the spot that corner's label would take.
+        val centroid = Offset(200f, 150f)
+        val usual = labelBox.map { cornerLabelRect(it, centroid, cornerPill, labelView, gapPx = 14f) }
+        val obstacles = usual.map { LabelObstacle(it.centre(), 9f) }
+
+        val placed = cornerLabels(obstacles)
+
+        for (rect in placed) {
+            assertClear(rect, obstacles, labelClearance)
+            assertTrue(rect.left >= 0f && rect.top >= 0f && rect.right <= 400f && rect.bottom <= 300f)
+        }
+        for (a in placed.indices) for (b in a + 1 until placed.size) assertFalse(placed[a].overlaps(placed[b]))
+    }
+
+    @Test
+    fun theSideLabelIsHiddenWhenItsPillWouldCoverABallMark() {
+        val box = listOf(Offset(40f, 40f), Offset(360f, 40f), Offset(360f, 260f), Offset(40f, 260f))
+        val label = Size(120f, 14f)
+        val free = assertNotNull(sideLabelRect(box, label, inwardPx = 24f, clearancePx = 8f, cornerLabels = emptyList(), handleRadiusPx = 24f))
+
+        val under = listOf(LabelObstacle(free.centre(), 6f))
+        assertNull(sideLabelRect(box, label, 24f, 8f, emptyList(), 24f, balls = under))
+        // A ball within the clearance of the pill also hides it; one further away does not.
+        val beside = listOf(LabelObstacle(Offset(free.right + 8f + 6f, free.centre().y), 6f))
+        assertNull(sideLabelRect(box, label, 24f, 8f, emptyList(), 24f, balls = beside))
+        val far = listOf(LabelObstacle(Offset(200f, 200f), 6f))
+        assertEquals(free, sideLabelRect(box, label, 24f, 8f, emptyList(), 24f, balls = far))
+    }
+
+    @Test
+    fun anOutlineTagStaysClearOfABallWithNoTagTheOtherLabelsAndEveryMarkAroundTheBalls() {
+        val view = Size(300f, 200f)
+        val tagSize = Size(14f, 12f)
+        val anchor = TagAnchor(Offset(100f, 100f), ringRadiusPx = 8f, tagSize = tagSize)
+        val usual = placeOutlineTags(listOf(anchor), view, gapPx = 2f).single()
+
+        // The cue ball (no tag of its own) sits where the tag would go.
+        val cue = LabelObstacle(usual.centre(), 6f)
+        val moved = placeOutlineTags(listOf(anchor), view, gapPx = 2f, obstacles = listOf(cue)).single()
+        assertClear(moved, listOf(cue))
+        assertTrue(moved != usual)
+
+        // A corner label sits where it would go, too.
+        val label = usual
+        val clearOfLabel = placeOutlineTags(listOf(anchor), view, gapPx = 2f, taken = listOf(label)).single()
+        assertFalse(clearOfLabel.overlaps(label))
+
+        // Another ball's review ring reaches further than its outline: its mark radius is what a tag keeps clear of.
+        val neighbour = TagAnchor(Offset(122f, 84f), ringRadiusPx = 8f, tagSize = tagSize, markRadiusPx = 18f)
+        val rects = placeOutlineTags(listOf(anchor, neighbour), view, gapPx = 2f)
+        assertFalse(rectNearCircle(rects[0], 0f, neighbour.centre, neighbour.markRadiusPx))
+        assertFalse(rects[0].overlaps(rects[1]))
+    }
+
+    @Test
+    fun aBallsMarksReachAsFarAsTheOutermostRingItWears() {
+        val dp = 2f
+        // Filled: the disc is 0.8 r but at least 3 dp.
+        assertEquals(8f, ballMarkReachPx(10f, dp, outlines = false, flagged = false, selected = false), 1e-4f)
+        assertEquals(6f, ballMarkReachPx(2f, dp, outlines = false, flagged = false, selected = false), 1e-4f)
+        // Outlines: the ring at r + 1 dp with its 3 dp halo.
+        assertEquals(15f, ballMarkReachPx(10f, dp, outlines = true, flagged = false, selected = false), 1e-4f)
+        // The review and duplicate rings reach r + 7 dp (and half their stroke); the selection ring r + 4 dp.
+        assertEquals(25.5f, ballMarkReachPx(10f, dp, outlines = false, flagged = true, selected = false), 1e-4f)
+        assertEquals(20f, ballMarkReachPx(10f, dp, outlines = false, flagged = false, selected = true), 1e-4f)
+        assertEquals(25.5f, ballMarkReachPx(10f, dp, outlines = true, flagged = true, selected = true), 1e-4f)
+    }
+
     @Test
     fun aBallsMarkIsTheTableRadiusAsThePhotoShowsIt() {
         val homography = com.runout.engine.vision.PerspectiveHomography.fromTableQuad(

@@ -330,7 +330,7 @@ Sizes are given against `r`, the ball's projected radius: the table's ball radiu
 | Element | Filled markers (default) | Outlines only |
 |---|---|---|
 | Ball mark | Disc of radius `0.8 r` (at least `3 dp`) in the ball's colour, stripes with their white band, a `1 dp` rim of `#0F172A` at 67 %. The real ball's edge shows around the disc, which checks that the mark is centred. | Ring of radius `r + 1 dp`, `1.5 dp` stroke in the ball's colour, just outside the real ball; a stripe's ring is dashed colour and white (`3 dp` dashes); a `0.75 dp` halo on each side of the ring in `#0F172A` at 70 % (in `#F1F5F9` at 70 % for the 8 and other balls too dark to see on cloth). Nothing covers the ball. |
-| Number | `8 sp` Bold white with a `1 dp` `#0F172A` outline, centred on the disc. The cue ball has no number. | The same text on a tag (`#0F172A` at 86 %, `6 dp` corners, `3 dp` side padding) set up and to the right of the ring at 45°, `2 dp` clear of it; it moves to up-left, down-right, then down-left when it would leave the view or cover another tag or ring. |
+| Number | `8 sp` Bold white with a `1 dp` `#0F172A` outline, centred on the disc. The cue ball has no number. | The same text on a tag (`#0F172A` at 86 %, `6 dp` corners, `3 dp` side padding) set up and to the right of the ring at 45°, `2 dp` clear of it; it moves to up-left, down-right, then down-left when it would leave the view or cover another tag, a corner or side label, or the marks of any ball (the cue ball's too). |
 | Selected | `PrimaryCyan` ring at `r + 4 dp`, `2 dp` stroke | same |
 | Needs review (amber `Review`) | `WarningAmber` ring at `r + 7 dp`, `1.5 dp` stroke | same |
 | Duplicate number | `WarningAmber` dashed ring at `r + 7 dp` (`3 dp` dash, `2 dp` gap), in place of the review ring; the tag (outline mode) gets a `1 dp` amber border | same |
@@ -344,8 +344,8 @@ The number stays about the size it had in 0.10.0 (where it shrank with the view)
 **Labels on the photo.** No instruction text is drawn on the photo; the card's text above it carries the instructions. The only words on the photo are the corner labels, the side label and the number tags:
 
 - *"FRAME ALL 4 TABLE CORNERS"* is no longer drawn at the top of the view (with the built-in samples it sat under the `HL` and `HR` labels).
-- Corner labels (`HL`, `FL`, `FR`, `HR`, `10 sp` Bold) sit outside the box on the corner's diagonal, away from the box's centre, `14 dp` from the handle's centre, on a `#0F172A` pill at 72 %; when that would leave the view they move inside the box on the same diagonal. They never sit on a side of the box.
-- The side label (*"along the cushion's front edge"*, shown until the first corner drag) sits inside the box, centred on the middle of the longest side and `24 dp` in from it, and wraps onto two lines when it is wider than 60 % of that side. It is not drawn when its pill would come within `8 dp` of a corner label or a handle's target (with the built-in samples it covered `FL`).
+- Corner labels (`HL`, `FL`, `FR`, `HR`, `10 sp` Bold) sit outside the box on the corner's diagonal, away from the box's centre, `14 dp` from the handle's centre, on a `#0F172A` pill at 72 %; when that would leave the view they move inside the box on the same diagonal. When the pill would come within `4 dp` of a ball's marks (the disc or ring and any review, duplicate or selection ring) or cover another label, it moves further out along the diagonal (at about `1.6×` and `2.2×` the gap), then inside the box on the same diagonal, to the first spot that is free; with none free it stays where the first rule puts it. They never sit on a side of the box.
+- The side label (*"along the cushion's front edge"*, shown until the first corner drag) sits inside the box, centred on the middle of the longest side and `24 dp` in from it, and wraps onto two lines when it is wider than 60 % of that side. It is not drawn when its pill would come within `8 dp` of a corner label, a handle's target or a ball's marks (with the built-in samples it covered `FL`, and zoomed in it can cover a ring).
 - Visible handles: a `6 dp` dot (`8 dp` while dragged) inside a `14 dp` halo (`18 dp` while dragged), in `PrimaryCyan` (`WarningAmber` while dragged or when the corner was only estimated).
 
 #### Edit History: Undo, Redo, Reset to Detected
@@ -423,6 +423,8 @@ The dialog is a center `AlertDialog` (§7):
 
 **Step 3 with duplicates.** A second game ball blocks only for the game that uses it, so it is judged on Step 3 for the chosen game: choosing 9-Ball with two 9s shows a `DangerCoral` card in place of the Planning Paused card, title *"Two 9s on the table"*, body *"9-Ball needs one 9. Go back to change or remove one, or choose another game."*, and **Confirm & Start Planning** is disabled while **Back to Corners & Balls** stays. Choosing 8-Ball with the same table plans it (the two 9s are two stripes). Any other repeated number blocks 9-Ball and 10-Ball the same way, with the body *"9-Ball needs each number once. Go back to change or remove one, or choose another game."* (title *"Two 3s on the table"*); two 8s block 8-Ball and Blackball (*"8-Ball needs one 8. …"*). The game ball is named first when several numbers repeat.
 
+**Edit Balls tray.** The chip of a number that is on the table twice reads `3 ×2` (content description *"3, 2 balls on the table"*); a number on the table once or not at all shows the number alone. A tap on a chip still adds the ball when the number is absent and takes one off when it is present, the second ball (the higher id) first, so the tray never adds a twin: a second ball of a number comes only from the photo review.
+
 #### Simple and Pro
 
 | | Simple | Pro |
@@ -450,7 +452,7 @@ The dialog is a center `AlertDialog` (§7):
 - **360 dp wide** (the reference phone): card A's content is `304 dp` wide; the photo strip (stepper `104 dp`, **Fit** `48 dp`, `Outlines` chip about `100 dp`, gaps) fits on one line.
 - **Below 340 dp:** the `Outlines` chip drops its leading icon; if the strip still does not fit, the chip moves to its own line, right-aligned. The history bar wraps as above. The grid stays 4 × 4 with cells shrinking to no less than `48 dp`; conflict lines wrap, with **Fix** on the right of the first line.
 - **Font scale up to 200 %:** the status line, hints and conflict lines wrap; nothing is cut; buttons keep one line by letting their row wrap.
-- **Wide screens (`≥ 840 dp`):** card A and card B sit side by side (each half the width, `24 dp` apart), with the history bar centred under both, so photo and table view are compared at a glance.
+- **Wide screens (`≥ 840 dp`):** card A and card B sit side by side (each half the width, `24 dp` apart), with the history bar centred under both (at most `480 dp` wide), so photo and table view are compared at a glance. Below `840 dp` the cards stack as above.
 
 ### Photo Update Mode (after a played shot)
 

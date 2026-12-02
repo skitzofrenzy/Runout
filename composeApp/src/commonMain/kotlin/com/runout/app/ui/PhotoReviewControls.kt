@@ -52,6 +52,8 @@ internal const val PHOTO_UNDO_TAG: String = "photoUndo"
 internal const val PHOTO_REDO_TAG: String = "photoRedo"
 internal const val PHOTO_RESET_TO_DETECTED_TAG: String = "photoResetToDetected"
 internal const val PHOTO_BALL_PANEL_TAG: String = "photoBallPanel"
+internal const val PHOTO_CARD_TAG: String = "photoCard"
+internal const val PHOTO_TABLE_CARD_TAG: String = "photoTableCard"
 
 /** The label of the history bar's reset. */
 internal const val RESET_TO_DETECTED_TEXT: String = "Reset to detected"

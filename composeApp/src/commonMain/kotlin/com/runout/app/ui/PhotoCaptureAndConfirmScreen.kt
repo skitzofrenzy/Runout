@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -76,6 +78,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -1373,91 +1376,123 @@ fun PhotoCaptureAndConfirmScreen(
                         photo = selectedPhoto,
                     )
                 }
-                InteractiveFramingGuideCard(
-                    photo = selectedPhoto,
-                    viewport = viewport,
-                    sourceImageBitmap = importedImageBitmap,
-                    quadCornersPx = overriddenQuadCornersPx,
-                    homography = activeHomography.takeIf { !isQuadGeometryInvalid },
-                    activeCornerIndex = activeCornerIndex,
-                    selectedCandidateId = selectedCandidateId,
-                    balls = ballMarks,
-                    displayedBalls = displayedBallsWithIdentity,
-                    duplicateUi = duplicateUi,
-                    ballSet = activeBallSet,
-                    qualityReport = qualityReport,
-                    isQuadGeometryInvalid = isQuadGeometryInvalid,
-                    statusMessage = statusMessage,
-                    isRescanningArea = isRescanningArea,
-                    isUpdatingBalls = isRedetectingBalls || (isUpdatingLayout && lastValidRectified != null),
-                    outlinesOnly = PhotoReviewSession.outlinesOnly,
-                    maxViewHeightPx = if (viewportHeightPx > 0) (viewportHeightPx * PHOTO_VIEW_MAX_HEIGHT_FRACTION).roundToInt() else null,
-                    onToggleOutlines = { PhotoReviewSession.outlinesOnly = !PhotoReviewSession.outlinesOnly },
-                    onTapCloth = { imagePx -> handleTapEmptyPhotoArea(imagePx) },
-                    onCornerDragStart = { index -> handleCornerDragStart(index) },
-                    onCornerMoved = { index, imagePx -> handleCornerMoved(index, imagePx) },
-                    onCornerDragEnd = { activeCornerIndex = null },
-                    onCornerDragCancelled = { startCorners -> handleCornerDragCancelled(startCorners) },
-                    onBallDragAttempt = {
-                        if (!PhotoReviewSession.ballDragHintShown) {
-                            PhotoReviewSession.ballDragHintShown = true
-                            statusMessage = PhotoReviewMessages.BALLS_MOVE_ON_TABLE
+                // Side by side on a wide screen, one above the other on a narrow one.
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val wide = maxWidth + RunoutSpacing.Margin * 2 >= WIDE_PHOTO_REVIEW_MIN_WIDTH
+                    val photoCard: @Composable (Modifier) -> Unit = { cardModifier ->
+                        InteractiveFramingGuideCard(
+                            photo = selectedPhoto,
+                            viewport = viewport,
+                            sourceImageBitmap = importedImageBitmap,
+                            quadCornersPx = overriddenQuadCornersPx,
+                            homography = activeHomography.takeIf { !isQuadGeometryInvalid },
+                            activeCornerIndex = activeCornerIndex,
+                            selectedCandidateId = selectedCandidateId,
+                            balls = ballMarks,
+                            displayedBalls = displayedBallsWithIdentity,
+                            duplicateUi = duplicateUi,
+                            ballSet = activeBallSet,
+                            qualityReport = qualityReport,
+                            isQuadGeometryInvalid = isQuadGeometryInvalid,
+                            statusMessage = statusMessage,
+                            isRescanningArea = isRescanningArea,
+                            isUpdatingBalls = isRedetectingBalls || (isUpdatingLayout && lastValidRectified != null),
+                            outlinesOnly = PhotoReviewSession.outlinesOnly,
+                            maxViewHeightPx = if (viewportHeightPx > 0) (viewportHeightPx * PHOTO_VIEW_MAX_HEIGHT_FRACTION).roundToInt() else null,
+                            onToggleOutlines = { PhotoReviewSession.outlinesOnly = !PhotoReviewSession.outlinesOnly },
+                            onTapCloth = { imagePx -> handleTapEmptyPhotoArea(imagePx) },
+                            onCornerDragStart = { index -> handleCornerDragStart(index) },
+                            onCornerMoved = { index, imagePx -> handleCornerMoved(index, imagePx) },
+                            onCornerDragEnd = { activeCornerIndex = null },
+                            onCornerDragCancelled = { startCorners -> handleCornerDragCancelled(startCorners) },
+                            onBallDragAttempt = {
+                                if (!PhotoReviewSession.ballDragHintShown) {
+                                    PhotoReviewSession.ballDragHintShown = true
+                                    statusMessage = PhotoReviewMessages.BALLS_MOVE_ON_TABLE
+                                }
+                            },
+                            onSelectBallCandidate = { id ->
+                                selectedCandidateId = if (id == null || selectedCandidateId == id) null else id
+                            },
+                            onReassignBallNumber = { candidateId, number -> handleReassignBallCandidateNumber(candidateId, number) },
+                            onDeleteBallCandidate = { candidateId -> handleDeleteBallCandidate(candidateId) },
+                            onClearAllBalls = { handleClearAllBalls() },
+                            onDismissStatus = { statusMessage = null },
+                            onResetCorners = { handleResetCorners() },
+                            modifier = cardModifier,
+                        )
+                    }
+                    val historyBar: @Composable (Modifier) -> Unit = { barModifier ->
+                        PhotoHistoryBar(
+                            undoLabel = history.undoLabel.takeIf { !historyBusy },
+                            redoLabel = history.redoLabel.takeIf { !historyBusy },
+                            canReset = ballsDifferFromDetected && !historyBusy,
+                            onUndo = { handleUndo() },
+                            onRedo = { handleRedo() },
+                            onReset = { handleResetToDetected() },
+                            modifier = barModifier,
+                        )
+                    }
+                    val tableCard: @Composable (Modifier) -> Unit = { cardModifier ->
+                        if (activeRectification != null) {
+                            RectificationAndIdentityCard(
+                                rectification = activeRectification,
+                                finalLayout = finalLayout,
+                                medianErrorMm = medianErrorMm,
+                                frozenBalls = effectiveFrozenBalls,
+                                displayedBalls = displayedBallsWithIdentity,
+                                activeReassignCandidateId = selectedCandidateId,
+                                ballSet = activeBallSet,
+                                displayMode = displayMode,
+                                isDraggingBall = isTableBallDragging,
+                                reviewedIds = reviewedIds,
+                                duplicateUi = duplicateUi,
+                                conflictLines = conflictLines,
+                                conflictBlocks = duplicateBlockedLine != null,
+                                conflictCardModifier = Modifier.bringIntoViewRequester(conflictCardRequester),
+                                fixRequest = fixRequest,
+                                onFixDuplicate = { number ->
+                                    val later = duplicates.firstOrNull { it.number == number }?.candidateIds?.lastOrNull()
+                                    if (later != null) {
+                                        selectedCandidateId = later
+                                        fixRequest = later to ((fixRequest?.second ?: 0) + 1)
+                                    }
+                                },
+                                onMoveBall = { ballId, position -> handleTableBallMove(ballId, position) },
+                                onDragStateChanged = { dragging -> handleTableDragStateChanged(dragging) },
+                                onToggleReassignCandidate = { candidateId ->
+                                    selectedCandidateId = if (selectedCandidateId == candidateId) null else candidateId
+                                },
+                                onReassignBallNumber = { candidateId, number -> handleReassignBallCandidateNumber(candidateId, number) },
+                                onDeleteBallCandidate = { candidateId -> handleDeleteBallCandidate(candidateId) },
+                                modifier = cardModifier,
+                            )
+                        } else if (!isQuadGeometryInvalid) {
+                            // The first layout of the balls is being made.
+                            PhotoReadStrip(reading = false, finding = true)
                         }
-                    },
-                    onSelectBallCandidate = { id ->
-                        selectedCandidateId = if (id == null || selectedCandidateId == id) null else id
-                    },
-                    onReassignBallNumber = { candidateId, number -> handleReassignBallCandidateNumber(candidateId, number) },
-                    onDeleteBallCandidate = { candidateId -> handleDeleteBallCandidate(candidateId) },
-                    onClearAllBalls = { handleClearAllBalls() },
-                    onDismissStatus = { statusMessage = null },
-                    onResetCorners = { handleResetCorners() },
-                )
-
-                PhotoHistoryBar(
-                    undoLabel = history.undoLabel.takeIf { !historyBusy },
-                    redoLabel = history.redoLabel.takeIf { !historyBusy },
-                    canReset = ballsDifferFromDetected && !historyBusy,
-                    onUndo = { handleUndo() },
-                    onRedo = { handleRedo() },
-                    onReset = { handleResetToDetected() },
-                )
-
-                if (activeRectification != null) {
-                    RectificationAndIdentityCard(
-                        rectification = activeRectification,
-                        finalLayout = finalLayout,
-                        medianErrorMm = medianErrorMm,
-                        frozenBalls = effectiveFrozenBalls,
-                        displayedBalls = displayedBallsWithIdentity,
-                        activeReassignCandidateId = selectedCandidateId,
-                        ballSet = activeBallSet,
-                        displayMode = displayMode,
-                        isDraggingBall = isTableBallDragging,
-                        reviewedIds = reviewedIds,
-                        duplicateUi = duplicateUi,
-                        conflictLines = conflictLines,
-                        conflictBlocks = duplicateBlockedLine != null,
-                        conflictCardModifier = Modifier.bringIntoViewRequester(conflictCardRequester),
-                        fixRequest = fixRequest,
-                        onFixDuplicate = { number ->
-                            val later = duplicates.firstOrNull { it.number == number }?.candidateIds?.lastOrNull()
-                            if (later != null) {
-                                selectedCandidateId = later
-                                fixRequest = later to ((fixRequest?.second ?: 0) + 1)
+                    }
+                    if (wide) {
+                        Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Section)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(RunoutSpacing.Section),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                photoCard(Modifier.weight(1f))
+                                Box(modifier = Modifier.weight(1f)) { tableCard(Modifier) }
                             }
-                        },
-                        onMoveBall = { ballId, position -> handleTableBallMove(ballId, position) },
-                        onDragStateChanged = { dragging -> handleTableDragStateChanged(dragging) },
-                        onToggleReassignCandidate = { candidateId ->
-                            selectedCandidateId = if (selectedCandidateId == candidateId) null else candidateId
-                        },
-                        onReassignBallNumber = { candidateId, number -> handleReassignBallCandidateNumber(candidateId, number) },
-                        onDeleteBallCandidate = { candidateId -> handleDeleteBallCandidate(candidateId) },
-                    )
-                } else if (!isQuadGeometryInvalid) {
-                    // The first layout of the balls is being made.
-                    PhotoReadStrip(reading = false, finding = true)
+                            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                historyBar(Modifier.widthIn(max = WIDE_HISTORY_BAR_MAX_WIDTH))
+                            }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(RunoutSpacing.Section)) {
+                            photoCard(Modifier)
+                            historyBar(Modifier)
+                            tableCard(Modifier)
+                        }
+                    }
                 }
 
                 if (isUpdate && missingBalls.isNotEmpty()) {
@@ -2253,6 +2288,7 @@ private fun InteractiveFramingGuideCard(
     onDismissStatus: () -> Unit,
     onResetCorners: () -> Unit,
     sourceImageBitmap: ImageBitmap? = null,
+    modifier: Modifier = Modifier,
 ) {
     val hasCustomCorners = quadCornersPx != photo.detectedQuadCornersPx
     // A corner estimated from the rail stays flagged until the player moves it.
@@ -2274,7 +2310,7 @@ private fun InteractiveFramingGuideCard(
     }
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().semantics { testTag = PHOTO_CARD_TAG },
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
@@ -2433,6 +2469,12 @@ private const val PHOTO_BALL_HINT =
 
 /** How much of the screen's height the photo view may take. */
 private const val PHOTO_VIEW_MAX_HEIGHT_FRACTION = 0.6f
+
+/** From this screen width the photo card and the table card sit side by side. */
+internal val WIDE_PHOTO_REVIEW_MIN_WIDTH = 840.dp
+
+/** The widest the history bar gets when it is centred under the two cards. */
+private val WIDE_HISTORY_BAR_MAX_WIDTH = 480.dp
 
 private const val BOX_MOVED_LABEL = "moved the box"
 private const val BOX_RESET_LABEL = "reset the corners"
@@ -2843,6 +2885,7 @@ private fun RectificationAndIdentityCard(
     conflictCardModifier: Modifier = Modifier,
     fixRequest: Pair<Int, Int>? = null,
     onFixDuplicate: (number: Int) -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
     val errorOnTarget = medianErrorMm <= TARGET_MEDIAN_ERROR_MM
     // By number, balls that share a number together in id order.
@@ -2853,7 +2896,7 @@ private fun RectificationAndIdentityCard(
     }
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().semantics { testTag = PHOTO_TABLE_CARD_TAG },
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),

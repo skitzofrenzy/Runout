@@ -2,6 +2,16 @@
 
 All notable user-facing changes to Runout are documented here and bundled into the in-app **What's New** screen.
 
+## [0.13.1] - 2026-12-02
+
+### Fixed
+- **Labels Keep Off the Balls:** On the photo review, the corner labels (*HL*, *FR* …) and the *along the cushion's front edge* tag no longer cover a found ball; they move along their corner or step aside, and the number tags keep clear of them.
+- **Told Where Balls Move When Zoomed In:** Dragging a found ball while zoomed into the photo pans the photo as before, and now also says once that balls move on the table view below.
+
+### Changed
+- **Photo and Table Side by Side:** On a wide screen (a tablet, or a phone in landscape) the photo and the table view sit side by side on the photo review, with Undo and Redo centred under both.
+- **Two of a Number in Edit Balls:** When two balls share a number, its chip in Edit Balls reads *3 ×2*.
+
 ## [0.13.0] - 2026-12-01
 
 ### Added

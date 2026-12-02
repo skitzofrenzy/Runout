@@ -386,34 +386,96 @@ internal fun photoViewHeightPx(
  * that would leave [view]. The diagonal never runs along a side of the box.
  */
 internal fun cornerLabelRect(corner: Offset, centroid: Offset, labelSize: Size, view: Size, gapPx: Float): Rect {
-    var dx = corner.x - centroid.x
-    var dy = corner.y - centroid.y
+    val diagonal = diagonalAwayFrom(corner, centroid)
+    val outside = labelRectOnDiagonal(corner, diagonal, labelSize, gapPx, 1f)
+    return if (isInside(outside, view)) outside else labelRectOnDiagonal(corner, diagonal, labelSize, gapPx, -1f)
+}
+
+/** The unit vector from [centroid] to [corner]; straight up when they coincide. */
+private fun diagonalAwayFrom(corner: Offset, centroid: Offset): Offset {
+    val dx = corner.x - centroid.x
+    val dy = corner.y - centroid.y
     val length = hypot(dx, dy)
-    if (length < 1e-3f) {
-        dx = 0f
-        dy = -1f
-    } else {
-        dx /= length
-        dy /= length
+    return if (length < 1e-3f) Offset(0f, -1f) else Offset(dx / length, dy / length)
+}
+
+/**
+ * The pill of a corner's label on the corner's [diagonal]: [direction] `1` is outside the box, `-1` inside it, and the
+ * pill's nearest edge is [gapPx] from the handle's centre.
+ */
+private fun labelRectOnDiagonal(corner: Offset, diagonal: Offset, labelSize: Size, gapPx: Float, direction: Float): Rect {
+    val ux = diagonal.x * direction
+    val uy = diagonal.y * direction
+    val reach = gapPx + abs(ux) * labelSize.width / 2f + abs(uy) * labelSize.height / 2f
+    val centre = Offset(corner.x + ux * reach, corner.y + uy * reach)
+    return Rect(
+        centre.x - labelSize.width / 2f,
+        centre.y - labelSize.height / 2f,
+        centre.x + labelSize.width / 2f,
+        centre.y + labelSize.height / 2f,
+    )
+}
+
+/** How many times the corner label's gap it may be pushed out, in turn, to get clear of a ball's mark. */
+private val CORNER_LABEL_GAP_STEPS: List<Float> = listOf(1f, 1.6f, 2.2f)
+
+/**
+ * The pill of each corner's label ([corners] in order, [labelSizes] the pills' sizes): where [cornerLabelRect] puts it,
+ * unless that would cover a mark in [obstacles] (each kept [clearancePx] clear) or an earlier label. The label then moves
+ * further out along the corner's diagonal, then inside the box on that diagonal, a step at a time, to the first spot that
+ * is inside [view] and clear of both. The diagonal never runs along a side of the box. When no spot is clear the label
+ * goes where [cornerLabelRect] puts it.
+ */
+internal fun placeCornerLabels(
+    corners: List<Offset>,
+    labelSizes: List<Size>,
+    view: Size,
+    gapPx: Float,
+    obstacles: List<LabelObstacle>,
+    clearancePx: Float,
+): List<Rect> {
+    if (corners.isEmpty()) return emptyList()
+    val centroid = Offset(corners.map { it.x }.average().toFloat(), corners.map { it.y }.average().toFloat())
+    val placed = ArrayList<Rect>(corners.size)
+    for ((index, corner) in corners.withIndex()) {
+        val size = labelSizes[index]
+        val diagonal = diagonalAwayFrom(corner, centroid)
+        val candidates = CORNER_LABEL_GAP_STEPS.flatMap { step ->
+            listOf(1f, -1f).map { direction -> labelRectOnDiagonal(corner, diagonal, size, gapPx * step, direction) }
+        }
+        val free = candidates.firstOrNull { rect ->
+            isInside(rect, view) &&
+                placed.none { it.overlaps(rect) } &&
+                obstacles.none { rectNearCircle(rect, clearancePx, it.centre, it.radiusPx) }
+        }
+        placed += free ?: cornerLabelRect(corner, centroid, size, view, gapPx)
     }
-    fun rectFor(direction: Float): Rect {
-        val ux = dx * direction
-        val uy = dy * direction
-        val reach = gapPx + abs(ux) * labelSize.width / 2f + abs(uy) * labelSize.height / 2f
-        val centre = Offset(corner.x + ux * reach, corner.y + uy * reach)
-        return Rect(
-            centre.x - labelSize.width / 2f,
-            centre.y - labelSize.height / 2f,
-            centre.x + labelSize.width / 2f,
-            centre.y + labelSize.height / 2f,
-        )
-    }
-    val outside = rectFor(1f)
-    return if (isInside(outside, view)) outside else rectFor(-1f)
+    return placed
 }
 
 private fun isInside(rect: Rect, view: Size): Boolean =
     rect.left >= 0f && rect.top >= 0f && rect.right <= view.width && rect.bottom <= view.height
+
+/** A round mark on the photo, a ball and the rings around it, that a label has to stay clear of. */
+internal data class LabelObstacle(val centre: Offset, val radiusPx: Float)
+
+/**
+ * How far the marks of a ball reach from its centre, in pixels: the filled disc (`0.8 r`, at least `3 dp`) or the outline
+ * ring with its halo, and the review, duplicate and selection rings when the ball has them. [ballRadiusPx] is the ball's
+ * projected radius and [dpPx] is one dp.
+ */
+internal fun ballMarkReachPx(
+    ballRadiusPx: Float,
+    dpPx: Float,
+    outlines: Boolean,
+    flagged: Boolean,
+    selected: Boolean,
+): Float {
+    val body = if (outlines) ballRadiusPx + 2.5f * dpPx else max(ballRadiusPx * 0.8f, 3f * dpPx)
+    val flag = if (flagged) ballRadiusPx + 7.75f * dpPx else 0f
+    val selection = if (selected) ballRadiusPx + 5f * dpPx else 0f
+    return max(body, max(flag, selection))
+}
 
 /** Whether [rect], grown by [clearancePx] on every side, meets the circle of radius [radiusPx] around [centre]. */
 internal fun rectNearCircle(rect: Rect, clearancePx: Float, centre: Offset, radiusPx: Float): Boolean {
@@ -425,7 +487,8 @@ internal fun rectNearCircle(rect: Rect, clearancePx: Float, centre: Offset, radi
 /**
  * Where the side label goes and whether it is drawn at all: inside the box, centred on the middle of the longest side
  * and [inwardPx] in from it. It is not drawn (`null`) when its pill, with [clearancePx] around it, comes near a corner
- * label ([cornerLabels]) or a handle's target ([handles], each of radius [handleRadiusPx]).
+ * label ([cornerLabels]), a handle's target (each corner of the box, of radius [handleRadiusPx]) or a ball's mark
+ * ([balls]).
  */
 internal fun sideLabelRect(
     boxCorners: List<Offset>,
@@ -434,6 +497,7 @@ internal fun sideLabelRect(
     clearancePx: Float,
     cornerLabels: List<Rect>,
     handleRadiusPx: Float,
+    balls: List<LabelObstacle> = emptyList(),
 ): Rect? {
     if (boxCorners.size != 4) return null
     val side = boxCorners.indices.maxByOrNull { i ->
@@ -457,6 +521,7 @@ internal fun sideLabelRect(
     val grown = Rect(rect.left - clearancePx, rect.top - clearancePx, rect.right + clearancePx, rect.bottom + clearancePx)
     if (cornerLabels.any { it.overlaps(grown) }) return null
     if (boxCorners.any { rectNearCircle(rect, clearancePx, it, handleRadiusPx) }) return null
+    if (balls.any { rectNearCircle(rect, clearancePx, it.centre, it.radiusPx) }) return null
     return rect
 }
 
@@ -467,15 +532,30 @@ internal fun longestSideLength(boxCorners: List<Offset>): Float = boxCorners.ind
     hypot(b.x - a.x, b.y - a.y)
 } ?: 0f
 
-/** A number tag next to a ball's outline: where the ring is and how big the tag is. */
-internal data class TagAnchor(val centre: Offset, val ringRadiusPx: Float, val tagSize: Size)
+/**
+ * A number tag next to a ball's outline: where the ring is and how big the tag is. [markRadiusPx] is how far everything
+ * drawn around the ball reaches (its review, duplicate and selection rings too), which other tags keep clear of.
+ */
+internal data class TagAnchor(
+    val centre: Offset,
+    val ringRadiusPx: Float,
+    val tagSize: Size,
+    val markRadiusPx: Float = ringRadiusPx,
+)
 
 /**
  * The rectangle of each tag in [anchors]: up and to the right of its ring at 45°, [gapPx] clear of it; up-left, down-right,
- * then down-left when that would leave [view], cover a tag already placed, or cover another ring. When none is free the
- * first choice is used.
+ * then down-left when that would leave [view], cover a tag already placed, cover a rectangle in [taken] (the corner and
+ * side labels), cover another ball's marks, or cover a mark in [obstacles] (the balls that carry no tag of their own).
+ * When none is free the first choice is used.
  */
-internal fun placeOutlineTags(anchors: List<TagAnchor>, view: Size, gapPx: Float): List<Rect> {
+internal fun placeOutlineTags(
+    anchors: List<TagAnchor>,
+    view: Size,
+    gapPx: Float,
+    obstacles: List<LabelObstacle> = emptyList(),
+    taken: List<Rect> = emptyList(),
+): List<Rect> {
     val placed = ArrayList<Rect>(anchors.size)
     val root = sqrt(0.5f)
     for ((index, anchor) in anchors.withIndex()) {
@@ -492,8 +572,10 @@ internal fun placeOutlineTags(anchors: List<TagAnchor>, view: Size, gapPx: Float
         val free = options.firstOrNull { rect ->
             isInside(rect, view) &&
                 placed.none { it.overlaps(rect) } &&
+                taken.none { it.overlaps(rect) } &&
+                obstacles.none { rectNearCircle(rect, 0f, it.centre, it.radiusPx) } &&
                 anchors.withIndex().none { (other, ring) ->
-                    other != index && rectNearCircle(rect, 0f, ring.centre, ring.ringRadiusPx)
+                    other != index && rectNearCircle(rect, 0f, ring.centre, ring.markRadiusPx)
                 }
         }
         placed += free ?: options.first()

@@ -7,6 +7,7 @@ import com.runout.engine.model.EightBallGroup
 import com.runout.engine.model.GameRulesState
 import com.runout.engine.model.GameType
 import com.runout.engine.model.PlayerProfile
+import com.runout.engine.model.PocketId
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
 import com.runout.engine.planner.MultiShotPlanner
@@ -1278,6 +1279,56 @@ class RollingPlanSessionRunTest {
             assertNotNull(session.state, "the new session planned")
             assertTrue(session.rankedShots.isNotEmpty())
             assertFalse(session.hasFailed)
+        } finally {
+            consumer.cancel()
+        }
+    }
+
+    /** A spot [inset] metres from the mouth of [pocket], toward the middle of the table. */
+    private fun nearPocket(table: TableSpec, pocket: PocketId, inset: Double = 0.18): Vec2 {
+        val mouth = table.pocketById(pocket).mouthCenter
+        val centre = Vec2(table.lengthMeters / 2.0, table.widthMeters / 2.0)
+        return mouth + (centre - mouth).normalized() * inset
+    }
+
+    @Test
+    fun anEditPinnedToTheSecondOfTwoBallsWithOneNumberKeepsThatBallThroughStrokeEditsAndANewHorizon() = runBlocking {
+        val table = TableSpec.nineFootPool()
+        val r = table.ballRadiusMeters
+        val twins = TableLayout(
+            table,
+            listOf(
+                Ball(0, Vec2(1.27, 0.635), r),
+                Ball(3, nearPocket(table, PocketId.FOOT_LEFT), r),
+                Ball(3, nearPocket(table, PocketId.HEAD_RIGHT), r, id = 103),
+                Ball(8, nearPocket(table, PocketId.SIDE_LEFT, 0.25), r),
+            ),
+        )
+        val session = RollingPlanSession()
+        val consumer = launch { session.run() }
+        try {
+            session.submit(restart(layout = twins, rules = GameRulesState(GameType.EIGHT_BALL, EightBallGroup.SOLIDS)))
+            session.awaitIdle()
+            val pin = StepOverride(targetBallNumber = 3, targetBallId = 103)
+
+            session.submit(PlanCommand.Edit(pin))
+            session.awaitIdle()
+            assertEquals(103, assertNotNull(assertNotNull(session.state).focusStep).targetBall.id)
+
+            // A stroke edit starts from the pinned ball, not from the planner's pick.
+            session.edit { it.copy(speedUnits = 3.0) }
+            session.awaitIdle()
+            val slowed = assertNotNull(session.state)
+            assertEquals(103, assertNotNull(slowed.focusStep).targetBall.id)
+            assertEquals(103, slowed.focusOverride?.targetBallId)
+            assertEquals(3.0, slowed.focusOverride?.speedUnits)
+
+            // Showing more shots plans again from the same pin.
+            session.submit(PlanCommand.Horizon(horizon = 3, deepAnalysis = false))
+            session.awaitIdle()
+            val longer = assertNotNull(session.state)
+            assertEquals(103, assertNotNull(longer.focusStep).targetBall.id)
+            assertEquals(103, longer.focusOverride?.targetBallId)
         } finally {
             consumer.cancel()
         }

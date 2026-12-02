@@ -5,6 +5,7 @@ import com.runout.engine.model.Ball
 import com.runout.engine.model.EightBallGroup
 import com.runout.engine.model.GameRulesState
 import com.runout.engine.model.GameType
+import com.runout.engine.model.PlayerProfile
 import com.runout.engine.model.PocketId
 import com.runout.engine.model.TableLayout
 import com.runout.engine.model.TableSpec
@@ -17,7 +18,9 @@ import com.runout.engine.planner.MultiShotPlanner
 import com.runout.engine.planner.PlanningPauseReason
 import com.runout.engine.planner.PlanningReadinessValidator
 import com.runout.engine.planner.PottedBall
+import com.runout.engine.planner.RollingRunoutPlanner
 import com.runout.engine.planner.RunoutOdds
+import com.runout.engine.planner.StepOverride
 import com.runout.engine.planner.StrokeSampler
 import com.runout.engine.profile.BallSpot
 import com.runout.engine.profile.FoulKind
@@ -256,6 +259,73 @@ class DuplicateNumberTest {
         val aftermath = FoulRules.aftermath(GameType.NINE_BALL, FoulKind.OTHER, before, after)
         assertTrue(aftermath.gameBallRespotted)
         assertEquals(109, aftermath.layout.ballByNumber(9)?.id)
+    }
+
+    // ---- a rolling override pinned to a twin ---------------------------------------------------------------------------
+
+    private val twinLayout = TableLayout(
+        table,
+        listOf(
+            Ball(0, Vec2(1.27, 0.635), r),
+            Ball(3, nearPocket(PocketId.FOOT_LEFT), r),
+            Ball(3, nearPocket(PocketId.HEAD_RIGHT), r, id = 103),
+            Ball(8, nearPocket(PocketId.SIDE_LEFT, 0.25), r),
+        ),
+    )
+    private val solids = GameRulesState(GameType.EIGHT_BALL, EightBallGroup.SOLIDS)
+
+    @Test
+    fun anOverridePinnedToTheSecondTwinSurvivesReplansAndTargetsThatBallNotTheFirstThree() {
+        val start = RollingRunoutPlanner.start(twinLayout, solids, PlayerProfile(), horizon = 2)
+        val pin = StepOverride(targetBallNumber = 3, targetBallId = 103)
+
+        val pinned = RollingRunoutPlanner.setOverride(start, pin)
+        val target = assertNotNull(pinned.focusStep).targetBall
+        assertEquals(103, target.id, "the second 3 is the target, not the first")
+        assertEquals(3, target.number)
+        assertEquals(pin, pinned.focusOverride)
+        assertTrue(pinned.isFocusEdited)
+
+        // A re-plan from the same focus (another horizon, deep analysis) keeps the pin and the target.
+        val longer = RollingRunoutPlanner.withHorizon(pinned, 3)
+        assertEquals(pin, longer.focusOverride)
+        assertEquals(103, assertNotNull(longer.focusStep).targetBall.id)
+        val deep = RollingRunoutPlanner.withHorizon(longer, 3, deepAnalysis = true)
+        assertEquals(pin, deep.focusOverride)
+        assertEquals(103, assertNotNull(deep.focusStep).targetBall.id)
+
+        // An edit of the stroke on top of the pin keeps pointing at the same ball.
+        val slower = RollingRunoutPlanner.setOverride(longer, pin.copy(speedUnits = 3.0))
+        assertEquals(103, assertNotNull(slower.focusStep).targetBall.id)
+
+        // The pin by id alone, with no number, finds the same ball.
+        val byId = RollingRunoutPlanner.setOverride(start, StepOverride(targetBallId = 103))
+        assertEquals(103, assertNotNull(byId.focusStep).targetBall.id)
+    }
+
+    @Test
+    fun anOverridePinnedToTheFirstThreeTargetsItWhileTheTwinStaysOnTheTable() {
+        val start = RollingRunoutPlanner.start(twinLayout, solids, PlayerProfile(), horizon = 2)
+
+        val pinned = RollingRunoutPlanner.setOverride(start, StepOverride(targetBallNumber = 3, targetBallId = 3))
+        assertEquals(3, assertNotNull(pinned.focusStep).targetBall.id)
+        assertNotNull(pinned.focusLayout.ballById(103), "the other 3 is not touched by the pin")
+    }
+
+    @Test
+    fun acceptingTheShotAtTheSecondTwinLeavesTheFirstAsTheNextTarget() {
+        val start = RollingRunoutPlanner.start(twinLayout, solids, PlayerProfile(), horizon = 2)
+        val pinned = RollingRunoutPlanner.setOverride(start, StepOverride(targetBallNumber = 3, targetBallId = 103))
+        val step = assertNotNull(pinned.focusStep)
+        assertEquals(103, step.targetBall.id)
+        assertTrue(pinned.canAdvance, "the pinned shot pots, so it can be accepted")
+
+        val accepted = RollingRunoutPlanner.acceptAndAdvance(pinned)
+
+        assertEquals(listOf(103), accepted.acceptedSteps.map { it.targetBall.id })
+        assertNull(accepted.focusLayout.ballById(103), "the 3 that was played is off the table")
+        assertNotNull(accepted.focusLayout.ballById(3), "the other 3 is still there")
+        assertEquals(3, assertNotNull(accepted.focusStep).targetBall.id, "and it is what the plan plays next")
     }
 
     // ---- records ----------------------------------------------------------------------------------------------------

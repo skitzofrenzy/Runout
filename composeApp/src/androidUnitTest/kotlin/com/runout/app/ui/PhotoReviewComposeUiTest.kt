@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -54,6 +55,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -93,6 +95,7 @@ class PhotoReviewComposeUiTest {
     private fun show(
         search: PhotoReviewSearch? = null,
         initialPhoto: ImportedPhotoFrame? = null,
+        displayMode: AppDisplayMode = AppDisplayMode.SIMPLE,
     ) {
         composeRule.setContent {
             density = LocalDensity.current
@@ -105,6 +108,7 @@ class PhotoReviewComposeUiTest {
                             ballSet = BallSetProfile.standardPool(),
                             lastPlayedGameType = GameType.NINE_BALL,
                             onConfirmScannedLayout = { _, _, _, _ -> },
+                            displayMode = displayMode,
                             initialPhoto = initialPhoto,
                         )
                     }
@@ -113,8 +117,8 @@ class PhotoReviewComposeUiTest {
         }
     }
 
-    private fun openTheFirstSample() {
-        show()
+    private fun openTheFirstSample(displayMode: AppDisplayMode = AppDisplayMode.SIMPLE) {
+        show(displayMode = displayMode)
         composeRule.onNodeWithText("No table nearby? Try a built-in sample photo").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText(sample.title).performScrollTo().performClick()
@@ -250,6 +254,135 @@ class PhotoReviewComposeUiTest {
         composeRule.onNodeWithText("Done").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(composeRule.onAllNodesWithTag(PHOTO_BALL_PANEL_TAG).fetchSemanticsNodes().isEmpty())
+    }
+
+    // ---- a ball dragged while zoomed in -----------------------------------------------------------------------------
+
+    @Test
+    fun aDragOnAFoundBallWhileZoomedInPansThePhotoAndTellsOnceWhereBallsMove() {
+        openTheFirstSample()
+        composeRule.onNodeWithTag(PHOTO_REVIEW_VIEW_TAG).performScrollTo()
+        composeRule.onAllNodes(hasContentDescription(ZOOM_IN_DESCRIPTION)).onFirst().performClick()
+        composeRule.waitUntil(5_000L) { zoomState() == "Zoom 1.5 times" }
+        composeRule.waitForIdle()
+        assertFalse(PhotoReviewSession.ballDragHintShown)
+        assertNotEquals(PhotoReviewMessages.BALLS_MOVE_ON_TABLE, statusText())
+
+        // The found ball nearest the middle of the view is clear of the corner handles.
+        val size = composeRule.onNodeWithTag(PHOTO_REVIEW_VIEW_TAG).fetchSemanticsNode().size
+        val middle = Offset(size.width / 2f, size.height / 2f)
+        val start = ballPositionsOnThePhoto()
+            .filter { it.x in 0f..size.width.toFloat() && it.y in 0f..size.height.toFloat() }
+            .minByOrNull { (it - middle).getDistance() }
+        assertNotNull("a found ball is in view at 1.5x", start)
+
+        composeRule.onNodeWithTag(PHOTO_REVIEW_VIEW_TAG).performTouchInput {
+            swipe(start = start!!, end = Offset(start.x + 90f, start.y + 40f), durationMillis = 300)
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(PhotoReviewMessages.BALLS_MOVE_ON_TABLE, statusText())
+        assertTrue(PhotoReviewSession.ballDragHintShown)
+        // The drag panned the photo: the zoom is as it was and the balls are not where they were.
+        assertEquals("Zoom 1.5 times", zoomState())
+    }
+
+    @Test
+    fun aDragOnEmptyClothWhileZoomedInSaysNothing() {
+        openTheFirstSample()
+        composeRule.onNodeWithTag(PHOTO_REVIEW_VIEW_TAG).performScrollTo()
+        composeRule.onAllNodes(hasContentDescription(ZOOM_IN_DESCRIPTION)).onFirst().performClick()
+        composeRule.waitUntil(5_000L) { zoomState() == "Zoom 1.5 times" }
+        composeRule.waitForIdle()
+
+        // The point of the view furthest from every ball and every corner handle.
+        val size = composeRule.onNodeWithTag(PHOTO_REVIEW_VIEW_TAG).fetchSemanticsNode().size
+        val zoomed = transformOf(sample).copy(zoom = 1.5).clamped()
+        val taken = ballPositionsOnThePhoto() + sample.detectedQuadCornersPx.map { zoomed.imageToView(it) }
+        val candidates = (1..9).flatMap { i -> (1..9).map { j -> Offset(size.width * i / 10f, size.height * j / 10f) } }
+        val at = candidates.maxByOrNull { point -> taken.minOf { (it - point).getDistance() } }!!
+        assertTrue("room for a drag away from balls and handles", taken.minOf { (it - at).getDistance() } > 60f * density.density)
+        composeRule.onNodeWithTag(PHOTO_REVIEW_VIEW_TAG).performTouchInput {
+            swipe(start = at, end = Offset(at.x + 90f, at.y + 40f), durationMillis = 300)
+        }
+        composeRule.waitForIdle()
+
+        assertFalse(PhotoReviewSession.ballDragHintShown)
+        assertNotEquals(PhotoReviewMessages.BALLS_MOVE_ON_TABLE, statusText())
+    }
+
+    // ---- Simple and Pro ---------------------------------------------------------------------------------------------
+
+    private fun positionTexts() = composeRule.onAllNodes(hasText("Pos (", substring = true)).fetchSemanticsNodes()
+
+    private fun confidenceTexts() = composeRule.onAllNodes(
+        SemanticsMatcher("a confidence") {
+            it.config.getOrNull(SemanticsProperties.Text)?.any { text -> Regex("\\d{1,3}%").matches(text.text) } == true
+        },
+    ).fetchSemanticsNodes()
+
+    @Test
+    fun theBallListShowsNoPositionsAndNoConfidenceInSimple() {
+        openTheFirstSample(AppDisplayMode.SIMPLE)
+
+        assertTrue(ballCount() > 0)
+        assertTrue("no position in metres", positionTexts().isEmpty())
+        assertTrue("no confidence", confidenceTexts().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("Est. 3D Camera Height").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun theBallListShowsPositionsAndConfidenceInPro() {
+        openTheFirstSample(AppDisplayMode.PRO)
+
+        val balls = ballCount()
+        assertTrue(balls > 0)
+        assertEquals("a position on every row", balls, positionTexts().size)
+        assertEquals("a confidence on every row", balls, confidenceTexts().size)
+        composeRule.onNodeWithText("Est. 3D Camera Height").performScrollTo().assertExists()
+    }
+
+    // ---- wide screens -----------------------------------------------------------------------------------------------
+
+    /** The node's place in the root, not clipped to the screen (a node far down a scrolled column has none on screen). */
+    private fun bounds(tag: String): Rect {
+        val node = composeRule.onNodeWithTag(tag).fetchSemanticsNode()
+        val at = node.positionInRoot
+        return Rect(at.x, at.y, at.x + node.size.width, at.y + node.size.height)
+    }
+
+    @Test
+    fun onANarrowScreenTheTableCardComesUnderThePhotoCardAndTheHistoryBarBetweenThem() {
+        openTheFirstSample()
+
+        val photo = bounds(PHOTO_CARD_TAG)
+        val table = bounds(PHOTO_TABLE_CARD_TAG)
+        val history = bounds(PHOTO_UNDO_TAG)
+        assertTrue("the table card is under the photo card", table.top >= photo.bottom - 1f)
+        assertTrue("the history bar is between them", history.top >= photo.bottom - 1f && history.bottom <= table.top + 1f)
+        assertEquals("both cards are as wide as the screen allows", photo.width, table.width, 1f)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w900dp-h700dp-xxhdpi")
+    fun onAWideScreenThePhotoCardAndTheTableCardSitSideBySideWithTheHistoryBarCentredUnderBoth() {
+        openTheFirstSample()
+        val px = density.density
+
+        val photo = bounds(PHOTO_CARD_TAG)
+        val table = bounds(PHOTO_TABLE_CARD_TAG)
+        assertTrue("the table card is at the right of the photo card", table.left >= photo.right)
+        assertEquals("each card is half the width", photo.width, table.width, 1f)
+        assertEquals("24 dp between the cards", 24f * px, table.left - photo.right, 1f)
+        assertEquals("the cards start at the same height", photo.top, table.top, 1f)
+
+        // The history bar is under both cards and centred on them.
+        val undo = bounds(PHOTO_UNDO_TAG)
+        val reset = bounds(PHOTO_RESET_TO_DETECTED_TAG)
+        assertTrue("under both cards: $photo $table $undo", undo.top >= maxOf(photo.bottom, table.bottom) - 1f)
+        val cardsMiddle = (photo.left + table.right) / 2f
+        val barMiddle = (undo.left + reset.right) / 2f
+        assertEquals("centred under both", cardsMiddle, barMiddle, 2f * px)
     }
 
     // ---- one history for every edit ----------------------------------------------------------------------------------
